@@ -34,7 +34,7 @@ async def _fake_engine(reply: str | None, *, card: bool = False):
                     id=new_id(), conversation_id=bus.MAIN, kind=RenderableKind.ADVICE, author="kip",
                     body={"text": reply, "reply_to": action.id, "outcome": "advice", "cards": [],
                           "result": []}, at=now_ms()))
-            await bus.mark_handled(seq)
+            await bus.mark_handled_many([seq])
             return action
         await asyncio.sleep(0.05)
 

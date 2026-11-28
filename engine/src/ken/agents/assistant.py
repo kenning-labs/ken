@@ -363,9 +363,6 @@ class Assistant(Agent):
                     "link_absent": "It does not wait on that."}.get(out, "That task is no longer open.")
         if verb == "reschedule":
             at = int(meta.get("at", 0))
-            if at <= ctx.now and meta.get("origin") == "maintainer":
-                from ..maintain import tomorrow_at  # a late Yes on a stale card: the next 09:00
-                at = tomorrow_at(ctx.now)
             out = await ctx.propose.reschedule(tid, at)
             if out == "rescheduled":
                 return f"Moved to {when_label(at, ctx.now)}."

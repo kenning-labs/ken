@@ -6,15 +6,12 @@ to the db dir also isolates tests: a temp-db test reads that dir's config, not y
 from __future__ import annotations
 
 import os
-import re
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from . import db
-
-_SAFE_BUCKET = re.compile(r"^[A-Za-z0-9_-]+$")   # no '.', '/', '..' — a bucket name is never a path
 
 
 def write_private(p: Path, text: str) -> None:
@@ -80,42 +77,3 @@ def set_section_value(name: str, key: str, value: Any, path: str | None = None) 
     write_private(p, yaml.safe_dump(data, sort_keys=False))
     return p
 
-
-# ── agent-writable state buckets (~/.ken/state/<bucket>.yaml) ────────────────
-# A named config bucket, SEPARATE from config.yaml — so nothing agent-writable ever
-# touches your secrets. A connector reads its bucket each poll (live, no reload); an
-# agent reads/writes it through the scoped `ctx.config` capability. Plain yaml on
-# purpose: `cat ~/.ken/state/slack.yaml` to inspect, hand-edit to override.
-
-def state_dir() -> Path:
-    return config_path().parent / "state"
-
-
-def _bucket_path(name: str) -> Path:
-    """The file for a bucket. A name is a NAME, never a path — reject anything that could
-    traverse out of state/ (e.g. '../config' would otherwise resolve to your secrets file).
-    `fullmatch` anchors the whole string, so a trailing newline can't slip past `$`."""
-    if not _SAFE_BUCKET.fullmatch(name):
-        raise ValueError(f"invalid config bucket name {name!r} (allowed: letters, digits, '-', '_')")
-    return state_dir() / f"{name}.yaml"
-
-
-def read_bucket(name: str) -> dict[str, Any]:
-    """One state bucket as a dict, or {} if it does not exist yet."""
-    return _read_yaml_dict(_bucket_path(name))
-
-
-def write_bucket(name: str, data: dict[str, Any]) -> Path:
-    """Replace a state bucket, atomically (temp + rename) so a concurrent reader never sees
-    a torn file. A per-process temp name avoids two writers colliding, and is cleaned up if
-    the write fails. The caller owns audit (the ctx.config capability logs each write)."""
-    p = _bucket_path(name)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(f".{name}.{os.getpid()}.tmp")
-    try:
-        write_private(tmp, yaml.safe_dump(data, sort_keys=False))
-        tmp.replace(p)
-    except Exception:
-        tmp.unlink(missing_ok=True)                # no orphaned dotfile on a failed write
-        raise
-    return p

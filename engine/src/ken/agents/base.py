@@ -50,18 +50,6 @@ class Slice:
                                                           # live via ctx.memory.panel(session)
 
 
-@dataclass
-class Config:
-    """Declared config-bucket access: named state buckets (~/.ken/state/<bucket>.yaml)
-    an agent may read and/or write through `ctx.config`. Access is a DECLARED grant, so
-    one bucket can be shared by many agents (and a connector) and one agent can span many
-    buckets. Sugar: setting an agent's `config` to a bare string ("slack") grants read+write
-    of that one bucket. WRITE is the escalation surface (it widens what a connector acts on),
-    so keep it explicit and lean on the consent gate for agent-inferred changes."""
-    read: list[str] = field(default_factory=list)
-    write: list[str] = field(default_factory=list)
-
-
 # ── the assembled context an agent reads (built by the engine from the slice) ─
 
 @dataclass
@@ -90,7 +78,6 @@ class Context:
     memory: Any = None           # MemoryReader — read-only, live, slice-scoped
     propose: Any = None          # Proposer — the write path, through the gate
     view: Any = None             # ViewPublisher — publish the standing panel
-    config: Any = None           # ConfigStore — scoped read/write of state buckets (when granted)
     audit: Any = None            # async (kind, reason) -> None — leave an audit trail, tagged by agent
 
 
@@ -135,7 +122,6 @@ class Agent(ABC):
     slice: Slice
     session: str = "main"                # the conversation this agent owns (its tab)
     model_tier: str = "fast"             # fast | reasoning; config maps tier -> model
-    config: Config | str | None = None # declared config-bucket grant; a bare string = read+write it
 
     @abstractmethod
     async def run(self, ctx) -> Advice | Proposal | None:

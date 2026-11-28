@@ -144,41 +144,6 @@ def _fake_llm(script):
     return llm
 
 
-async def test_respond_reports_each_tool_to_the_reporter():
-    # the tool loop calls the installed progress reporter with (name, args) BEFORE running a tool,
-    # so an interface can show live 'thinking' detail. It's task-local (ContextVar) and best-effort.
-    from ken.llm import reset_tool_reporter, set_tool_reporter
-    seen = []
-    async def rep(name, args):
-        seen.append((name, args))
-    async def ping(**kw):
-        return "pong"
-    tool = Tool("ping", "ping",
-                {"type": "object", "properties": {"channel": {"type": "string"}}}, ping)
-
-    def script(i, kw):   # hop 0 calls ping(channel=x); hop 1 answers in text
-        return (_Resp([_Call(name="ping", call_id="c0", arguments='{"channel": "x"}')], "")
-                if i == 0 else _Resp([], "done"))
-
-    llm = _fake_llm(script)
-    token = set_tool_reporter(rep)
-    try:
-        out = await llm._respond("sys", [{"role": "user", "content": "hi"}], [tool])
-    finally:
-        reset_tool_reporter(token)
-    assert out == "done"
-    assert seen == [("ping", {"channel": "x"})]   # reporter saw the tool + args, before it ran
-
-
-def test_progress_step_labels_a_tool_with_its_key_arg():
-    from ken.engine import _progress_step
-    assert _progress_step("channel_history", {"channel": "monetization"}) == "channel_history monetization"
-    assert _progress_step("search", {"query": "ios release"}) == "search ios release"
-    assert _progress_step("unread", {}) == "unread"                 # no telling arg → just the name
-    # a multi-line arg is flattened so it can't break the one-line spinner row
-    assert _progress_step("search", {"query": "line one\nline two"}) == "search line one line two"
-
-
 async def test_respond_hop_cap_answers_pending_calls_then_forces_a_reply():
     # regression: when the loop exhausts its hop budget with a call STILL pending, the forced
     # final turn must feed a function_call_output for that call (the API rejects a follow-up

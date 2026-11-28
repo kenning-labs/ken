@@ -17,7 +17,7 @@ engine tick (after MAINT_HOUR local) and on demand with `ken maintain`.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from . import db as _db
 from .agents.base import Proposal
@@ -31,12 +31,6 @@ STALE_DAYS = 7
 LOOP_DAYS = 2            # a report this old on a still-open task: ask "done?"
 MAINT_HOUR = 9           # the daily pass runs on the first tick after 09:00 local
 _DAY = 86_400_000
-
-
-def tomorrow_at(now: int, hour: int = 9) -> int:
-    """Tomorrow at `hour`:00 local, in ms."""
-    d = datetime.fromtimestamp(now / 1000) + timedelta(days=1)  # noqa: DTZ006 — local, by design
-    return int(d.replace(hour=hour, minute=0, second=0, microsecond=0).timestamp() * 1000)
 
 
 async def _open_question(task_id: str):

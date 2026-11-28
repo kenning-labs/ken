@@ -1,8 +1,7 @@
-"""The conversation bus — outbox author lookup and the inbox primitives.
+"""The conversation bus — the inbox primitives and the chat history.
 
 The engine speaks through the outbox and hears through the inbox. These tests
-pin the two seams the pump depends on: `author_of` (who to route a reply to) and
-the take/mark handshake (drain once, never twice).
+pin the seam the pump depends on: the take/mark handshake (drain once, never twice).
 """
 from ken import db
 from ken.contracts import Action, ActionKind, Renderable, RenderableKind
@@ -15,20 +14,6 @@ async def _setup(tmp_path):
     await db.init_db()
 
 
-async def test_author_of_returns_the_latest_speaker(tmp_path):
-    await _setup(tmp_path)
-    rid = new_id()
-    # the same renderable id, reprinted by two authors — latest wins
-    await bus.append_renderable(Renderable(
-        id=rid, conversation_id=bus.MAIN, kind=RenderableKind.ADVICE,
-        author="Daily", body={"text": "v1"}, at=now_ms()))
-    await bus.append_renderable(Renderable(
-        id=rid, conversation_id=bus.MAIN, kind=RenderableKind.ADVICE,
-        author="Coach", body={"text": "v2"}, at=now_ms()))
-    assert await bus.author_of(rid) == "Coach"
-    assert await bus.author_of("no-such-id") is None
-
-
 async def test_inbox_take_mark_drains_once(tmp_path):
     await _setup(tmp_path)
     a = Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.MESSAGE,
@@ -39,7 +24,7 @@ async def test_inbox_take_mark_drains_once(tmp_path):
     assert [x.text for _, x in pending] == ["hi"]
 
     seq, _ = pending[0]
-    await bus.mark_handled(seq)
+    await bus.mark_handled_many([seq])
     assert await bus.take_unhandled_actions() == []          # not handed out twice
 
 

@@ -106,10 +106,9 @@ async def test_memory_events_without_the_scope_raises(tmp_path):
 
 async def _agent_log(action_prefix):
     async with db.get_db() as c:
-        rows = await (await c.execute(
-            "SELECT agent, action, target FROM agent_log ORDER BY at")).fetchall()
-    return [(r["agent"], r["action"], r["target"]) for r in rows
-            if r["action"].startswith(action_prefix)]
+        rows = await (await c.execute("SELECT kind, ref, reason FROM audit ORDER BY at")).fetchall()
+    return [(r["reason"].removeprefix("by ").split(":")[0], r["kind"], r["ref"]) for r in rows
+            if r["kind"].startswith(action_prefix)]
 
 
 async def test_propose_complete_goes_through_the_gate_and_is_audited(tmp_path):

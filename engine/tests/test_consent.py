@@ -500,13 +500,6 @@ async def test_resolve_without_a_conversation_posts_nothing(tmp_path):
     assert await bus.read_outbox(bus.MAIN, 0) == []
 
 
-async def test_reprompt_on_a_resolved_ask_is_silent(tmp_path):
-    await _setup(tmp_path)
-    # the ask is already gone (tapped, or never existed): re-prompting adds nothing
-    await gate.reprompt("no-such-ask")
-    assert await bus.read_outbox(bus.MAIN, 0) == []
-
-
 async def test_resolve_from_a_foreign_conversation_is_refused(tmp_path):
     await _setup(tmp_path)
     p = Proposal(intent="structured:goals.race", content="run a 10k")
@@ -684,7 +677,7 @@ async def test_an_agent_name_with_a_space_still_scores(tmp_path):
 
 async def test_an_act_card_names_where_it_lands_and_quotes_what_it_answers(tmp_path):
     """A Reply card must say WHERE (meta.to → subject) and WHAT it answers (meta.context →
-    note), on the card and again on a reprompt — a Yes is never a surprise."""
+    note) — a Yes is never a surprise."""
     await _setup(tmp_path)
     p = Proposal(intent="act:reply", content="On it — will confirm by 3pm.",
                  provenance=Provenance.USER_INSTRUCTED,
@@ -695,9 +688,6 @@ async def test_an_act_card_names_where_it_lands_and_quotes_what_it_answers(tmp_p
     assert card.body["title"] == "Reply" and card.body["subject"] == "#eng · Jack"
     assert card.body["note"].startswith("“can you confirm")
     assert card.body["question"] == "On it — will confirm by 3pm."
-    await gate.reprompt(card.id)
-    again = [r for _, r in await bus.read_outbox(bus.MAIN, 0) if r.kind is RenderableKind.ASK][-1]
-    assert again.body["subject"] == "#eng · Jack" and "can you confirm" in again.body["note"]
 
 
 class _BombJudge:
@@ -800,16 +790,15 @@ async def test_batch_with_malformed_items_is_refused_not_a_crash(tmp_path):
         assert (await (await c.execute("SELECT count(*) FROM pending")).fetchone())[0] == 0
 
 
-async def test_reprompt_shows_a_batch_cards_items(tmp_path):
+async def test_a_batch_card_shows_its_items(tmp_path):
     await _setup(tmp_path)
     p = Proposal(intent="batch:hydrate", content="Save 1 from slack?",
                  meta={"items": [{"kind": "people", "name": "Ruth", "note": "PM on Crumbly"}]})
     await gate.apply(p, conversation_id=bus.MAIN, author="kip")
     async with db.get_db() as c:
         (ask_id,) = await (await c.execute("SELECT ask_id FROM pending")).fetchone()
-    await gate.reprompt(ask_id)
     cards = [r for _, r in await bus.read_outbox(bus.MAIN, 0) if r.id == ask_id]
-    assert len(cards) == 2 and all("- Ruth (person): PM on Crumbly" in c.body["note"] for c in cards)
+    assert len(cards) == 1 and all("- Ruth (person): PM on Crumbly" in c.body["note"] for c in cards)
 
 
 # ── identity: the same person under two ids ───────────────────────────────────
@@ -908,16 +897,15 @@ async def test_an_identity_card_never_evicts_a_forget_card_and_survives_the_targ
     assert await store.get_structured("people.") == []
 
 
-async def test_reprompt_keeps_an_identity_cards_versions(tmp_path):
+async def test_an_identity_card_shows_both_versions(tmp_path):
     from ken.consent import judge
     await _setup(tmp_path)
     await _person("people.lucas", "Lucas", "Tallyhouse contact")
     await gate.apply(Proposal(intent="structured:people.lucas_tallyhouse", content="vendor"),
                      conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.collapse("people.lucas")))
     row = await _one_pending()
-    await gate.reprompt(row["ask_id"])
     cards = [r for _, r in await bus.read_outbox(bus.MAIN, 0) if r.id == row["ask_id"]]
-    assert len(cards) == 2 and all(c.body["title"] == "Update person" and c.body["existing"] == "Tallyhouse contact"
+    assert len(cards) == 1 and all(c.body["title"] == "Update person" and c.body["existing"] == "Tallyhouse contact"
                                    and "Looks like the same person" in c.body["note"] for c in cards)
 
 

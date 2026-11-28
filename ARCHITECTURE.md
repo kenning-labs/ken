@@ -95,6 +95,5 @@ uses its own agent token (`http.agent_tokens`) raises a card for every write, so
 ## Where state lives
 
 Everything is under `~/.ken/` (override with `KEN_HOME`): `ken.db` (the bus), `config.yaml`
-(keys, model tiers, HTTP tokens), `state/` (agent-writable config buckets), and your drop-in
-`agents/`. Nothing
+(keys, model tiers, HTTP tokens), and your drop-in `agents/`. Nothing
 else, nowhere else. Delete the directory and Ken is gone without a trace.

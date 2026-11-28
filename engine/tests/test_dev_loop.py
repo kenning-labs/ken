@@ -64,12 +64,10 @@ def test_adopt_registry_swaps_in_a_fresh_registry(tmp_path):
     _drop_agent(tmp_path, "coach", _COACH)
     live = app.build_engine()
     assert "coach" in live._by_name
-    live._seeded = True
 
     _prep(tmp_path, "agents:\n  disabled: [coach]\n")   # rebuild with coach off
     live.adopt_registry(app.build_engine())
     assert "coach" not in live._by_name            # the live engine reflects the rebuild
-    assert live._seeded is False                   # re-seed next tick
 
 
 async def test_reload_picks_up_a_new_dropin_and_clears_the_flag(tmp_path):

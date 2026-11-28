@@ -15,7 +15,6 @@ inventing them. OpenAI reasoning models reject function tools on
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import json
 import os
 import shutil
@@ -28,31 +27,6 @@ _DEFAULT_TIERS = {"fast": "gpt-5.6-luna", "reasoning": "gpt-5.6-terra"}
 _CLAUDE_CODE_TIERS = {"fast": "sonnet", "reasoning": "opus"}
 _MAX_TOOL_HOPS = 8   # on /v1/responses tools run ONE per hop (parallel_tool_calls off), so a
                      # tool-rich turn needs headroom; the chat loop may run several per hop
-
-# A per-run hook the tool loop calls (await) with (tool_name, args) BEFORE each tool runs, so a
-# host can publish live progress ("thinking" detail). It's a ContextVar so it's task-local: each
-# agent run sets its own, with no bleed between concurrently-running agents. Default None = off.
-_tool_reporter: contextvars.ContextVar = contextvars.ContextVar("ken_tool_reporter", default=None)
-
-
-def set_tool_reporter(fn):
-    """Install the tool-progress hook for the current run; returns a token for reset_tool_reporter."""
-    return _tool_reporter.set(fn)
-
-
-def reset_tool_reporter(token) -> None:
-    _tool_reporter.reset(token)
-
-
-async def _report_tool(name: str, args: dict) -> None:
-    """Fire the installed progress reporter (if any) with a tool about to run. Best-effort:
-    a reporter error is swallowed so live-progress can never break the tool loop."""
-    reporter = _tool_reporter.get()
-    if reporter is not None:
-        try:
-            await reporter(name, args)
-        except Exception:   # noqa: BLE001, S110 — progress is cosmetic, never fatal
-            pass
 
 
 class LLM(Protocol):
@@ -129,7 +103,6 @@ class OpenAILLM:
                 for tc in calls]})
             for tc in calls:                         # every call gets a tool message, in order
                 name, args = tc.function.name, _load_args(tc.function.arguments)
-                await _report_tool(name, args)
                 out = (await _run(specs[name].fn, args) if name in specs else f"unknown tool: {name}")
                 convo.append({"role": "tool", "tool_call_id": tc.id, "content": out})
         # hop cap hit with every call already answered: force a tools-off final answer
@@ -166,7 +139,6 @@ class OpenAILLM:
             for c in calls:
                 spec = specs.get(c.name)
                 args = _load_args(c.arguments)
-                await _report_tool(c.name, args)
                 out = (await _run(spec.fn, args) if spec else f"unknown tool: {c.name}")
                 outputs.append({"type": "function_call_output",
                                 "call_id": c.call_id, "output": out})
@@ -184,7 +156,6 @@ class OpenAILLM:
         outputs = []
         for c in pending:
             args = _load_args(c.arguments)
-            await _report_tool(c.name, args)
             out = (await _run(specs[c.name].fn, args) if c.name in specs
                    else f"unknown tool: {c.name}")
             outputs.append({"type": "function_call_output", "call_id": c.call_id, "output": out})
@@ -240,7 +211,6 @@ class ClaudeCodeLLM:
             if not call or not call.get("name"):
                 return str((turn or {}).get("final") or out.get("result") or "").strip()
             name, args = str(call["name"]), call.get("args") if isinstance(call.get("args"), dict) else {}
-            await _report_tool(name, args)
             result = await _run(specs[name].fn, args) if name in specs else f"unknown tool: {name}"
             out = await self._run(f"Result of {name}:\n{result}", resume=sid, schema=_CC_TURN, persist=True)
         out = await self._run("Answer now with what you have; do not call more tools.",

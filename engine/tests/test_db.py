@@ -3,9 +3,10 @@ from ken import db
 
 EXPECTED_TABLES = {
     "tasks", "events", "structured",
-    "conversations", "outbox", "inbox", "channel_cursors", "audit", "kv",
+    "outbox", "inbox", "audit", "kv",
 }
-GONE_TABLES = {"raw_events", "metrics", "notes"}   # the connector layer, dropped on migration
+# the connector layer and the chat-client tables, dropped on migration
+GONE_TABLES = {"raw_events", "metrics", "notes", "conversations", "channel_cursors", "agent_log"}
 
 
 async def _tables() -> set:
@@ -154,8 +155,7 @@ async def test_private_files_are_owner_only(tmp_path, monkeypatch):
     db.configure()
     await db.init_db()
     config.set_section_value("llm", "api_key", "SECRET")
-    config.write_bucket("slack", {"a": 1})
     home = tmp_path / "home"
     assert home.stat().st_mode & 0o777 == 0o700
-    for f in ("ken.db", "config.yaml", "state/slack.yaml"):
+    for f in ("ken.db", "config.yaml"):
         assert (home / f).stat().st_mode & 0o777 == 0o600, f

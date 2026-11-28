@@ -339,38 +339,6 @@ class Assistant(Agent):
         self._judge = judge   # the machine skeptic; None -> the gate applies directly
         self._rank = rank     # a Decisions ranker for the Today lanes; None -> deterministic lanes
 
-    async def act(self, ctx, proposal):
-        """The acts kip performs itself after a Yes: mark done, discard, move, assign, link. All
-        go through the same fast-track, audited edits the chat tools use — by task id."""
-        verb = proposal.intent.split(":", 1)[1]
-        meta = proposal.meta or {}
-        tid = str(meta.get("task_id", ""))
-        if verb == "mark_done":
-            out = await ctx.propose.complete(tid)
-            return "Marked done." if out == "completed" else "That task is no longer open."
-        if verb == "discard":
-            # an edit on the card is the user's own reason: it replaces the proposer's
-            asked = f"{meta.get('to', '')} \u2014 discard?"
-            mine = proposal.content.strip() if proposal.content.strip() != asked else ""
-            out = await ctx.propose.discard(tid, mine or str(meta.get("reason", "")))
-            return "Discarded. It is not counted as done." if out == "discarded" else "That task is no longer open."
-        if verb == "assign":
-            out = await ctx.propose.assign(tid, meta.get("owner") or None)
-            return "Reassigned." if out == "assigned" else "That task is no longer open."
-        if verb == "link_tasks":
-            out = await ctx.propose.link(tid, str(meta.get("depends_on", "")), remove=bool(meta.get("remove")))
-            return {"linked": "Linked.", "unlinked": "Unlinked.", "cycle": "That would make a cycle, so I left it.",
-                    "link_absent": "It does not wait on that."}.get(out, "That task is no longer open.")
-        if verb == "reschedule":
-            at = int(meta.get("at", 0))
-            out = await ctx.propose.reschedule(tid, at)
-            if out == "rescheduled":
-                return f"Moved to {when_label(at, ctx.now)}."
-            if out == "reschedule_invalid":
-                return "That time has already passed, so I left the task where it was."
-            return "That task is no longer open."
-        raise NotImplementedError(verb)
-
     @staticmethod
     async def _trail(ctx, kind: str, reason: str) -> None:
         if ctx.audit is not None:

@@ -263,7 +263,7 @@ async def _apply_routed(proposal, *, conversation_id: str, author: str, judge, m
             return "pending"
         if proposal.intent in ("complete", "discard", "reschedule", "assign", "link_tasks"):
             # a task EDIT from untrusted content never lands silently either: it becomes the
-            # same "done?" / "Discard?" / "Reschedule?" card the maintainer raises, performed by kip on Yes
+            # same "done?" / "Discard?" / "Reschedule?" card the maintainer raises, applied by the gate on Yes
             task = await store.task_by_id(proposal.content)
             if task is None or task.status != "open":
                 return "task_absent"
@@ -872,6 +872,22 @@ async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = 
         # no outcome row yet: the act may fail and be retried; close_act writes the ONE row
         # when it is done (a No still writes 'rejected' above)
         await _db.audit("act_approved", p["kind"], f"by {author}; proposed by {p['author']}")
+        verb = p["kind"].split(":", 2)[1]
+        if verb in _TASK_ACTS:
+            # an edit of one of the user's own tasks: the gate applies it itself and closes the
+            # card. `details` stays empty, so the engine has nothing to hand to an agent.
+            try:
+                line = await _task_act(verb, json.loads(p["meta"]) if p["meta"] else {}, edit or p["content"],
+                                       conversation_id=p["conversation_id"])
+            except Exception as exc:  # noqa: BLE001 — the card stays open, so a second Yes retries
+                await _db.audit("act_failed", f"act:{verb}", f"kip: {exc!r}")
+                await _error(p["conversation_id"], f"Couldn't do that: {exc} — tap Yes to retry.")
+                return "act"
+            await _outcome_row(ask_id, p, approved=True)
+            await _delete_pending(ask_id)
+            await _db.audit("act_done", f"act:{verb}", f"kip: {line}")
+            await _confirm(p["conversation_id"], line)
+            return "act"
         if details is not None:
             details["proposal"] = Proposal(
                 intent=p["kind"].split(":", 2)[0] + ":" + p["kind"].split(":", 2)[1],
@@ -1086,6 +1102,40 @@ def _batch_note(items: list) -> str:
         if extra:
             out += ["    " + ln for ln in extra.splitlines()]
     return "\n".join(out)
+
+
+_TASK_ACTS = frozenset({"mark_done", "discard", "reschedule", "assign", "link_tasks"})
+
+
+async def _task_act(verb: str, meta: dict, content: str, *, conversation_id: str) -> str:
+    """Apply an approved task-edit card (done? / discard? / reschedule? / assign? / link?) and
+    return the line the user reads. These are the same audited edits a direct write uses."""
+    tid = str(meta.get("task_id", ""))
+    gone_line = "That task is no longer open."
+
+    async def edit(intent: str, at: int | None = None, **m) -> str:
+        return await _apply(Proposal(intent=intent, content=tid, at=at, provenance=Provenance.USER_INSTRUCTED, meta=m),
+                            conversation_id=conversation_id, author="kip")
+
+    if verb == "mark_done":
+        return "Marked done." if await edit("complete") == "completed" else gone_line
+    if verb == "discard":
+        # an edit on the card is the user's own reason: it replaces the proposer's
+        asked = f"{meta.get('to', '')} \u2014 discard?"
+        mine = content.strip() if content.strip() != asked else ""
+        out = await edit("discard", reason=mine or str(meta.get("reason", "")))
+        return "Discarded. It is not counted as done." if out == "discarded" else gone_line
+    if verb == "assign":
+        return "Reassigned." if await edit("assign", owner=meta.get("owner") or None) == "assigned" else gone_line
+    if verb == "link_tasks":
+        out = await edit("link_tasks", depends_on=str(meta.get("depends_on", "")), remove=bool(meta.get("remove")))
+        return {"linked": "Linked.", "unlinked": "Unlinked.", "cycle": "That would make a cycle, so I left it.",
+                "link_absent": "It does not wait on that."}.get(out, gone_line)
+    at = int(meta.get("at", 0))                                    # reschedule
+    out = await edit("reschedule", at=at)
+    if out == "rescheduled":
+        return f"Moved to {when_label(at, now_ms())}."
+    return "That time has already passed, so I left the task where it was." if out == "reschedule_invalid" else gone_line
 
 
 async def _outcome_row(ask_id: str, p, *, approved: bool, outcome: str | None = None, extra: dict | None = None) -> None:

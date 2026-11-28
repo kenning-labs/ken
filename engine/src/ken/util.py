@@ -219,3 +219,14 @@ def gone(at: int, now: int) -> bool:
     if (local.hour, local.minute, local.second) in ((0, 0, 0), (9, 0, 0)):
         return int(local.replace(hour=23, minute=59, second=59).timestamp() * 1000) < now
     return at < now
+
+
+def parse_when(when: str) -> int | None:
+    """A local ISO 8601 datetime (e.g. 2026-08-17T15:00) -> ms epoch. Empty or unparseable ->
+    None (the task is simply un-timed, never an error)."""
+    if not when:
+        return None
+    try:
+        return int(datetime.fromisoformat(when).timestamp() * 1000)   # naive -> local, by design
+    except (ValueError, TypeError):                                   # bad string OR a non-string
+        return None

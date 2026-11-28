@@ -443,11 +443,11 @@ async def chat(item_id: str, text: str, *, judge=None, action_id: str | None = N
     `revise_fix` and `skip` (never Apply: that is the user's tap). The thread is stored on the item,
     each Dreamer message with the actions it took. A model failure still records what was done.
     Returns {reply, outcome, closed, actions}; the engine posts it as the answer to `action_id`."""
-    from .agents.assistant import _parse_when
-    from .agents.base import Context, Slice
-    from .capabilities import MemoryReader, Proposer
+    from .agents.base import Context
+    from .capabilities import Proposer
     from .captures import Captures
     from .contracts import Evidence, Provenance
+    from .util import parse_when
 
     item = await get(item_id)
     if item is None or item["status"] != "open":
@@ -460,10 +460,9 @@ async def chat(item_id: str, text: str, *, judge=None, action_id: str | None = N
         return {"reply": "The Dreamer has no model, so it cannot answer.", "outcome": "no_model", "closed": False, "actions": []}
     now, tidy = now_ms(), item["kind"] == "tidy"
     ctx = Context(conversation_id=bus.MAIN, now=now, message=text)
-    ctx.memory = MemoryReader(Slice(structured=list(_KINDS.values()) + ["preferences", "facts"], tasks="open", events="recent"))
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="Dreamer", action_id=action_id)   # its cards answer THIS turn
     cap = Captures(ctx, judge=judge, message=text, evidence=[Evidence(ref=f"inbox:{item_id}", source="Dreamer Inbox")],
-                   provenance=Provenance.USER_INSTRUCTED, parse_when=_parse_when)
+                   provenance=Provenance.USER_INSTRUCTED, parse_when=parse_when)
     actions: list[dict] = []
     state = {"closed": None, "fix": None}
 

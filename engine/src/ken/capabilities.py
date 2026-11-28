@@ -19,9 +19,9 @@ Three capabilities:
 """
 from __future__ import annotations
 
-from .agents.base import Proposal, Slice
+from .agents.base import Slice
 from .consent import gate
-from .contracts import Provenance
+from .contracts import Proposal, Provenance
 from .memory import store
 
 

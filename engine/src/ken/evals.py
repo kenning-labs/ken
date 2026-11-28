@@ -18,9 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import db
-from .agents.base import Proposal
 from .consent import gate
-from .contracts import Evidence, Provenance, StructuredEntry
+from .contracts import Evidence, Proposal, Provenance, StructuredEntry
 from .conversation import bus
 from .memory import store
 from .util import now_ms

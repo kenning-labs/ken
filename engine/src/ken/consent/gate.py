@@ -18,10 +18,10 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from .. import db as _db
-from ..agents.base import Proposal
 from ..contracts import (
     NOUN,
     ActionChoice,
+    Proposal,
     Provenance,
     Renderable,
     RenderableKind,

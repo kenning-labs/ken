@@ -405,7 +405,7 @@ class Engine:
                                          details=details)
             finally:
                 gate._ACTION.reset(stamp)
-            if out == "act":
+            if out == "act" and "proposal" in details:      # a task edit is already applied by the gate
                 await self._act(details)
             # the true outcome for a client that decided by tool (applied / rejected / restaled /
             # no_pending / act); silent, the gate already posted the human confirmation

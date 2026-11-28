@@ -4,9 +4,9 @@ Two passes, each a card, never a silent change (everything goes through the gate
 
   close the loop   a task that was REPORTED on (an event cites it) but is still open,
                    overdue or untimed, LOOP_DAYS after the last report → "done?" — a Yes
-                   marks it done (act:mark_done, via kip), a No leaves it open
+                   marks it done (act:mark_done, applied by the gate), a No leaves it open
   stale            a task overdue by STALE_DAYS+ with no report → "drop it?" — a Yes
-                   drops it, not counted as done (act:discard, via kip); a No keeps it
+                   drops it, not counted as done (act:discard, applied by the gate); a No keeps it
 
 A No is remembered: the stamp per (task, due time | last report) means the same question
 is never asked twice; a Yes moves the task or closes it, so the stamp stops matching.

@@ -1124,3 +1124,34 @@ async def test_a_links_card_writes_links_only_asks_once_and_merges_a_second_prop
     row = await _one_pending()
     assert await gate.resolve(row["ask_id"], approved=False, conversation_id=bus.MAIN) == "rejected"
     assert await _links("people.ruth") == [("people.ruth", "projects.crumbly", "owner"), ("people.ruth", "projects.recipes", "member")]
+
+
+async def test_a_yes_on_a_task_card_is_applied_by_the_gate_with_no_agent(tmp_path):
+    await _setup(tmp_path)
+    tid, _ = await store.add_task("send the invoice", Provenance.USER_STATED)
+    out = await gate.apply(Proposal(intent="complete", content=tid, provenance=Provenance.WORLD),
+                           conversation_id=bus.MAIN, author="codex")
+    assert out == "pending" and len(await store.open_tasks()) == 1     # nothing changes before the Yes
+    async with db.get_db() as c:
+        ask_id = (await (await c.execute("SELECT ask_id FROM pending")).fetchone())["ask_id"]
+    details = {}
+    assert await gate.resolve(ask_id, approved=True, conversation_id=bus.MAIN, details=details) == "act"
+    assert details == {}                                               # nothing left for an agent to perform
+    assert await store.open_tasks() == [] and "Marked done." in await _feedback()
+    assert await gate.open_ask(ask_id) is None
+    assert await gate.resolve(ask_id, approved=True, conversation_id=bus.MAIN) == "no_pending"   # a second tap
+
+
+async def test_a_yes_through_an_engine_with_no_agent_still_applies_a_task_card(tmp_path):
+    from ken.engine import Engine
+    await _setup(tmp_path)
+    tid, _ = await store.add_task("book the venue", Provenance.USER_STATED)
+    await gate.apply(Proposal(intent="discard", content=tid, provenance=Provenance.WORLD, meta={"reason": "cancelled"}),
+                     conversation_id=bus.MAIN, author="codex")
+    async with db.get_db() as c:
+        ask_id = (await (await c.execute("SELECT ask_id FROM pending")).fetchone())["ask_id"]
+    await bus.append_action(Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.ACTION_RESPONSE,
+                                   channel="mcp:user", token=f"approve:{ask_id}", anchor=ask_id, at=now_ms()))
+    await Engine().pump_inbox()                                        # no agent is registered
+    task = await store.task_by_id(tid)
+    assert task.status == "dropped" and "Discarded. It is not counted as done." in await _feedback()

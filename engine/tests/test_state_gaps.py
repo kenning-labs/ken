@@ -98,9 +98,7 @@ async def test_assign_from_an_agent_token_asks_first(tmp_path):
     from ken.consent import gate
     details: dict = {}
     assert await gate.resolve(card["card_id"], approved=True, details=details) == "act"
-    ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="")
-    ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
-    assert await Assistant().act(ctx, details["proposal"]) == "Reassigned."    # kip performs it on the Yes
+    assert details == {}                                    # the gate applied it; no agent performs it
     assert (await store.task_by_id(tid)).owner == "people.ruth"
 
 

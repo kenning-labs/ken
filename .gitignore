@@ -12,10 +12,6 @@ htmlcov/
 dist/
 build/
 
-# Node / CLI
-node_modules/
-cli/dist/
-
 # Runtime + secrets — private, never committed (lives in ~/.ken)
 .env
 *.db

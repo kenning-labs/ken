@@ -1,7 +1,7 @@
 # Architecture
 
 How Ken is put together, for someone about to change it. If you want to *use* Ken, read the
-[README](README.md); if you want to *extend* it with a plugin, read [AGENTS.md](AGENTS.md).
+[README](README.md); a coding agent that works on this repo reads [AGENTS.md](AGENTS.md) first.
 This is the map of the machine itself.
 
 ## One idea

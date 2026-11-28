@@ -5,21 +5,21 @@
 # Your real ~/.ken/config.yaml is private and is never committed. This example
 # holds placeholders only — never put a real secret in a tracked file.
 
-# LLM provider (optional). With a key the assistant holds a real conversation;
-# without one, `tell` reports are not processed (outcome no_model) and writes are not
+# LLM provider (optional). With a model, Ken judges each write and reads free-text `tell`
+# reports; without one, `tell` reports are not processed (outcome no_model) and writes are not
 # judged; the typed MCP writes still work.
 #
-# Models are chosen by TIER: a tier maps to a model, and each agent picks a tier.
-# Change a tier here and every agent on it moves together. To pin one agent to a
-# specific model, add it under `overrides` (by agent name) — that wins over its tier.
+# Models are chosen by TIER: the judge uses `fast`; the reader of `tell` reports uses
+# `reasoning`, and so does the Dreamer when it has no model of its own. To pin one job to a
+# specific model, add it under `overrides`: Judge, Assistant (the `tell` reader) or Dreamer.
 llm:
   provider: "openai"
   api_key: "YOUR_OPENAI_API_KEY"
   tiers:
-    fast: "gpt-5.6-luna"          # chat and simple work (the assistant, the judge fallback)
-    reasoning: "gpt-5.6-terra"    # real reasoning (e.g. a Garden agent)
-  # overrides:                    # optional — pin one agent to any model
-  #   GardenAgent: "gpt-5.6-sol"
+    fast: "gpt-5.6-luna"          # the judge, when Decisions cannot answer
+    reasoning: "gpt-5.6-terra"    # reading `tell` reports
+  # overrides:                    # optional — pin one job to any model
+  #   Dreamer: "gpt-5.6-sol"
   # api_style: "chat"             # tool calls over /v1/chat/completions, for a host with no /v1/responses (default: responses)
 
 # No API key? Already paying for Claude? Use your own Claude Code login instead: the engine
@@ -28,8 +28,8 @@ llm:
 # llm:
 #   provider: "claude-code"
 #   tiers:
-#     fast: "sonnet"              # the judge, chat
-#     reasoning: "opus"           # the assistant's reasoning
+#     fast: "sonnet"              # the judge
+#     reasoning: "opus"           # reading `tell` reports
 #   # reasoning_effort: "high"    # optional: low | medium | high | xhigh | max
 #   # claude_bin: "/path/to/claude"   # optional, when `claude` is not on PATH
 # Each call starts a process, so an answer takes a few seconds more than an API call.

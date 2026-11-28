@@ -12,21 +12,7 @@
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://api.kenninglabs.com/u/{uid}/mcp",
-      "variables": {
-        "uid": {
-          "description": "The part after /u/ in the MCP URL under Settings at app.kenninglabs.com",
-          "isRequired": true
-        }
-      },
-      "headers": [
-        {
-          "name": "Authorization",
-          "description": "Bearer, then 'Your token' from Settings at app.kenninglabs.com",
-          "isRequired": true,
-          "isSecret": true
-        }
-      ]
+      "url": "https://api.kenninglabs.com/mcp"
     }
   ]
 }

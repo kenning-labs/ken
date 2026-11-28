@@ -733,7 +733,7 @@ def build_parser() -> argparse.ArgumentParser:
     maintp = sub.add_parser("maintain", help="run the maintainer pass now (done? and still-real? cards)")
     maintp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
 
-    dreamp = sub.add_parser("dream", help="run the Dreamer's night now: asks and looks to the Inbox, tidy to cards")
+    dreamp = sub.add_parser("dream", help="run the Dreamer's night now: asks, looks and small fixes go to the Inbox")
     dreamp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
 
     evalp = sub.add_parser("eval", help="the card scoreboard; or `eval reconcile` / `eval context` (the gated evals)")

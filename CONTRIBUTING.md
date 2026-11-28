@@ -2,7 +2,7 @@
 
 Thanks for your interest in Ken — a local context engine behind an MCP server
 that you run on your own machine and extend. Contributions are welcome: bug
-reports, fixes, docs, and new agents.
+reports, fixes and docs.
 
 ## License
 
@@ -39,15 +39,13 @@ python3.12 -m venv .venv    # any python3.11+ works
   ids. Never paste real chats, names or work data, even "lightly trimmed". CI scans every push
   for secrets (gitleaks).
 
-## Writing an agent
+## Agents
 
-Ken is built to be extended. There is no connector layer: an agent fetches its own
-data through tools.
-
-- An agent inside the engine is one `.py` file dropped into `~/.ken/agents/`; Ken
-  discovers it on start. The contract is [AGENTS.md](AGENTS.md), and
-  `engine/src/ken/agents/assistant.py` (kip) is the full worked example.
-- An agent outside the engine is any MCP client; it needs only the MCP tools.
+- **An agent that uses Ken** is any MCP client. It fetches its own data and needs only the MCP
+  tools. The short contract is at the end of [AGENTS.md](AGENTS.md).
+- **A coding agent that works on this repo** reads [AGENTS.md](AGENTS.md) first.
+- **Agents inside the engine** (one `.py` file in `~/.ken/agents/`) are from an older design and
+  are planned for removal. Do not build on them.
 
 ## Reporting bugs
 

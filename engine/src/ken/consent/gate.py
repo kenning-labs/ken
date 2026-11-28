@@ -3,7 +3,7 @@
 Toll by target-stakes. Stakes is a property of the target kind, not the
 proposer's choice. Fast-track applies and logs, without interrupting. Ask emits
 an approval request to the conversation, and records a pending row it can resolve
-later on the user's yes/no. No batching in V1.
+later on the user's yes/no. One batch exists: a hydrate batch is one card.
 
 Each ask has a stable id. The tap token carries that id, and the pending row is
 keyed by it, so a tap always resolves the exact question the card showed — a
@@ -224,10 +224,10 @@ async def _apply_routed(proposal, *, conversation_id: str, author: str, judge, m
                          note=_batch_note(items))
         return "pending"
     # The untrusted-source choke, BEFORE the judge routes: a task/event proposed from
-    # WORLD-class content (e.g. a Slack agent reading someone else's message) is
+    # WORLD-class content (any write that comes in on an agent token) is
     # prompt-injectable and must never fast-track OR silently collapse onto an existing
-    # row. A task ASKS (a card the user approves); an event is DENIED — nothing may write
-    # immutable history from untrusted content, and no agent proposes WORLD events today.
+    # row. A task ASKS (a card the user approves), and so does an event — nothing may write
+    # immutable history from untrusted content without a Yes. Every agent token is WORLD.
     # (A structured belief falls through to the judge here; its terminal write is carded for
     # WORLD in _apply — the ask-namespace path already cards, the fast-track path too — so no
     # WORLD structured write fast-tracks either.)

@@ -20,7 +20,7 @@ async def _setup(tmp_path):
 # 1 — an agent cannot lower its own consent toll (deny-by-default) ────────────
 
 def test_consent_denies_unknown_namespace_by_default():
-    assert consent_level("patterns.recovery") == "fast_track"
+    assert consent_level("preferences.tone") == "fast_track"
     assert consent_level("goals.race") == "ask"
     assert consent_level("made_up_ns.x") == "ask"          # not proposer's choice
 

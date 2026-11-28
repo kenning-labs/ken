@@ -47,7 +47,7 @@ from . import judge as _judge
 # Only these namespaces are low-stakes enough to apply without asking. Everything
 # else -> ask. Deny-by-default: an agent cannot invent a fast-track namespace, so
 # it cannot lower its own toll. (ARCHITECTURE.md rule 1)
-_FAST_TRACK_NAMESPACES = frozenset({"patterns", "preferences"})
+_FAST_TRACK_NAMESPACES = frozenset({"preferences"})
 
 
 def consent_level(kind: str) -> str:
@@ -1185,27 +1185,7 @@ async def open_ask(ask_id: str):
     return await _load_pending(ask_id)
 
 
-async def reprompt(ask_id: str) -> None:
-    """Re-show an open ask's Yes/No card. Used when the user answers in words
-    instead of tapping: we keep the ask alive rather than route the reply as a
-    normal message, which would silently drop the consent. No-op if it is gone."""
-    p = await _load_pending(ask_id)
-    if p is None:
-        return
-    # a conflict card keeps its existing-vs-proposed framing on re-show.
-    existing = _snapshot_content(p["existing_snapshot"])            # None when nothing was snapshotted
-    meta = json.loads(p["meta"]) if p["meta"] else {}
-    context = _batch_note(meta.get("items") or []) if p["ask_type"] == "batch" else meta.get("context")
-    if p["ask_type"] != "batch" and _link_note(meta):
-        context = (context + "\n" if context else "") + _link_note(meta)
-    await bus.append_renderable(_ask_card(
-        ask_id, conversation_id=p["conversation_id"], author=p["author"],
-        question=p["content"], target=p["kind"], subject=meta.get("to") or None,
-        note=(context + "\n" if context else "") + "Please tap Yes or No.",
-        existing=existing, proposed=p["content"] if existing is not None else None))
-
-
-# ── the ask card (one shape, reused by apply and reprompt) ────────────────────
+# ── the ask card (one shape) ────────────────────
 
 def _ask_card(ask_id: str, *, conversation_id: str, author: str, question: str,
               target: str, note: str | None = None,

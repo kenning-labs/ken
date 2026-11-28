@@ -30,10 +30,10 @@ class AdviceAgent(Agent):
 
 class MaintainerAgent(Agent):
     triggers = [OnSchedule(EVERY_MINUTE)]
-    slice = Slice(structured=["patterns"])
+    slice = Slice(structured=["preferences"])
 
     async def run(self, ctx):
-        return Proposal(intent="structured:patterns.recovery",
+        return Proposal(intent="structured:preferences.recovery",
                         content="readiness dips on high-load days",
                         evidence=[Evidence(ref="readiness-2026-08-10", source="tracker")])
 
@@ -175,10 +175,10 @@ async def test_maintenance_proposal_becomes_structured(tmp_path):
 
     await eng.tick()
 
-    entries = await store.get_structured("patterns.")
+    entries = await store.get_structured("preferences.")
     assert len(entries) == 1
     e = entries[0]
-    assert e.kind == "patterns.recovery"
+    assert e.kind == "preferences.recovery"
     assert e.evidence and e.evidence[0].source == "tracker"
 
 

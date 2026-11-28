@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 
 def when_label(ms: int, now: int | None = None) -> str:
@@ -141,19 +141,6 @@ def stable_id(*parts: object) -> str:
     same id, so INSERT OR IGNORE can deduplicate."""
     h = hashlib.sha1("|".join(str(p) for p in parts).encode("utf-8"))
     return h.hexdigest()[:16]
-
-
-def day_from_ms(ms: int) -> str:
-    """UTC ISO date for a ms-epoch timestamp — a safe fallback when a connector
-    does not stamp its own day."""
-    return datetime.fromtimestamp(ms / 1000, tz=UTC).date().isoformat()
-
-
-def ms_from_day(day: str) -> int:
-    """Ms epoch for UTC midnight of an ISO date — the inverse of day_from_ms, so a
-    connector that reports a `day` can stamp a stable event time for the cursor."""
-    dt = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC)
-    return int(dt.timestamp() * 1000)
 
 
 # ── a deadline phrase in a task's text ──────────────────────────────────────

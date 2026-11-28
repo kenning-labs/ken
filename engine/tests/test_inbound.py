@@ -139,16 +139,6 @@ async def test_bare_message_without_assistant_is_audited(tmp_path):
     assert n == 1
 
 
-async def test_seed_sessions_lists_each_agents_tab(tmp_path):
-    await _setup(tmp_path)
-    eng = _engine_with_agents()
-    await eng.seed_sessions()
-    async with db.get_db() as c:
-        cur = await c.execute("SELECT id FROM conversations ORDER BY id")
-        ids = {r["id"] for r in await cur.fetchall()}
-    assert {"main", "other"} <= ids       # a tab exists for each agent, pre-conversation
-
-
 async def test_misroute_replies_in_the_originating_session_and_audits(tmp_path):
     await _setup(tmp_path)
     eng = _engine_with_agents()
@@ -176,28 +166,6 @@ async def test_two_agents_on_one_session_is_refused(tmp_path):
         assert "main" in str(e)
     else:
         raise AssertionError("expected a session collision to be refused")
-
-
-async def test_seed_backfills_a_null_title(tmp_path):
-    await _setup(tmp_path)
-    await bus.ensure_conversation("main")                # a plain writer, title null
-    eng = _engine_with_agents()
-    await eng.seed_sessions()
-    async with db.get_db() as c:
-        cur = await c.execute("SELECT title FROM conversations WHERE id='main'")
-        (title,) = await cur.fetchone()
-    assert title == "Assistant"                          # seed filled the label
-
-
-async def test_seed_orders_tabs_by_registration(tmp_path):
-    await _setup(tmp_path)
-    eng = _engine_with_agents()                          # Other first, Assistant second
-    await eng.seed_sessions()
-    async with db.get_db() as c:
-        cur = await c.execute(
-            "SELECT id FROM conversations WHERE parent_id IS NULL ORDER BY created_at")
-        order = [r["id"] for r in await cur.fetchall()]
-    assert order == ["other", "main"]                   # deterministic, no same-ms tie
 
 
 # ── token dispatch (internal tools only) ─────────────────────────────────────
@@ -272,26 +240,6 @@ async def test_identical_reproposal_emits_one_card(tmp_path):
     assert len(await _asks_for("goals.race")) == 1           # not spammed
 
 
-async def test_typed_reply_to_an_ask_reprompts_not_routes(tmp_path):
-    await _setup(tmp_path)
-    Goal.last = None
-    p = Proposal(intent="structured:goals.race", content="run a 10k",
-                 provenance=Provenance.AGENT_INFERRED)
-    await gate.apply(p, conversation_id=bus.MAIN, author="Goal")
-    card = await _latest_ask("goals.race")
-
-    eng = Engine()
-    eng.register_agent(Goal())                               # would receive a routed reply
-    await bus.append_action(_msg("yes do it", anchor=card.id))
-    await eng.pump_inbox()
-
-    assert Goal.last is None                                 # not routed to the agent
-    assert await store.get_structured("goals.") == []        # consent not silently applied
-    reshown = await _asks_for("goals.race")
-    assert len(reshown) == 2                                 # original + re-prompt
-    assert reshown[-1].body.get("note") == "Please tap Yes or No."
-
-
 async def test_typed_yes_resolves_the_ask_end_to_end(tmp_path):
     # the whole loop: an ask is open -> the user types "yes" (the CLI turns a bare
     # yes/number into this action_response, anchored to the card) -> the fact is
@@ -337,26 +285,6 @@ async def test_replayed_approve_is_idempotent(tmp_path):
         cur = await c.execute("SELECT changelog FROM structured WHERE id='goals.race'")
         row = await cur.fetchone()
     assert len(json.loads(row["changelog"])) == 1           # applied once, not twice
-
-
-async def test_done_token_completes_a_task(tmp_path):
-    await _setup(tmp_path)
-    tid, _ = await store.add_task("call mom", Provenance.USER_STATED)
-    eng = Engine()
-    await bus.append_action(_resp(f"done:{tid}"))
-    await eng.pump_inbox()
-    assert await store.open_tasks() == []
-
-
-async def test_forged_done_token_changes_nothing(tmp_path):
-    await _setup(tmp_path)
-    eng = Engine()
-    await bus.append_action(_resp("done:does-not-exist"))
-    await eng.pump_inbox()
-    async with db.get_db() as c:
-        cur = await c.execute("SELECT COUNT(*) FROM audit WHERE kind='token_noop'")
-        (n,) = await cur.fetchone()
-    assert n == 1                                             # audited, no invented task
 
 
 async def test_unknown_token_does_nothing_but_audit(tmp_path):
@@ -427,12 +355,12 @@ async def test_round_trip_schedule_ask_then_user_approves(tmp_path):
 async def test_retire_deletes_a_fast_track_belief(tmp_path):
     await _setup(tmp_path)
     await store.upsert_structured(StructuredEntry(
-        id="patterns.focus.x", kind="patterns.focus.x", subject="you",
+        id="preferences.focus.x", kind="preferences.focus.x", subject="you",
         content="c", provenance=Provenance.AGENT_INFERRED), change_note="t")
-    out = await gate.apply(Proposal(intent="retire:patterns.focus.x", content="",
+    out = await gate.apply(Proposal(intent="retire:preferences.focus.x", content="",
                                     provenance=Provenance.AGENT_INFERRED),
                            conversation_id=bus.MAIN, author="PatternAgent")
-    assert out == "retired" and await store.get_structured("patterns.") == []
+    assert out == "retired" and await store.get_structured("preferences.") == []
 
 
 async def test_retire_of_a_user_belief_asks_not_denies(tmp_path):
@@ -451,7 +379,7 @@ async def test_retire_of_a_user_belief_asks_not_denies(tmp_path):
 
 async def test_retire_of_a_missing_belief_is_absent(tmp_path):
     await _setup(tmp_path)
-    out = await gate.apply(Proposal(intent="retire:patterns.focus.ghost", content="",
+    out = await gate.apply(Proposal(intent="retire:preferences.focus.ghost", content="",
                                     provenance=Provenance.AGENT_INFERRED),
                            conversation_id=bus.MAIN, author="PatternAgent")
     assert out == "absent"

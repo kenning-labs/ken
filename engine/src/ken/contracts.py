@@ -128,7 +128,6 @@ class RenderableKind(str, Enum):
     ADVICE = "advice"          # an agent's authored text (a reminder is an advice whose
                                # body carries type=reminder — the flavor is in the body,
                                # not a distinct kind, so the interface styles it from there)
-    STATE_VIEW = "state_view"  # your state, rendered verbatim
     ASK = "ask"                # a consent approval request
 
 
@@ -150,13 +149,11 @@ class Renderable:
     author: str                          # the agent that spoke; shown as a tag
     body: dict                           # kind-specific: text, card, question...
     actions: list[ActionChoice] = field(default_factory=list)
-    deliver_by: int | None = None
     at: int = 0
 
 
 class ActionKind(str, Enum):
     MESSAGE = "message"                  # free text (or transcribed voice)
-    COMMAND = "command"                  # a slash-command
     ACTION_RESPONSE = "action_response"  # a tapped choice / answered ask
     TOOL = "tool"                        # a typed write from an interface: text = {"tool", "args"}
 

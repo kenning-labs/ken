@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Removed code that no client used: the live tool-progress hook, the `conversations`,
+  `channel_cursors` and `agent_log` tables (dropped from an existing database at start), the
+  `done:` tap token, the re-shown card for a typed reply, and the slash-command action kind.
+- Removed agent config buckets (`ctx.config`, `~/.ken/state/`). No shipped agent used them. A
+  drop-in agent that declared `config` must read its settings another way.
+- `patterns.*` records no longer save without a card. Only `preferences.*` does.
+- Task edits that the gate applies directly (completed, rescheduled, merged) now show in
+  `ken activity`.
+
 ## 0.1.0 — 2026-10-31
 
 The first public release.

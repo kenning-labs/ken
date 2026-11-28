@@ -17,18 +17,16 @@ from datetime import datetime
 from .agents.base import (
     Advice,
     Agent,
-    Config,
     Context,
     OnSchedule,
     Proposal,
     agent_handle,
     agent_name,
 )
-from .capabilities import ConfigStore, MemoryReader, Proposer, ViewPublisher
+from .capabilities import MemoryReader, Proposer, ViewPublisher
 from .consent import gate
 from .contracts import ActionKind, Evidence, Provenance, Renderable, RenderableKind
 from .conversation import bus
-from .llm import reset_tool_reporter, set_tool_reporter
 from .memory import store
 from .schedule import cron_matches
 from .util import new_id, now_ms, real_ms
@@ -41,20 +39,6 @@ _REMINDER_STALE_MS = 4 * 3_600_000  # a reminder more than 4h late is retired, n
 # (a bare `@example` still addresses it), and the rest — possibly empty — is the
 # message. Only a LEADING @ counts, so "email@x" / "a @b" are never mentions.
 _MENTION = re.compile(r"^\s*@([a-z0-9-]+)[\s,:;.!?]*(.*)$", re.IGNORECASE | re.DOTALL)
-
-
-def _progress_step(tool: str, args: dict) -> str:
-    """A compact single-line label for a live tool call — the tool name plus its most telling
-    arg (channel / query / who / text), for the interface's 'thinking' detail. Newlines are
-    flattened so a multi-line arg can't break the one-line spinner row."""
-    hint = ""
-    if isinstance(args, dict):
-        for k in ("channel", "query", "name_or_id", "text"):
-            v = args.get(k)
-            if v is not None and str(v).strip():
-                hint = " ".join(str(v).split())[:48]   # collapse any newlines/runs of whitespace
-                break
-    return f"{tool} {hint}".strip()
 
 
 def _said_at(action) -> int | None:
@@ -89,7 +73,6 @@ class Engine:
         self.judge = None                          # the fast-tier judge for typed writes (app sets it)
         self._last_heartbeat = 0                   # throttles the liveness write
         self._last_sched_min = -1                  # schedule is checked once a minute
-        self._seeded = False
         self.discovery_skips: list[tuple[str, str]] = []   # drop-ins that failed to load
         self._audited_skips: set = set()   # (src, err) already trailed — dedup across reloads
         self._chatting: set[str] = set()   # Inbox items with a Dreamer turn running
@@ -137,7 +120,6 @@ class Engine:
         self._by_handle = other._by_handle
         self.assistant = other.assistant
         self.discovery_skips = other.discovery_skips
-        self._seeded = False
 
     async def audit_discovery_skips(self) -> None:
         """Record any drop-in agent that failed to load — a bad plugin is skipped at
@@ -174,16 +156,6 @@ class Engine:
             if stale:
                 await c.commit()
 
-    async def seed_sessions(self) -> None:
-        """Make each agent's session exist so an interface can list the tabs even
-        before anyone has spoken. Idempotent. A strictly increasing created_at
-        keeps the tabs in registration order (the assistant first) instead of
-        tying when several seed within the same millisecond."""
-        base = now_ms()
-        for i, a in enumerate(self.agents):
-            await bus.ensure_conversation(a.session, title=agent_name(a),
-                                          agent=agent_name(a), created_at=base + i)
-
     # ── reason ───────────────────────────────────────────────────────────────
 
     async def _assemble(self, agent: Agent, *, message: str = "",
@@ -201,15 +173,6 @@ class Engine:
         ctx.memory = MemoryReader(s)
         ctx.propose = Proposer(conversation_id=cid, author=agent_name(agent), action_id=action_id or None)
         ctx.view = ViewPublisher(agent.session)
-        grant = getattr(agent, "config", None)
-        if isinstance(grant, str):                        # sugar: `config = "slack"` = read+write it
-            grant = Config(read=[grant], write=[grant])
-        elif grant is None:                               # no grant → empty; any ctx.config(x) raises ScopeError
-            grant = Config()
-        elif not isinstance(grant, Config):
-            raise TypeError(f"{agent_name(agent)}.config must be a str or Config, "
-                            f"not {type(grant).__name__}")
-        ctx.config = ConfigStore(read=grant.read, write=grant.write, author=agent_name(agent))
         # an audit trail an agent may leave (e.g. what a brief dropped) — tagged by the agent,
         # so the module never imports db. Best-effort; a logging miss never fails a run.
         who = agent_name(agent)
@@ -245,25 +208,7 @@ class Engine:
                                    cron=cron, action_id=reply_to)
         ctx.task_id, ctx.provenance, ctx.action_id, ctx.source = task_id, provenance, reply_to, source
         ctx.ref, ctx.said_at = ref, said_at
-        # Publish live tool-call progress to a per-conversation kv while the agent runs, so an
-        # interface can show what it's doing under the "thinking" spinner. ONLY for a user-driven
-        # turn (a message) — that's when a spinner is actually waiting; a proactive run (cron/data)
-        # on the same MAIN conversation must not paint its steps under the user's wait. The value
-        # carries a timestamp so a stale write (engine killed before the clear) reads as not-live.
-        steps: list[str] = []
-        token = None
-        if message:
-            async def _report(tool: str, args: dict) -> None:
-                steps.append(_progress_step(tool, args))
-                await store.set_meta(f"progress:{cid}",
-                                     json.dumps({"at": now_ms(), "steps": steps[-6:]}))
-            token = set_tool_reporter(_report)
-        try:
-            out = await agent.run(ctx)
-        finally:
-            if token is not None:
-                reset_tool_reporter(token)
-                await store.set_meta(f"progress:{cid}", "")   # clear the live steps when the run ends
+        out = await agent.run(ctx)
         await store.bump(f"run:{name}", now_ms())
         if out is not None:
             await store.bump(f"spoke:{name}", now_ms())   # produced output, not a quiet run
@@ -312,8 +257,6 @@ class Engine:
             await self._route_message(action)
         elif action.kind == ActionKind.ACTION_RESPONSE:
             await self._dispatch_token(action)
-        elif action.kind == ActionKind.COMMAND:
-            await self._dispatch_command(action)
         elif action.kind == ActionKind.TOOL:
             await self._dispatch_tool(action)
 
@@ -406,23 +349,11 @@ class Engine:
             id=new_id(), conversation_id=cid, kind=RenderableKind.ADVICE, author="kip",
             body=body, at=now_ms()))
 
-    async def _dispatch_command(self, action) -> None:
-        """V1 has no slash commands the engine handles itself — an interface owns its own
-        (`/today`, `/clear`…). Anything that reaches here is audited, never guessed at."""
-        await self._audit("command_unhandled", action.id, (action.text or "").strip())
-
     async def _route_message(self, action) -> None:
         """Route a message to an agent. A leading ``@handle`` addresses that agent
         directly (the mention is stripped, and its reply lands in the CURRENT
         conversation, not its own tab); otherwise it goes to the agent that owns the
-        session, falling back to the assistant. A typed reply to a live consent ask
-        keeps the ask alive instead. (ARCHITECTURE.md)"""
-        # a typed reply to a live consent ask must not be routed as a normal
-        # message (that silently drops the consent). Keep the ask alive.
-        if action.anchor and await gate.open_ask(action.anchor) is not None:
-            await gate.reprompt(action.anchor)
-            return
-
+        session, falling back to the assistant. (ARCHITECTURE.md)"""
         text = action.text or ""
         agent = None
         m = _MENTION.match(text)
@@ -457,7 +388,7 @@ class Engine:
     async def _dispatch_token(self, action) -> None:
         """A tapped token calls one internal, validated tool — never an external
         side effect (ARCHITECTURE.md). An approve/reject closes a
-        consent ask; done marks a task; an unknown token does nothing but audit."""
+        consent ask; an unknown token does nothing but audit."""
         token = action.token or ""
         if token.startswith(("approve:", "reject:")):
             ask_id = token.split(":", 1)[1]
@@ -479,10 +410,6 @@ class Engine:
             # the true outcome for a client that decided by tool (applied / rejected / restaled /
             # no_pending / act); silent, the gate already posted the human confirmation
             await self._reply(action.conversation_id, action.id, "", outcome=out, silent=True)
-        elif token.startswith("done:"):
-            task_id = token.split(":", 1)[1]
-            if not await store.complete_task(task_id):
-                await self._audit("token_noop", action.id, token)
         else:
             await self._audit("unknown_token", action.id, token)
 
@@ -527,9 +454,6 @@ class Engine:
     async def tick(self) -> None:
         """One turn: hear the user (pump the inbox), then the once-a-minute time-driven
         work (cron agents + due reminders)."""
-        if not self._seeded:
-            await self.seed_sessions()
-            self._seeded = True
         # heartbeat FIRST (throttled), so the header goes live the moment the loop is
         # running. A truly dead engine is still caught by the process supervisor.
         hb = real_ms()        # liveness stays on the wall clock, even under KEN_NOW

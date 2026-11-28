@@ -90,28 +90,16 @@ CREATE TABLE IF NOT EXISTS task_deps (
   PRIMARY KEY (task, depends_on)
 );
 
--- the interface-agnostic conversation -----------------------------------------
-CREATE TABLE IF NOT EXISTS conversations (
-  id          TEXT PRIMARY KEY,
-  title       TEXT,
-  agent       TEXT,                            -- owning agent, or null for main
-  parent_id   TEXT,                            -- subthread parent (null = root)
-  anchor      TEXT,                            -- renderable id it hangs off
-  state       TEXT NOT NULL DEFAULT 'open',    -- open | closed
-  created_at  INTEGER NOT NULL
-);
-
 -- outbox: the renderable log. the same renderable id may recur (versions).
 CREATE TABLE IF NOT EXISTS outbox (
   seq             INTEGER PRIMARY KEY AUTOINCREMENT,
   id              TEXT NOT NULL,               -- stable renderable id
   conversation_id TEXT NOT NULL,
-  kind            TEXT NOT NULL,               -- advice | state_view | ask (a reminder is
+  kind            TEXT NOT NULL,               -- advice | ask (a reminder is
                                                -- an advice; its body.type marks the flavor)
   author          TEXT NOT NULL,
   body            TEXT NOT NULL,               -- json
   actions         TEXT,                        -- json: [{label, token}]
-  deliver_by      INTEGER,
   at              INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_conv ON outbox(conversation_id, seq);
@@ -121,7 +109,7 @@ CREATE TABLE IF NOT EXISTS inbox (
   seq             INTEGER PRIMARY KEY AUTOINCREMENT,
   id              TEXT NOT NULL,
   conversation_id TEXT NOT NULL,
-  kind            TEXT NOT NULL,               -- message | command | action_response
+  kind            TEXT NOT NULL,               -- message | action_response | tool
   channel         TEXT NOT NULL,               -- opaque handle {interface}:{address}
   text            TEXT,
   token           TEXT,
@@ -131,14 +119,6 @@ CREATE TABLE IF NOT EXISTS inbox (
 );
 CREATE INDEX IF NOT EXISTS idx_inbox_unhandled ON inbox(handled, seq);
 CREATE INDEX IF NOT EXISTS idx_inbox_conv ON inbox(conversation_id, seq);
-
--- per-channel delivery cursor into the outbox
-CREATE TABLE IF NOT EXISTS channel_cursors (
-  channel         TEXT NOT NULL,
-  conversation_id TEXT NOT NULL,
-  last_seq        INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (channel, conversation_id)
-);
 
 -- audited drops and notable engine events (a drop is never a silent continue)
 CREATE TABLE IF NOT EXISTS audit (
@@ -192,19 +172,6 @@ CREATE TABLE IF NOT EXISTS views (
   body            TEXT NOT NULL,          -- json: {title, blocks:[...]}
   at              INTEGER NOT NULL
 );
-
--- agent activity: what an agent DID (created/updated/retired a pattern, checked
--- in, or hit an error), so a background run leaves a scannable trail. Distinct
--- from `audit`, which records what the engine DROPPED or failed to do.
-CREATE TABLE IF NOT EXISTS agent_log (
-  id      TEXT PRIMARY KEY,
-  at      INTEGER NOT NULL,
-  agent   TEXT NOT NULL,
-  action  TEXT NOT NULL,          -- pattern_created | pattern_updated | pattern_retired | error
-  target  TEXT,                   -- what it acted on, e.g. a pattern id
-  detail  TEXT                    -- the finding, the error, a short note
-);
-CREATE INDEX IF NOT EXISTS idx_agent_log_at ON agent_log(at);
 
 -- the Dreamer's Inbox: what one night found that needs the user (ask) or is worth a look
 -- (look). The whole item is `body` JSON; `outcome` is how it closed (the user's quick answer,
@@ -388,9 +355,9 @@ async def init_db() -> None:
                            "ORDER BY seq LIMIT 1) WHERE raised_by IS NULL AND action_id IS NOT NULL")
         await _add_column(conn, "events", "until", "INTEGER")     # when it stops mattering: hides, never deletes
         await _add_column(conn, "structured", "url", "TEXT")      # an asset's link (a sheet, a repo, a doc)
-        # the connector layer is gone (agents fetch through their own tools); drop its
-        # tables on a DB that still has them. Idempotent.
-        for t in ("raw_events", "metrics", "notes"):
+        # the connector layer is gone (agents fetch through their own tools), and so are the
+        # chat-client tables nothing read; drop them on a DB that still has them. Idempotent.
+        for t in ("raw_events", "metrics", "notes", "conversations", "channel_cursors", "agent_log"):
             await conn.execute(f"DROP TABLE IF EXISTS {t}")
         await conn.commit()
 

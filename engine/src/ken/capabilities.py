@@ -19,23 +19,10 @@ Three capabilities:
 """
 from __future__ import annotations
 
-import asyncio
-
-from . import config as _config
-from . import db as _db
 from .agents.base import Proposal, Slice
 from .consent import gate
 from .contracts import Provenance
 from .memory import store
-
-_bucket_locks: dict[str, asyncio.Lock] = {}   # one lock per bucket — serialize its writers
-
-
-def _bucket_lock(name: str) -> asyncio.Lock:
-    lock = _bucket_locks.get(name)
-    if lock is None:
-        lock = _bucket_locks[name] = asyncio.Lock()
-    return lock
 
 
 class ScopeError(RuntimeError):
@@ -198,75 +185,3 @@ class ViewPublisher:
             await store.set_view(self._session, view)
         except Exception:  # noqa: BLE001, S110 — a panel is best-effort, never the reply
             pass
-
-
-def _as_list(d: dict, key: str) -> list:
-    """The current value under `key` as a list. Absent OR a hand-edited yaml null (`watch:`)
-    is an empty list; a real scalar (set via .set) raises rather than being iterated
-    char-by-char — mixing set() and add()/remove() on one key is a bug."""
-    cur = d.get(key)
-    if cur is None:
-        return []
-    if not isinstance(cur, list):
-        raise ValueError(f"config key {key!r} holds a {type(cur).__name__}, not a list — "  # noqa: TRY004
-                         f"use set() for scalars, add()/remove() for lists")
-    return list(cur)
-
-
-class Bucket:
-    """One config bucket (~/.ken/state/<name>.yaml). Reads are sync + live (a plain file
-    read each call); writes are atomic and AUDITED. Write on a read-only bucket raises."""
-
-    def __init__(self, name: str, *, writable: bool, author: str) -> None:
-        self._name = name
-        self._writable = writable
-        self._author = author
-
-    def get(self, key: str, default=None):
-        return _config.read_bucket(self._name).get(key, default)
-
-    async def set(self, key: str, value) -> None:
-        await self._mutate(lambda d: d.__setitem__(key, value), f"set {key}={value!r}")
-
-    async def add(self, key: str, item) -> None:
-        def op(d):
-            lst = [x for x in _as_list(d, key) if x != item]
-            lst.append(item)                       # idempotent append (no dup)
-            d[key] = lst
-        await self._mutate(op, f"add {item!r} to {key}")
-
-    async def remove(self, key: str, item) -> None:
-        await self._mutate(lambda d: d.__setitem__(key, [x for x in _as_list(d, key) if x != item]),
-                           f"remove {item!r} from {key}")
-
-    async def _mutate(self, op, reason: str) -> None:
-        if not self._writable:
-            raise ScopeError(f"config bucket {self._name!r} is read-only for this agent")
-        async with _bucket_lock(self._name):       # serialize this bucket's writers — no lost update
-            data = _config.read_bucket(self._name)
-            op(data)                               # validate + apply in-memory (may raise → nothing persisted)
-            _config.write_bucket(self._name, data)  # the real effect — the FILE is the source of truth
-        try:                                       # audit is best-effort history AFTER a real write:
-            await _db.audit("config", f"{self._name}:{self._author}", reason)   # never a phantom row for a write that didn't land
-        except Exception as e:  # noqa: BLE001 — a logging miss must not fail an already-applied change
-            print(f"ken: config change applied but audit failed: {e!r}", flush=True)
-
-
-class ConfigStore:
-    """Scoped access to named config buckets, built from an agent's declared Config grant.
-    `ctx.config("slack")` returns a Bucket handle; a bucket the agent did not declare (in
-    read OR write) RAISES — loud, by the same doctrine as an out-of-slice memory read. A
-    WRITE grant implies read (you can see what you may change); a read-only grant (in read,
-    not write) reads live but refuses every mutation."""
-
-    def __init__(self, *, read: list[str], write: list[str], author: str) -> None:
-        self._read = frozenset(read)
-        self._write = frozenset(write)
-        self._author = author
-
-    def __call__(self, bucket: str) -> Bucket:
-        if bucket not in self._read and bucket not in self._write:
-            raise ScopeError(
-                f"config bucket {bucket!r} is not in this agent's grant "
-                f"(read: {sorted(self._read) or 'none'}; write: {sorted(self._write) or 'none'})")
-        return Bucket(bucket, writable=bucket in self._write, author=self._author)

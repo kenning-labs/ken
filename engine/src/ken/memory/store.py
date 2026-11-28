@@ -51,23 +51,11 @@ async def bump(name: str, at: int, by: int = 1) -> None:
         await c.commit()
 
 
-_AGENT_LOG_KEEP = 1000       # cap the activity trail; the dashboard reads a handful
-
-
 async def log_action(agent: str, action: str, target: str | None = None,
                      detail: str | None = None) -> None:
-    """Record what an agent DID — a scannable trail for background runs. Distinct
-    from db.audit, which records what the engine dropped or failed to do. Pruned to
-    the most recent _AGENT_LOG_KEEP rows so it can't grow without bound."""
-    async with _db.get_db() as c:
-        await c.execute(
-            "INSERT INTO agent_log (id, at, agent, action, target, detail) VALUES (?,?,?,?,?,?)",
-            (new_id(), now_ms(), agent, action, target, detail))
-        await c.execute(
-            "DELETE FROM agent_log WHERE at < "
-            "(SELECT at FROM agent_log ORDER BY at DESC LIMIT 1 OFFSET ?)",
-            (_AGENT_LOG_KEEP,))
-        await c.commit()
+    """Record what a write path DID (completed, rescheduled, collapsed) in the audit trail,
+    which `ken activity` reads."""
+    await _db.audit(action, target, f"by {agent}" + (f": {detail}" if detail else ""))
 
 
 async def refresh_view(conversation_id: str, build) -> None:

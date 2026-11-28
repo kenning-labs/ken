@@ -1,5 +1,5 @@
-"""The six writes, as one module with two callers: kip's tool loop (the reconciler) and the
-MCP typed tools. Each PROPOSES through the gate — the single applier — and returns the TRUE
+"""The typed writes, as one module with three callers: kip's tool loop (the reconciler), the
+MCP typed tools and the Dreamer's Inbox chat. Each PROPOSES through the gate — the single applier — and returns the TRUE
 outcome, so no caller can ever claim a save that was collapsed, carded, or refused.
 
 `CaptureResult.text` is the honest one-line relay for a model or a user; `.outcome` is the
@@ -13,8 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from . import db as _db
-from .agents.base import Proposal
-from .contracts import NOUN, RELS, Evidence, Provenance
+from .contracts import NOUN, RELS, Evidence, Proposal, Provenance
 from .memory import store
 from .util import (
     GLUE,
@@ -110,7 +109,7 @@ class CaptureResult:
 
 
 class Captures:
-    """Bound to one turn: a context (its memory + proposer), the judge, the message that
+    """Bound to one turn: a context (its proposer and its clock), the judge, the message that
     is the evidence, and the provenance the caller may write with (already clamped to
     its token's ceiling by the engine)."""
 
@@ -172,7 +171,7 @@ class Captures:
         name = " ".join(str(name or "").split())[:80]
         if name.lower() in _ME:
             return None, ""
-        people = await self.ctx.memory.structured("people")
+        people = await store.get_structured("people" + ".")
         kind = f"people.{slug(name)}"
         if any(e.kind == kind for e in people):
             return kind, ""
@@ -206,7 +205,7 @@ class Captures:
         name = str(name or "").strip()
         if not name:
             return None, ""
-        kinds = [e.kind for e in await self.ctx.memory.structured("projects")]
+        kinds = [e.kind for e in await store.get_structured("projects" + ".")]
         if f"projects.{slug(name)}" in kinds:
             return f"projects.{slug(name)}", ""
         skip = GLUE | family_words([title_of(k) for k in kinds]) | {"project", "projects"}
@@ -238,11 +237,11 @@ class Captures:
         if r.outcome not in ("task", "task_exists", "pending"):
             return r                                  # collapsed or refused: no claim about a project
         if at_ms is not None and r.outcome != "pending":
-            match = next((t for t in await self.ctx.memory.open_tasks() if norm(t.text) == norm(text)), None)
+            match = next((t for t in await store.open_tasks() if norm(t.text) == norm(text)), None)
             if match:
                 await store.stamp_task(match.id, at_ms)
         if who and r.outcome == "task_exists":
-            held = next((t.owner for t in await self.ctx.memory.open_tasks() if norm(t.text) == norm(text)), who)
+            held = next((t.owner for t in await store.open_tasks() if norm(t.text) == norm(text)), who)
             owner_note = owner_note if held == who else " — it keeps the owner it already has"
         if owner_note:
             r = CaptureResult(r.text + owner_note, r.outcome)
@@ -251,7 +250,7 @@ class Captures:
             if r.outcome == "pending":
                 held = details.get("project")
             else:
-                held = next((t.project for t in await self.ctx.memory.open_tasks() if norm(t.text) == norm(text)), None)
+                held = next((t.project for t in await store.open_tasks() if norm(t.text) == norm(text)), None)
             said = f" — project: {title_of(kind)}" if held == kind else " — it keeps the project it already has"
         return CaptureResult(r.text + said, r.outcome) if said else r
 
@@ -268,7 +267,7 @@ class Captures:
             # a duplicate — folded onto an existing task. Anchor the read-back on the
             # SURVIVING task the gate named (its id), not on norm(text): a fuzzy collapse
             # folds onto a differently-worded task. Report its ACTUAL time.
-            target = next((t for t in await self.ctx.memory.open_tasks()
+            target = next((t for t in await store.open_tasks()
                            if t.id == details.get("target_id")), None)
             stored = target.deadline if target else None
             if stored and at is not None and not past and at != stored:
@@ -278,7 +277,7 @@ class Captures:
             return CaptureResult("already on your list — nothing new to add", out)
         if out not in ("task", "task_exists"):
             return CaptureResult(OUTCOME.get(out, "couldn't save that"), out)
-        match = next((t for t in await self.ctx.memory.open_tasks() if norm(t.text) == norm(text)), None)
+        match = next((t for t in await store.open_tasks() if norm(t.text) == norm(text)), None)
         stored = match.deadline if match else None
         verb = "added to your tasks" if out == "task" else "already on your list"
         if stored:
@@ -295,7 +294,7 @@ class Captures:
         # the reverse (a short task text matches too many unrelated queries).
         # An id (from `tasks`) wins over any text match: it names exactly one task.
         q = norm(str(task))
-        open_now = await self.ctx.memory.open_tasks()
+        open_now = await store.open_tasks()
         return [t for t in open_now if t.id == str(task).strip()] or [t for t in open_now if norm(t.text) == q] or [t for t in open_now if q and q in norm(t.text)]
 
     async def _one_open(self, task: str):
@@ -421,7 +420,7 @@ class Captures:
         words = {w for w in slug(text).split("_") if len(w) > 3 and w not in GLUE | _TASK_VERBS}
         if not words:
             return ""
-        stale = [e for e in await self.ctx.memory.structured("people") if e.kind != who
+        stale = [e for e in await store.get_structured("people" + ".") if e.kind != who
                  and "own" in norm(e.content) and len(words & set(slug(e.content).split("_"))) >= min(2, len(words))]
         return "".join(f" — Ken's note on {title_of(e.kind)} still says: \u201c{e.content[:160]}\u201d; "
                        f"update it with remember if that changed" for e in stale[:3])
@@ -509,7 +508,7 @@ class Captures:
                 continue
             target = f"{ns}.{slug(name)}"
             if ns not in cache:
-                cache[ns] = await self.ctx.memory.structured(ns)
+                cache[ns] = await store.get_structured(ns + ".")
             existing = cache[ns]
             hit = next((e for e in existing if e.kind == target), None)
             if hit is None:                              # a name twin of exactly one existing record
@@ -532,7 +531,7 @@ class Captures:
         if ns is None:
             return CaptureResult(f"unknown kind {kind!r}: use {_KINDS}", "invalid")
         kind_id = f"{ns}.{slug(name)}"
-        had = next((e for e in await self.ctx.memory.structured(ns) if e.kind == kind_id), None)
+        had = next((e for e in await store.get_structured(ns + ".") if e.kind == kind_id), None)
         at_ms, bad = _parse_at(at)
         if bad:
             return bad
@@ -568,7 +567,7 @@ class Captures:
         at_ms, bad = _parse_at(at)
         if bad:
             return bad
-        had = next((e for e in await self.ctx.memory.structured(ns) if e.kind == f"{ns}.{slug(name)}"), None)
+        had = next((e for e in await store.get_structured(ns + ".") if e.kind == f"{ns}.{slug(name)}"), None)
         if stale := await self._stale_record(had, at_ms):
             return stale
         out = await self.ctx.propose.capture(
@@ -589,7 +588,7 @@ class Captures:
         if len(items) > BATCH:
             return CaptureResult(f"at most {BATCH} items per call — send the rest in another call", "invalid")
         # ponytail: one query per namespace (four) — the slice reader has no all-namespaces read
-        filled = {ns for ns in set(_NS.values()) if await self.ctx.memory.structured(ns)}
+        filled = {ns for ns in set(_NS.values()) if await store.get_structured(ns + ".")}
         batch, lines, outcomes, seen = [], [], [], set()
         cache: dict = {}
         for it in items:
@@ -652,7 +651,7 @@ class Captures:
     # ── reads (for the tool loop; the MCP server reads the store itself) ──
 
     async def find_task(self, query: str) -> CaptureResult:
-        hits = await self.ctx.memory.find_tasks(str(query), include_done=True)
+        hits = await store.find_tasks(str(query), include_done=True)
         if not hits:
             return CaptureResult("no task matches that", "none")
         lines = [f"- {t.text} · {t.status}" + (f" ({t.drop_reason})" if t.status == "dropped" and t.drop_reason else "")
@@ -661,7 +660,7 @@ class Captures:
         return CaptureResult("\n".join(lines), "found")
 
     async def find_events(self, query: str) -> CaptureResult:
-        hits = await self.ctx.memory.find_events(str(query))
+        hits = await store.find_events(str(query))
         if not hits:
             return CaptureResult("no event matches that", "none")
         return CaptureResult("\n".join(f"- {e.summary} · {when_label(e.at, self.ctx.now)}" for e in hits), "found")

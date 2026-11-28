@@ -12,7 +12,13 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..contracts import Event, Evidence, Provenance, StructuredEntry, Task
+from ..contracts import (
+    Event,
+    Evidence,
+    Proposal,
+    StructuredEntry,
+    Task,
+)
 
 # ── what an agent is woken by ──────────────────────────────────────────────
 
@@ -92,18 +98,6 @@ class Advice:
                           # was saved; the interface flags it (▲) and offers a retry
     body: dict = field(default_factory=dict)   # extra structured fields for the interface
                                                # (e.g. a brief's sections); text stays the fallback
-
-
-@dataclass
-class Proposal:
-    """A change the agent wants. Re-enters the pipeline, judged. Becomes a
-    task, an event, or a structured entry — never a note."""
-    intent: str                          # e.g. "structured:patterns.recovery"
-    content: str
-    at: int | None = None             # ms epoch — a scheduled time, for task/event
-    evidence: list[Evidence] = field(default_factory=list)
-    provenance: Provenance = Provenance.AGENT_INFERRED
-    meta: dict = field(default_factory=dict)   # an `act:` proposal's arguments (e.g. where to send)
 
 
 class Agent(ABC):

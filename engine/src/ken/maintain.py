@@ -20,9 +20,8 @@ import json
 from datetime import datetime
 
 from . import db as _db
-from .agents.base import Proposal
 from .consent import gate
-from .contracts import Evidence, Provenance
+from .contracts import Evidence, Proposal, Provenance
 from .conversation import bus
 from .memory import store
 from .util import now_ms

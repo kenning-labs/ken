@@ -22,6 +22,7 @@ from ..captures import Captures
 from ..contracts import RELS, Evidence
 from ..tools.base import Tool
 from ..util import GLUE, family_words, title_of, when_label
+from ..util import parse_when as _parse_when
 from . import assistant_view
 from .base import Advice, Agent, OnMessage, OnSchedule, Slice
 
@@ -35,16 +36,6 @@ def _calendar(base: datetime) -> str:
     return (f"The days after that date: {days}. Read the date of a weekday ('Friday', 'next Tuesday', 'this weekend') "
             "from this list; never count days yourself. 'Next week' with no day is its Monday.")
 
-
-def _parse_when(when: str) -> int | None:
-    """A local ISO 8601 datetime from the model (e.g. 2026-08-17T15:00) -> ms epoch.
-    Empty or unparseable -> None (the task is simply un-timed, never an error)."""
-    if not when:
-        return None
-    try:
-        return int(datetime.fromisoformat(when).timestamp() * 1000)   # naive -> local, by design
-    except (ValueError, TypeError):                                   # bad string OR a non-string
-        return None
 
 # the gate's internal outcome tokens -> what the model may tell the user. Anything
 # not here (a denial, a future outcome) becomes an honest failure, never a claimed

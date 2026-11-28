@@ -267,10 +267,10 @@ class Engine:
     async def _dispatch_tool(self, action) -> None:
         """A typed write from an interface (the MCP tools): `{"tool": name, "args": {…}}` in
         the action text. No model turn — the named capture runs through the judge and the
-        gate on kip's behalf, and the reply carries the TRUE outcome plus the ids of the
+        gate (no agent is needed), and the reply carries the TRUE outcome plus the ids of the
         cards THIS action raised. Provenance follows the action's channel ceiling."""
-        from .agents.assistant import _parse_when
         from .captures import Captures
+        from .util import parse_when
         cid = action.conversation_id
         try:
             spec = json.loads(action.text or "{}")
@@ -291,8 +291,7 @@ class Engine:
             self._background.add(t)
             t.add_done_callback(self._background.discard)
             return
-        agent = self.assistant
-        if agent is None or tool not in self._TOOLS:
+        if tool not in self._TOOLS:
             await self._audit("tool_unknown", action.id, tool or (action.text or "")[:80])
             await self._reply(cid, action.id, f"no such tool: {tool!r}", outcome="invalid")
             return
@@ -300,13 +299,12 @@ class Engine:
         # a typed write needs no history, no preload: the minimal context (live memory +
         # the gated write path), not the assistant's full chat assembly
         ctx = Context(conversation_id=cid, now=now_ms(), message=f"{tool} {json.dumps(args, sort_keys=True)}")
-        ctx.memory = MemoryReader(agent.slice)
-        ctx.propose = Proposer(conversation_id=cid, author=agent_name(agent), action_id=action.id)
+        ctx.propose = Proposer(conversation_id=cid, author="kip", action_id=action.id)   # "kip": the engine's author tag
         ctx.task_id = str((action.meta or {}).get("task_id") or "")
         ctx.provenance = _provenance_of(action)
         cap = Captures(ctx, judge=self.judge, message=ctx.message,
                        evidence=[Evidence(ref=str((action.meta or {}).get("ref") or action.id), source=source)],
-                       provenance=ctx.provenance, parse_when=_parse_when)
+                       provenance=ctx.provenance, parse_when=parse_when)
         try:
             r = await getattr(cap, tool)(**args)
         except TypeError as exc:                       # wrong arguments: say so, write nothing
@@ -316,7 +314,7 @@ class Engine:
             await self._audit("tool_error", action.id, f"{tool}: {exc!r}")
             await self._reply(cid, action.id, f"couldn't {tool}: {exc}", outcome="error")
             return
-        await store.bump(f"run:{agent_name(agent)}", now_ms())
+        await store.bump("run:kip", now_ms())
         await self._reply(cid, action.id, r.text, outcome=r.outcome, tool=tool, via=source)
 
     async def _inbox_chat(self, action, item_id: str, text: str) -> None:

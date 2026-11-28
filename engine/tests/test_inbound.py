@@ -951,3 +951,14 @@ async def test_the_old_when_name_still_sets_the_deadline(tmp_path):
     body = await _tool(eng, "reschedule_task", {"task": t.id, "when": later}, channel="mcp:user")
     assert body["outcome"] == "rescheduled"
     assert datetime.fromtimestamp((await store.task_by_id(t.id)).deadline / 1000).strftime("%Y-%m-%dT%H:%M") == later
+
+
+async def test_a_typed_write_needs_no_registered_agent(tmp_path):
+    await _setup(tmp_path)
+    eng = Engine()                                                   # no agent at all
+    await bus.append_action(Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.TOOL, channel="mcp:user",
+                                   text=json.dumps({"tool": "add_task", "args": {"text": "renew the passport"}}), at=now_ms()))
+    await eng.pump_inbox()
+    assert [t.text for t in await store.open_tasks()] == ["renew the passport"]
+    (reply,) = [r.body for _, r in await bus.read_outbox(bus.MAIN, 0) if r.kind is RenderableKind.ADVICE]
+    assert reply["outcome"] == "task"

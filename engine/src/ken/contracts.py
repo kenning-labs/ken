@@ -171,3 +171,15 @@ class Action:
     anchor: str | None = None         # the renderable id this replies to
     at: int = 0
     meta: dict = field(default_factory=dict)   # optional: task_id (a report), provenance, source
+
+
+@dataclass
+class Proposal:
+    """A change a caller wants. It goes through the gate, judged. Becomes a
+    task, an event, or a structured entry — never a note."""
+    intent: str                          # e.g. "task", "structured:people.nina"
+    content: str
+    at: int | None = None             # ms epoch — a scheduled time, for task/event
+    evidence: list[Evidence] = field(default_factory=list)
+    provenance: Provenance = Provenance.AGENT_INFERRED
+    meta: dict = field(default_factory=dict)   # an `act:` proposal's arguments (e.g. where to send)

@@ -1,10 +1,11 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/header-dark.png">
-  <img alt="ken. A head drawn in dots, with small worlds, your agents, around it. The current state of your life, for every AI you use. An open-source MCP server for Claude, ChatGPT and Cursor." src=".github/assets/header-light.png" width="100%">
+  <img alt="ken. An old TV in morning light shows a note Ken found overnight: the movers come at 9, Mark has the keys at 11. Next to it: A memory card for your AI. Open source. Works with Claude and ChatGPT." src=".github/assets/header-light.png" width="100%">
 </picture>
 
 <p align="center">
-  Ken is an open-source MCP server that keeps the current state of your life: one linked record of
+  <b>A memory card for your AI.</b> Plug it into Claude once, and ChatGPT knows it too.<br><br>
+  Under the hood, Ken is an open-source MCP server that keeps the current state of your life: one linked record of
   your tasks, people, projects and preferences, shared by every AI app you use. Not what was said,
   but what is true now. We call that record "your world".
   One SQLite file, Python, alpha. Run it yourself, or let us run it for you.
@@ -36,7 +37,7 @@ Free and open source (AGPL). One SQLite file on your machine, with a model that 
 <b>Ken Cloud</b><br>
 We run it for you: one memory for all your AI apps, always on, and checked every night. $9.99 a
 month, full refund for 30 days.<br><br>
-<a href="https://kenninglabs.com/?ref=github"><b>Set up my Ken →</b></a>
+<a href="https://kenninglabs.com/?ref=github"><b>Plug in Ken →</b></a>
 </td>
 </tr>
 </table>
@@ -300,7 +301,7 @@ One memory for all your AI apps, run for you. Claude, ChatGPT and Claude Code re
 record of your people, projects and things. Ken keeps it current, and you can read and fix every
 line. **$9.99 a month, flat. Full refund for 30 days.**
 
-**[Set up my Ken →](https://kenninglabs.com/?ref=github)** &nbsp;About 5 minutes.
+**[Plug in Ken →](https://kenninglabs.com/?ref=github)** &nbsp;About 5 minutes.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/cloud-world-dark.png">

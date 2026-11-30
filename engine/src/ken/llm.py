@@ -190,7 +190,8 @@ class ClaudeCodeLLM:
         self._effort = effort if effort in _CC_EFFORTS else None
         self._bin = binary or shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
         self._timeout = timeout
-        self._cwd = os.path.expanduser("~/.ken")      # no project settings or CLAUDE.md leak in
+        from .db import home_dir
+        self._cwd = home_dir()   # Ken's own folder (KEN_HOME): no project settings or CLAUDE.md leak in
 
     async def complete(self, system: str, messages: list[dict], *,
                        tools: list | None = None, max_hops: int = _MAX_TOOL_HOPS) -> str:
@@ -234,6 +235,7 @@ class ClaudeCodeLLM:
             args += ["--resume", resume]
         elif not persist:
             args += ["--no-session-persistence"]
+        self._cwd.mkdir(mode=0o700, parents=True, exist_ok=True)   # a missing cwd fails every call
         proc = await asyncio.create_subprocess_exec(
             *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE, cwd=self._cwd)

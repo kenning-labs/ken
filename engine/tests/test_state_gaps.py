@@ -23,7 +23,7 @@ async def _setup(tmp_path):
 
 def _cap(prov: Provenance = Provenance.USER_INSTRUCTED) -> Captures:
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="")
-    ctx.memory = MemoryReader(Assistant.slice)
+    ctx.memory = MemoryReader()
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
     return Captures(ctx, parse_when=_parse_when, provenance=prov)
 
@@ -176,7 +176,7 @@ async def test_kip_has_the_owner_and_assign_tools(tmp_path):
             return "ok"
     llm = _LLM()
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="hi", history=[])
-    ctx.memory = MemoryReader(Assistant.slice)
+    ctx.memory = MemoryReader()
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
     ctx.view = ViewPublisher("main")
     await Assistant(llm=llm)._chat(ctx, "hi")
@@ -313,7 +313,7 @@ async def test_kip_records_a_dependency_from_the_users_words(tmp_path):
 
     def _ctx(msg):
         ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message=msg, history=[])
-        ctx.memory = MemoryReader(Assistant.slice)
+        ctx.memory = MemoryReader()
         ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
         ctx.view = ViewPublisher("main")
         return ctx

@@ -48,12 +48,12 @@ class ToolCallingLLM:
 
 
 def _ctx(message="", *, tasks=None, structured=None, events=None, now=0):
-    """A Context with the SAME slice-scoped capabilities the engine injects — so the
+    """A Context with the SAME capabilities the engine injects — so the
     tests exercise the real injection (live memory, gate-fronted writes, panel publish)
     rather than reaching store/gate directly."""
     ctx = Context(conversation_id=bus.MAIN, now=now, message=message, history=[],
                   tasks=tasks or [], structured=structured or [], events=events or [])
-    ctx.memory = MemoryReader(Assistant.slice)
+    ctx.memory = MemoryReader()
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="Assistant")
     ctx.view = ViewPublisher("main")
     return ctx
@@ -248,19 +248,6 @@ async def test_remember_project_asks_through_the_gate(tmp_path):
     async with db.get_db() as c:
         pending = await (await c.execute("SELECT kind, content FROM pending")).fetchall()
     assert [(r["kind"], r["content"]) for r in pending] == [("projects.larder_rollout", "ship pre-order to Android")]
-
-
-async def test_kip_slice_grants_people_and_projects_but_not_ungranted(tmp_path):
-    # kip READS people AND projects (slice-scoped + enforced); an ungranted namespace still raises.
-    import pytest
-
-    from ken.capabilities import MemoryReader, ScopeError
-    await _setup(tmp_path)
-    r = MemoryReader(Assistant.slice)
-    assert await r.structured("people") == []          # granted → live read, no raise
-    assert await r.structured("projects") == []        # now granted too
-    with pytest.raises(ScopeError):
-        await r.structured("goals")                    # not in kip's slice → raises, never lies with []
 
 
 async def test_completing_a_fact_ask_applies_it(tmp_path):

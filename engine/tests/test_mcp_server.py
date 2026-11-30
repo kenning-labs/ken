@@ -708,7 +708,7 @@ async def test_world_lists_what_ken_knows_with_links_and_the_tasks_that_name_eac
 async def test_a_task_carries_its_project_from_capture_to_world(tmp_path):
     """The project on a task is a fact: set at capture by name, shown on the card, kept by the
     gate only while the project exists, counted by world() before any name match."""
-    from ken.agents.assistant import Assistant, _parse_when
+    from ken.agents.assistant import _parse_when
     from ken.agents.base import Context
     from ken.capabilities import MemoryReader, Proposer
     from ken.captures import Captures
@@ -726,9 +726,8 @@ async def test_a_task_carries_its_project_from_capture_to_world(tmp_path):
     recipes = "projects.crumbly_project_recipes_in_app"
 
     def cap(provenance):
-        a = Assistant(llm=None)
         ctx = Context(conversation_id=bus.MAIN, now=now, message="")
-        ctx.memory = MemoryReader(a.slice); ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+        ctx.memory = MemoryReader(); ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
         return Captures(ctx, parse_when=_parse_when, provenance=provenance)
 
     # the user's own task: one distinctive word names the project; the text alone would not
@@ -779,7 +778,7 @@ async def test_a_task_carries_its_project_from_capture_to_world(tmp_path):
 
 
 async def test_a_project_name_must_be_distinctive_and_an_open_card_adopts_one(tmp_path):
-    from ken.agents.assistant import Assistant, _parse_when
+    from ken.agents.assistant import _parse_when
     from ken.agents.base import Context
     from ken.capabilities import MemoryReader, Proposer
     from ken.captures import Captures
@@ -793,9 +792,8 @@ async def test_a_project_name_must_be_distinctive_and_an_open_card_adopts_one(tm
     recipes, preorder = "projects.crumbly_project_recipes_in_app", "projects.crumbly_pre_order"
 
     def cap(provenance):
-        a = Assistant(llm=None)
         ctx = Context(conversation_id=bus.MAIN, now=now, message="")
-        ctx.memory = MemoryReader(a.slice); ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+        ctx.memory = MemoryReader(); ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
         return Captures(ctx, parse_when=_parse_when, provenance=provenance)
 
     # a generic word names nothing; a long name does not fall onto a short title inside it

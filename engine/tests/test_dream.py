@@ -34,7 +34,7 @@ async def _setup(tmp_path):
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="")
-    ctx.memory = MemoryReader(Assistant.slice)
+    ctx.memory = MemoryReader()
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
     cap = Captures(ctx, parse_when=_parse_when, provenance=Provenance.USER_INSTRUCTED)
     await store.upsert_structured(StructuredEntry(

@@ -98,21 +98,6 @@ async def test_run_tool_error_is_fed_back_not_raised():
     assert "tool failed" in out      # the error came back as a result, not an exception
 
 
-async def test_run_scope_error_propagates_not_paraphrased():
-    # a ScopeError is a PROGRAMMING error in the agent's slice, not a recoverable tool
-    # failure — it must surface loudly, never be fed back to the model as a "tool failed"
-    # string the agent could narrate around.
-    import pytest
-
-    from ken.capabilities import ScopeError
-
-    async def out_of_scope(**_kw):
-        raise ScopeError("namespace 'facts' is not in this agent's slice")
-
-    with pytest.raises(ScopeError):
-        await _run(out_of_scope, {})
-
-
 # ── the /v1/responses tool loop (OpenAILLM._respond) ─────────────────────────
 # A fake responses client: OpenAILLM.__init__ builds a real AsyncOpenAI (no network
 # until called), so we just swap _client. `script(i, kw)` returns the i-th response.

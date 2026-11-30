@@ -38,8 +38,8 @@ flowchart LR
 | `evals.py` | `ken eval reconcile` (real tiers) and `ken eval context` (deterministic); cases in `engine/evals/*.jsonl`. |
 | `mcp_server.py` | The MCP server: reads hit the store; every write posts to the inbox and waits for the engine's reply, with the ids of the cards it raised. |
 | `tools/` | Tools an agent calls mid-reasoning (deterministic reads of our own memory). |
-| `capabilities.py` | Builds the live read/write/publish handles (`ctx.memory`, `ctx.propose`, `ctx.view`) from an agent's slice, so the agent module never imports the store or gate. |
-| `memory/` | Read models over the bus — the slice preload and the live scoped reader. Records link to each other in one table (`links`: src, dst, a closed `rel` list); `get_context` follows exactly one hop, both directions. Not a graph. |
+| `capabilities.py` | Builds the live read/write/publish handles (`ctx.memory`, `ctx.propose`, `ctx.view`), so the agent module never imports the store or gate. |
+| `memory/` | Read models over the bus — the slice preload and the live reader. Records link to each other in one table (`links`: src, dst, a closed `rel` list); `get_context` follows exactly one hop, both directions. Not a graph. |
 | `registry.py` | Discovery. Finds concrete `Agent` subclasses in the built-in package **and** in `~/.ken/agents`, isolating each file so one bad drop-in never drops the rest. |
 | `llm.py` | The model client + tier→model mapping (`fast` / `reasoning`), OpenAI-compatible. |
 | `conversation/` | The message bus seam (`inbox`/`outbox`) between an interface and the engine. |

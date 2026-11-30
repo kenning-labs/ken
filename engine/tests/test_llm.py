@@ -279,6 +279,18 @@ def test_flatten_passes_a_lone_user_message_through():
     assert _flatten([{"role": "user", "content": [{"type": "text", "text": "x"}]}]) == "x"
 
 
+async def test_claude_code_runs_in_ken_home_and_creates_it(tmp_path, monkeypatch):
+    # KEN_HOME points elsewhere and there is no ~/.ken: claude runs in KEN_HOME, made if missing
+    home = tmp_path / "ken-home"
+    monkeypatch.setenv("KEN_HOME", str(home))
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))           # this user has no ~/.ken
+    fake = tmp_path / "claude"
+    fake.write_text('#!/bin/sh\ncat >/dev/null\nprintf \'{"result": "%s"}\' "$(pwd -P)"\n')
+    fake.chmod(0o755)
+    out = await ClaudeCodeLLM(model="sonnet", binary=str(fake)).complete("sys", [{"role": "user", "content": "hi"}])
+    assert out == str(home.resolve())
+
+
 async def test_claude_code_plain_completion_runs_one_process(monkeypatch):
     llm = ClaudeCodeLLM(model="sonnet", effort="bogus")
     calls = []

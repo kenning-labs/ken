@@ -39,7 +39,7 @@ from pathlib import Path
 import yaml
 
 from . import config, db, service
-from .agents.base import Advice, agent_handle, agent_name, handle_slug
+from .agents.base import Advice, agent_name
 from .app import RELOAD_FLAG, build_engine, run
 from .memory import store
 
@@ -52,7 +52,7 @@ def _cmd_agents() -> None:
     for a in eng.agents:
         tag = "  (default)" if a is eng.assistant else ""
         role = getattr(a, "role", "") or ""
-        print(f"  {agent_name(a):<16} @{agent_handle(a):<16} {role}{tag}")
+        print(f"  {agent_name(a):<16} {role}{tag}")
     if eng.discovery_skips:
         print("Skipped")
         for src, err in eng.discovery_skips:
@@ -67,9 +67,9 @@ def _cmd_agent_test(name: str, message: str) -> None:
     async def _go() -> None:
         await db.init_db()
         eng = build_engine()
-        agent = eng._by_handle.get(handle_slug(name)) or eng._by_name.get(name)
+        agent = eng._by_name.get(name)
         if agent is None:
-            print(f"ken: no agent named {name!r}. Run `ken agents` to see the roster.")
+            print(f"ken: no agent named {name!r}. Run `ken agents` to see the agents.")
             return
         ctx = await eng._assemble(agent, message=message)
         out = await agent.run(ctx)
@@ -710,7 +710,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     agentp = sub.add_parser("agent", help="author tools for a single agent")
     agentp.add_argument("action", choices=["test"], help="what to do")
-    agentp.add_argument("name", help="the agent's name or @handle")
+    agentp.add_argument("name", help="the agent's name")
     # nargs="*" keeps `--db` working anywhere on the line; for a message that itself
     # starts with a dash, use argparse's `--` escape: `ken agent test c -- --hi there`.
     agentp.add_argument("message", nargs="*",

@@ -1,5 +1,4 @@
-"""`@name` routing — a leading `@handle` addresses that agent (mention stripped);
-an unknown handle stays text and falls through to the default assistant."""
+"""Message routing: a message goes to the default assistant; a leading `@name` is plain text."""
 from ken import db
 from ken.agents.base import Advice, Agent, OnMessage, Slice
 from ken.contracts import Action, ActionKind
@@ -50,12 +49,12 @@ def _engine():
     return eng
 
 
-async def test_at_mention_routes_to_the_addressed_agent(tmp_path):
+async def test_an_at_name_is_plain_text_for_the_default_assistant(tmp_path):
     await _setup(tmp_path)
     eng = _engine()
     await eng._route_message(_msg("@spy weather in Oslo"))
-    assert _Spy.seen == "weather in Oslo"      # addressed, mention stripped
-    assert _Kip.seen is None                   # Kip not run
+    assert _Kip.seen == "@spy weather in Oslo"  # no @handle routing: Kip gets the text as is
+    assert _Spy.seen is None
 
 
 async def test_no_mention_routes_to_the_default_assistant(tmp_path):
@@ -65,22 +64,3 @@ async def test_no_mention_routes_to_the_default_assistant(tmp_path):
     assert _Kip.seen == "what's on my plate?"
     assert _Spy.seen is None
 
-
-async def test_unknown_mention_falls_through_as_text(tmp_path):
-    await _setup(tmp_path)
-    eng = _engine()
-    await eng._route_message(_msg("@nobody hello there"))
-    assert _Kip.seen == "@nobody hello there"  # unknown handle stays literal → Kip
-    assert _Spy.seen is None
-
-
-async def test_mention_tolerates_punctuation_and_bare_handle(tmp_path):
-    await _setup(tmp_path)
-    for text, rest in [("@spy, weather please", "weather please"),
-                       ("@spy: weather", "weather"),
-                       ("@spy?", ""),
-                       ("@spy", ""),
-                       ("@spy   hi", "hi")]:
-        eng = _engine()
-        await eng._route_message(_msg(text))
-        assert _Spy.seen == rest and _Kip.seen is None, (text, _Spy.seen)

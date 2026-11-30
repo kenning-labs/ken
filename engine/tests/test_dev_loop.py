@@ -84,19 +84,6 @@ async def test_reload_picks_up_a_new_dropin_and_clears_the_flag(tmp_path):
     assert not await store.get_meta(app.RELOAD_FLAG)  # the request was consumed
 
 
-async def test_reload_republishes_the_roster(tmp_path):
-    _prep(tmp_path, "")
-    await db.init_db()
-    live = app.build_engine()
-    _drop_agent(tmp_path, "coach", _COACH)
-    await app._reload(live)
-    import json
-
-    from ken.memory import store
-    roster = json.loads(await store.get_meta("roster") or "[]")
-    assert any(a["name"] == "coach" for a in roster)   # a client reading the roster sees the new agent
-
-
 async def _count_audit(kind):
     from ken import db as _db
     async with _db.get_db() as c:

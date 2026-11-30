@@ -286,25 +286,20 @@ async def test_complete_task_by_text_match(tmp_path):
 
 # ── reschedule: the explicit re-time path ────────────────────────────────────
 
-async def test_reschedule_moves_a_timed_task_and_clears_the_reminder(tmp_path):
+async def test_reschedule_moves_a_timed_task(tmp_path):
     from datetime import datetime, timedelta
 
     from ken.agents.assistant import _parse_when
     await _setup(tmp_path)
     # relative to now so the reschedule's past-time floor never drops these (no date-bomb):
-    # old already fired (yesterday), new is in the future so it must stick.
+    # old is yesterday, new is in the future so it must stick.
     old = _parse_when((datetime.now() - timedelta(days=1)).strftime("%Y-%m-%dT15:00"))
-    tid, _ = await store.add_task("ring the plumber", Provenance.AGENT_INFERRED, deadline=old)
-    await store.mark_reminded(tid, old)                       # the old time already fired
+    await store.add_task("ring the plumber", Provenance.AGENT_INFERRED, deadline=old)
     task = (await store.open_tasks())[0]
     new = (datetime.now() + timedelta(days=6)).strftime("%Y-%m-%dT18:00")
     llm = ToolCallingLLM([("reschedule_task", {"task": "ring the plumber", "when": new})])
     await Assistant(llm=llm).run(_ctx("move ring the plumber to sunday 6pm", tasks=[task]))
     assert (await store.open_tasks())[0].deadline == _parse_when(new)   # re-timed
-    async with db.get_db() as c:
-        row = await (await c.execute(
-            "SELECT reminded_at FROM tasks WHERE id=?", (tid,))).fetchone()
-    assert row["reminded_at"] is None                         # cleared -> a fresh nudge can fire
     assert "moved" in llm.results[0]
 
 

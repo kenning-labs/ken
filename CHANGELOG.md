@@ -10,6 +10,11 @@
 - `patterns.*` records no longer save without a card. Only `preferences.*` does.
 - Task edits that the gate applies directly (completed, rescheduled, merged) now show in
   `ken activity`.
+- Removed task reminders: the engine no longer posts a nudge when a task's time arrives. New
+  databases have no `tasks.reminded_at` column; an existing one keeps it unused.
+- Removed `@name` addressing: a message that starts with `@name` goes to Kip as plain text.
+  `ken agent test` takes the agent's exact name.
+- Removed the `roster` row in `kv` that the engine wrote at start. No client read it.
 
 ## 0.1.0 — 2026-10-31
 

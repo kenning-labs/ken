@@ -219,15 +219,14 @@ async def discard_task(task_id: str, reason: str = "") -> bool:
 async def reschedule(task_id: str, when_ms: int) -> bool:
     """Re-time an existing open task — the EXPLICIT reschedule primitive. Distinct
     from add_task/adopt, which never silently re-time a task that already has one; a
-    reschedule is a deliberate user instruction, so it overwrites the time. Clearing
-    reminded_at lets the new time fire a fresh nudge. A date phrase left in the text ("by
-    March 20") is stripped: the field is the one date, so the text can never contradict it.
+    reschedule is a deliberate user instruction, so it overwrites the time. A date phrase
+    left in the text ("by March 20") is stripped: the field is the one date, so the text can never contradict it.
     Returns True if a row changed."""
     async with _db.get_db() as c:
         row = await (await c.execute("SELECT text FROM tasks WHERE id=?", (task_id,))).fetchone()
         text = split_deadline(row["text"], datetime.now())[0] if row else ""   # noqa: DTZ005 — only the text is used
         cur = await c.execute(
-            "UPDATE tasks SET deadline=?, reminded_at=NULL, text=?, changed_at=? WHERE id=? AND status='open'",
+            "UPDATE tasks SET deadline=?, text=?, changed_at=? WHERE id=? AND status='open'",
             (when_ms, text, now_ms(), task_id))
         await c.commit()
         return cur.rowcount > 0
@@ -511,27 +510,6 @@ async def latest_report(task_id: str) -> Event | None:
         cur = await c.execute("SELECT * FROM events WHERE evidence LIKE ? ORDER BY rowid DESC LIMIT 5", (needle,))
         rows = await cur.fetchall()
     return next((_event(r) for r in rows if _cites(r["evidence"], task_id)), None)
-
-
-async def due_reminders(now: int, limit: int = 20) -> list[Task]:
-    """Open tasks whose scheduled time has arrived and that have not been reminded yet
-    — the engine nudges each once, oldest first. Capped so one tick can't flood the
-    tab; any overflow fires on the next tick."""
-    async with _db.get_db() as c:
-        cur = await c.execute(
-            "SELECT * FROM tasks WHERE status='open' AND deadline IS NOT NULL "
-            "AND deadline <= ? AND reminded_at IS NULL ORDER BY deadline LIMIT ?",
-            (now, limit))
-        rows = await cur.fetchall()
-    return [_task(r)
-            for r in rows]
-
-
-async def mark_reminded(task_id: str, at: int) -> None:
-    """Stamp a task's reminder as fired — the fire-once guard, restart-safe."""
-    async with _db.get_db() as c:
-        await c.execute("UPDATE tasks SET reminded_at=? WHERE id=?", (at, task_id))
-        await c.commit()
 
 
 # ── the maintained structured layer (evidence-backed, versioned) ───────────

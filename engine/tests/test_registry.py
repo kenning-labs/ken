@@ -97,39 +97,3 @@ def test_a_second_default_assistant_collides_loudly(tmp_path):
     eng, skips = _discover(tmp_path)
     assert eng.assistant.name == "kip"                          # Kip stays the default
     assert any("default_assistant" in err for _, err in skips)
-
-
-def test_handle_is_a_slug_of_the_name(tmp_path):
-    from ken.agents.base import agent_handle
-    _write(tmp_path, "day", _agent_src("Day Organizer", "day"))
-    eng, skips = _discover(tmp_path)
-    assert skips == []
-    agent = eng._by_name["Day Organizer"]
-    assert agent_handle(agent) == "day-organizer"              # clean, single token
-    assert "day-organizer" in eng._by_handle
-
-
-def test_case_only_distinct_names_collide_on_handle(tmp_path):
-    # "Coach" and "coach" are distinct names but slug to the same handle — refuse it.
-    _write(tmp_path, "a", _agent_src("Coach", "c1"))
-    _write(tmp_path, "b", _agent_src("coach", "c2"))
-    eng, skips = _discover(tmp_path)
-    assert "coach" in eng._by_handle                            # exactly one wins
-    assert any("collides" in err for _, err in skips)
-
-
-async def test_publish_roster_round_trips_to_the_ui(tmp_path):
-    # the engine publishes the registered agents; the UI (a separate process) reads
-    # them back from kv['roster'].
-    import json
-
-    from ken import db
-    from ken.memory import store
-    db.configure(str(tmp_path / "ken.db"))
-    await db.init_db()
-    eng = Engine()
-    registry.discover_agents(eng, build=lambda cls: cls(), extra_dirs=[])   # only Kip
-    await eng.publish_roster()
-    roster = json.loads(await store.get_meta("roster"))
-    assert any(a["name"] == "kip" and a["role"] == "your companion" and a["default"]
-               for a in roster)

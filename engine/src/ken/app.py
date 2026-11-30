@@ -25,8 +25,7 @@ from .util import real_ms
 
 def _disabled_handles() -> set:
     """The slugged agent handles the user turned off via ``agents.disabled`` in
-    config (a bare string or a list). Uses the same ``handle_slug`` rule as the
-    ``@handle``, so a disable entry resolves an agent the same way an address does."""
+    config (a bare string or a list), by the ``handle_slug`` rule."""
     raw = config.section("agents").get("disabled") or []
     if isinstance(raw, str):
         raw = [raw]
@@ -110,10 +109,8 @@ _RELOAD_POLL_MS = 3000   # how often the loop checks the flag — rare + manual,
 
 
 async def _announce_registry(eng) -> None:
-    """Publish the registry to the DB + audit any load-skips — what a client reads. Run
-    at startup and again after a reload, so the roster a client shows is never stale."""
+    """Audit any load-skips and prune stale panels. Run at startup and again after a reload."""
     await eng.audit_discovery_skips()   # a bad drop-in leaves a trail, never silent
-    await eng.publish_roster()          # a client reads the REAL registered agents
     await eng.prune_orphan_views()      # drop panels for agents that are no longer registered
 
 

@@ -88,9 +88,8 @@ def _tap(eng, card_id):
 
 
 async def _report(task_id, text, days_ago, now):
-    from ken.agents.base import Proposal
     from ken.consent import gate
-    from ken.contracts import Evidence
+    from ken.contracts import Evidence, Proposal
     await gate.apply(Proposal(intent="event", content=text, at=now - days_ago * DAY,
                               evidence=[Evidence(ref=task_id, source="report")]),
                      conversation_id=bus.MAIN, author="kip")
@@ -135,9 +134,8 @@ async def test_a_no_on_a_done_card_is_remembered_until_a_new_report(tmp_path):
 
 
 async def test_an_expired_event_is_hidden_never_deleted(tmp_path):
-    from ken.agents.base import Proposal
     from ken.consent import gate
-    from ken.contracts import Evidence
+    from ken.contracts import Evidence, Proposal
     await _setup(tmp_path)
     now = now_ms()
     tid, _ = await store.add_task("decide on the offer", Provenance.USER_STATED)
@@ -205,10 +203,11 @@ async def test_the_loop_stamp_follows_the_newest_report_by_insert_order(tmp_path
 
 async def test_until_floors_past_and_date_only_and_non_integers(tmp_path):
     from ken.agents.assistant import _parse_when
-    from ken.agents.base import Context, Proposal
+    from ken.agents.base import Context
     from ken.capabilities import MemoryReader, Proposer
     from ken.captures import Captures
     from ken.consent import gate
+    from ken.contracts import Proposal
     await _setup(tmp_path)
     now = now_ms()
     ctx = Context(conversation_id=bus.MAIN, now=now, message="")

@@ -55,10 +55,9 @@ push for secrets.
    in the README.
 6. **A change to the `tell` prompt** in `agents/assistant.py` needs a new run of
    `ken eval reconcile`. Give the result in the pull request.
-7. **Do not build on the in-engine agent framework.** `agents/base.py`, `registry.py`,
-   `capabilities.py`, `schedule.py` and the `~/.ken/agents/` drop-in folder are from an older
-   design and are planned for removal. Do not add an in-engine agent, a connector or a new use
-   of these files. A new job that needs data from outside is an MCP client.
+7. **No agents inside the engine.** The engine runs `reconcile()`, the judge, the maintainer
+   and the Dreamer, and nothing else. Do not add an in-engine agent, a connector or a scheduler
+   for one. A new job that needs data from outside is an MCP client.
 
 ## If you are an agent that uses Ken
 

@@ -4,10 +4,9 @@ ctx.memory is READ-ONLY and always LIVE. ctx.propose is the WRITE path through t
 fast-track but AUDITED). ctx.view publishes the standing panel. No network — a real
 temp DB, no LLM.
 """
-import json
 
 from ken import db
-from ken.capabilities import MemoryReader, Proposer, ViewPublisher
+from ken.capabilities import MemoryReader, Proposer
 from ken.contracts import Provenance
 from ken.memory import store
 
@@ -97,15 +96,3 @@ async def test_gate_reschedule_refuses_a_missing_time(tmp_path):
     prop = Proposer(conversation_id="main", author="Assistant")
     assert await prop.reschedule(tid, None) == "reschedule_invalid"  # None would null the time
     assert (await store.open_tasks())[0].deadline == 9_000      # schedule survives
-
-
-# ── ctx.view: publish the standing panel to a session ────────────────────────
-
-async def test_view_publish_writes_the_panel(tmp_path):
-    await _setup(tmp_path)
-    view = ViewPublisher("main")
-    await view.publish({"title": "Today", "blocks": [{"type": "divider"}]})
-    async with db.get_db() as c:
-        row = await (await c.execute(
-            "SELECT body FROM views WHERE conversation_id='main'")).fetchone()
-    assert json.loads(row["body"]) == {"title": "Today", "blocks": [{"type": "divider"}]}

@@ -24,6 +24,11 @@
   lists kip. A drop-in agent wakes only on its `OnSchedule` cron.
 - The engine republishes the Today panel every 15 minutes, not after each `tell`.
 - `ken eval reconcile` takes the model directly (`run_reconcile(llm=..., judge=...)`).
+- Removed in-engine agents. Drop-in agents in `~/.ken/agents/` no longer load, and
+  `agents.disabled` does nothing. The registry, agent crons (`OnSchedule`), `ken agents`,
+  `ken agent test` and `ken reload` are gone: restart the engine to change its config.
+  `ken status` no longer prints per-agent counts. An approved `act:` card that is not a task
+  edit (the gate performs those) now closes as failed, because nothing in Ken performs it.
 
 ## 0.1.0 — 2026-10-31
 

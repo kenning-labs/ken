@@ -195,9 +195,8 @@ async def _apply_routed(proposal, *, conversation_id: str, author: str, judge, m
                         details: dict | None) -> str:
     if proposal.intent.startswith("retire:"):
         return await _retire(proposal, conversation_id=conversation_id, author=author)
-    # An ACTION (`act:<verb>`, e.g. act:reply) is never a memory write and never judged: it
-    # ALWAYS cards, whoever proposes it. On approve the gate hands the proposal back to the
-    # engine, which lets the proposing agent perform it — the one execution Ken does.
+    # An ACTION (`act:<verb>`, e.g. act:mark_done) is never a memory write and never judged: it
+    # ALWAYS cards, whoever proposes it. On approve the gate performs a task verb itself.
     if proposal.intent.startswith("act:"):
         # the key carries the TARGET (a stable id of meta: channel+ts …) as well as the text, so
         # the same draft to two threads is two cards, never one card that swallows the other.
@@ -819,13 +818,12 @@ async def _apply(proposal, *, conversation_id: str, author: str) -> str:
 
 
 async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = None,
-                  author: str = "you", edited: str | None = None,
-                  details: dict | None = None) -> str:
+                  author: str = "you", edited: str | None = None) -> str:
     """Close a pending ask by its stable id, on the user's decision. The applier
     is deterministic: 'approve' applies the stored write, 'reject' drops it. A
     stale, superseded, or replayed tap finds no pending row and is a safe no-op.
     Returns: 'applied' | 'rejected' | 'no_pending' | 'restaled' | 'act' (an approved
-    action: nothing written; `details` carries the proposal for the engine to dispatch).
+    action: a task verb the gate performed, or a verb nothing can perform, closed undone).
 
     `edited` (approve only) is the user's own text, replacing the proposed value — a
     confirm-AND-correct. Because the user just authored it, the write becomes USER_STATED
@@ -860,17 +858,12 @@ async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = 
                        .get(p["ask_type"], "Not saved."))
         return "rejected"
 
-    # an approved ACT writes nothing: clear the ask, hand the stored proposal back through
-    # `details` (the engine dispatches it to the agent's act()). No confirmation here —
-    # the agent's own outcome line is the confirmation.
     edit = (edited or "").strip()      # the user's own text — a confirm-AND-correct (approve only)
 
-    # an approved ACT writes nothing and is NOT closed here: the engine performs it and closes
-    # the ask (`close_act`) only when the agent succeeded, so a failed send can be retried with
-    # a second tap. The user's edit replaces the draft — their words, USER_STATED.
+    # an approved ACT: a task verb is performed here and the card closes; a failure leaves it
+    # open, so a second tap retries. The user's edit replaces the draft — their words.
     if p["ask_type"] == "act":
-        # no outcome row yet: the act may fail and be retried; close_act writes the ONE row
-        # when it is done (a No still writes 'rejected' above)
+        # the ONE outcome row is written when the card closes (a No wrote 'rejected' above)
         await _db.audit("act_approved", p["kind"], f"by {author}; proposed by {p['author']}")
         verb = p["kind"].split(":", 2)[1]
         if verb in _TASK_ACTS:
@@ -888,15 +881,12 @@ async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = 
             await _db.audit("act_done", f"act:{verb}", f"kip: {line}")
             await _confirm(p["conversation_id"], line)
             return "act"
-        if details is not None:
-            details["proposal"] = Proposal(
-                intent=p["kind"].split(":", 2)[0] + ":" + p["kind"].split(":", 2)[1],
-                content=edit or p["content"], evidence=store.evidence_load(p["evidence"]),
-                provenance=Provenance.USER_STATED if edit else Provenance.USER_INSTRUCTED,
-                meta=json.loads(p["meta"]) if p["meta"] else {})
-            details["author"] = p["author"]
-            details["conversation_id"] = p["conversation_id"]
-            details["ask_id"] = ask_id
+        # any other verb was an in-engine agent's to perform, and there are none: close it undone
+        # ('failed', so nobody reads it as a yes) and say so
+        await _outcome_row(ask_id, p, approved=False, outcome="failed")
+        await _delete_pending(ask_id)
+        await _db.audit("act_failed", f"act:{verb}", "nothing in Ken performs it")
+        await _error(p["conversation_id"], "Couldn't do that: nothing in Ken performs it.")
         return "act"
 
     # stale-approval guard: a judge-conflict Yes only applies if the belief it was
@@ -1157,17 +1147,6 @@ async def withdraw(ask_id: str, *, reason: str) -> None:
     old card is then a safe no-op. Never used on a card the user is mid-answer on — a stale
     tap resolves to no_pending, nothing is applied."""
     await _db.audit("card_withdrawn", ask_id, reason)
-    await _delete_pending(ask_id)
-
-
-async def close_act(ask_id: str, *, done: bool = True) -> None:
-    """Close an approved act's ask AFTER the agent performed it (the engine calls this). Until
-    then the row stays, so a failed action can be retried with another tap. The card's one
-    outcome row is written here: 'approved' once the act is really done; 'failed' when it is
-    closed without being done (no agent can perform it), so nobody reads that as a yes."""
-    p = await _load_pending(ask_id)
-    if p is not None:
-        await _outcome_row(ask_id, p, approved=done, outcome=None if done else "failed")
     await _delete_pending(ask_id)
 
 

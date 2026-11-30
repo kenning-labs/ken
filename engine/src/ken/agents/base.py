@@ -1,52 +1,16 @@
-"""Agent base — the public agent API. (AGENTS.md)
+"""What a reconcile() turn reads (Context) and what it returns (Advice).
 
-The one rule: an agent never writes to memory. It returns Advice, or it emits a
-Proposal that re-enters the pipeline judged. An agent declares its triggers and
-its slice; the engine assembles the context and hands it over.
-
-Evals live with the agent, not the engine.
+The one rule: reconcile() never writes to memory. It proposes through `ctx.propose`, and the
+gate is the single applier.
 """
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..contracts import (
-    Event,
-    Evidence,
-    Proposal,
-    StructuredEntry,
-    Task,
-)
+from ..contracts import Event, Evidence, StructuredEntry, Task
 
-# ── what an agent is woken by ──────────────────────────────────────────────
-
-@dataclass
-class OnMessage:
-    """Woken by a user message anchored to this agent."""
-
-
-@dataclass
-class OnSchedule:
-    cron: str                            # e.g. "0 7 * * *"
-
-
-# ── what an agent may read ─────────────────────────────────────────────────
-
-@dataclass
-class Slice:
-    """The declared preload. Slow-maintained (structured) + fast-fresh (tasks,
-    events). The engine assembles exactly this into the preloaded snapshot:
-      structured  the namespaces to preload, e.g. ["preferences", "facts"].
-      tasks       a truthy value (e.g. "open") preloads the open tasks. None -> no tasks.
-      events      a truthy value (e.g. "recent") preloads the recent events."""
-    structured: list[str] = field(default_factory=list)   # e.g. ["preferences", "facts"]
-    tasks: str | None = None                           # e.g. "open"
-    events: str | None = None                          # e.g. "recent"
-
-
-# ── the assembled context an agent reads (built by the engine from the slice) ─
+# ── the assembled context a turn reads (built by the engine) ──
 
 @dataclass
 class Context:
@@ -54,10 +18,8 @@ class Context:
     now: int
     structured: list[StructuredEntry] = field(default_factory=list)
     tasks: list[Task] = field(default_factory=list)
-    events: list[Event] = field(default_factory=list)   # recent events, when the slice grants
-    message: str = ""            # the user text, when woken by a message
-    woke_by: str = ""            # "" = a message · "schedule" = a cron
-    cron: str = ""               # which OnSchedule cron fired, when woke_by == "schedule"
+    events: list[Event] = field(default_factory=list)   # recent events
+    message: str = ""            # the user text
     history: list[dict] = field(default_factory=list)   # LLM-ready [{role, content}]
     task_id: str = ""            # set when the message is a REPORT on one task (tell with task_id)
     action_id: str = ""          # the inbound action this turn answers (evidence ref for its captures)
@@ -68,16 +30,14 @@ class Context:
                                  # token ceiling); None = each capture's default
     # ── injected capabilities (built by the engine) ──
     # The preloaded structured/tasks/events above are the default-prompt SNAPSHOT —
-    # the reliability floor. These capabilities are the LIVE + WRITE + PUBLISH paths
-    # tools use. Typed loosely (Any) so this agent-facing module never imports the
-    # engine's store/gate — the composition layer holds those. See capabilities.py.
+    # the reliability floor. These capabilities are the LIVE + WRITE paths tools use.
+    # Typed loosely (Any) so this module never imports the engine's store/gate —
+    # the composition layer holds those. See capabilities.py.
     memory: Any = None           # MemoryReader — read-only, live
     propose: Any = None          # Proposer — the write path, through the gate
-    view: Any = None             # ViewPublisher — publish the standing panel
-    audit: Any = None            # async (kind, reason) -> None — leave an audit trail, tagged by agent
 
 
-# ── what an agent returns ──────────────────────────────────────────────────
+# ── what a turn returns ──
 
 @dataclass
 class Advice:
@@ -88,48 +48,3 @@ class Advice:
                           # was saved; the interface flags it (▲) and offers a retry
     body: dict = field(default_factory=dict)   # extra structured fields for the interface
                                                # (e.g. a brief's sections); text stays the fallback
-
-
-class Agent(ABC):
-    # An agent declares its IDENTITY (name/role), WHEN it wakes (triggers), WHAT it
-    # reads (slice), which tab it owns (session) and which model tier it wants. It
-    # builds its tools and prompt inline in run(). A message never wakes an agent: it is
-    # one `reconcile()` turn. An agent wakes on its OnSchedule cron.
-    #
-    # `name` is the single identity string: the speaker tag (`✦ <name>`). It defaults
-    # to the class name (see `agent_name`); a drop-in sets it explicitly. `role` is the
-    # one-line description `ken agents` prints.
-    name: str = ""                       # identity; blank -> the class name
-    role: str = ""                       # one-line description
-    triggers: list                       # OnSchedule
-    slice: Slice
-    session: str = "main"                # the conversation this agent owns (its tab)
-    model_tier: str = "fast"             # fast | reasoning; config maps tier -> model
-
-    @abstractmethod
-    async def run(self, ctx) -> Advice | Proposal | None:
-        """Reason over the assembled context. Return advice, or a proposal, or
-        nothing. Never write directly."""
-        ...
-
-    async def act(self, ctx, proposal: Proposal) -> str:
-        """Perform an `act:<verb>` proposal the user APPROVED on its card — the one
-        execution Ken does, and only after a tap. The engine calls this on the
-        proposing agent (or the agent named in `proposal.meta["via"]`). Return a short
-        outcome line for the user. Default: the agent declared no actions."""
-        raise NotImplementedError(f"{agent_name(self)} declares no act:{proposal.intent}")
-
-
-def agent_name(a: Agent) -> str:
-    """The identity string for attribution + display — the declared `name`, or the
-    class name when a drop-in didn't set one. One resolver, used everywhere so the
-    engine never tags by `type().__name__` directly again."""
-    return getattr(a, "name", "") or type(a).__name__
-
-
-def handle_slug(name: str) -> str:
-    """A name → the key an ``agents.disabled`` entry matches: lowercased, non-alnum runs
-    collapsed to one '-', ASCII. "Day Organizer" -> "day-organizer". Distinct from
-    ``ken.util.slug`` (underscore + unicode, used for memory keys)."""
-    import re
-    return re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")

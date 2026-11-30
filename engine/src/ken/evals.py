@@ -106,8 +106,8 @@ async def run_reconcile(path: Path | None = None, *, llm=None, judge=None, verbo
             raise SystemExit("ken eval reconcile: no model key configured (llm.api_key) — "
                              "this eval runs the real tiers, never a substitute")
         llm, judge = eng.llm, eng.judge
-    from .agents.assistant import SLICE, reconcile
-    from .engine import Engine, _provenance_of
+    from .agents.assistant import reconcile
+    from .engine import _provenance_of, kip_context
     results: list[CaseResult] = []
     for case in cases:
         with tempfile.TemporaryDirectory() as tmp:
@@ -116,8 +116,7 @@ async def run_reconcile(path: Path | None = None, *, llm=None, judge=None, verbo
             now = now_ms()
             ids = await _seed(case.get("seed") or {}, now)
             action_id = f"eval-{case['id']}"
-            ctx = await Engine()._assemble(SLICE, "kip", bus.MAIN, action_id=action_id,
-                                           message=f"(via {case.get('source', 'an agent')}) {case['report']}")
+            ctx = await kip_context(bus.MAIN, f"(via {case.get('source', 'an agent')}) {case['report']}", action_id)
             ctx.task_id = ids.get(case.get("task") or "", "")
             # the ceiling is the CHANNEL (which token called), the ask is the provenance:
             # default = the user's own machine (stdio), asking as an agent → AGENT_INFERRED

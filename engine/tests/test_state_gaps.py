@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from ken import db, mcp_server
 from ken.agents.assistant import _parse_when, reconcile
 from ken.agents.base import Context
-from ken.capabilities import MemoryReader, Proposer, ViewPublisher
+from ken.capabilities import MemoryReader, Proposer
 from ken.captures import Captures
 from ken.contracts import Provenance, StructuredEntry
 from ken.conversation import bus
@@ -96,9 +96,7 @@ async def test_assign_from_an_agent_token_asks_first(tmp_path):
     assert card["title"] == "Assign?"
     assert (await store.task_by_id(tid)).owner is None      # nothing changed before the Yes
     from ken.consent import gate
-    details: dict = {}
-    assert await gate.resolve(card["card_id"], approved=True, details=details) == "act"
-    assert details == {}                                    # the gate applied it; no agent performs it
+    assert await gate.resolve(card["card_id"], approved=True) == "act"   # the gate applied it
     assert (await store.task_by_id(tid)).owner == "people.ruth"
 
 
@@ -177,7 +175,6 @@ async def test_kip_has_the_owner_and_assign_tools(tmp_path):
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="hi", history=[])
     ctx.memory = MemoryReader()
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
-    ctx.view = ViewPublisher("main")
     await reconcile(ctx, llm=llm)
     assert "owner" in llm.tools["add_task"].parameters["properties"]
     assert set(llm.tools["assign_task"].parameters["properties"]) >= {"task", "owner"}
@@ -314,7 +311,6 @@ async def test_kip_records_a_dependency_from_the_users_words(tmp_path):
         ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message=msg, history=[])
         ctx.memory = MemoryReader()
         ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
-        ctx.view = ViewPublisher("main")
         return ctx
 
     llm = _LLM([("link_tasks", {"task": "send the invitations", "depends_on": "confirm the venue"}),

@@ -588,35 +588,14 @@ async def test_act_always_cards_and_stores_meta(tmp_path):
     assert [a.token for a in card.actions] == [f"approve:{ask_id}", f"reject:{ask_id}"]
 
 
-async def test_act_approve_writes_nothing_and_hands_the_proposal_back(tmp_path):
+async def test_an_approved_act_no_task_verb_covers_writes_nothing_and_closes_undone(tmp_path):
     await _setup(tmp_path)
     ask_id, _ = await _open_act()
-    details = {}
-    assert await gate.resolve(ask_id, approved=True, conversation_id=bus.MAIN, details=details) == "act"
-    p = details["proposal"]
-    assert p.intent == "act:reply" and p.content == "Sounds good, shipping Friday."
-    assert p.meta == {"channel": "eng", "ts": "1.2"} and p.provenance is Provenance.USER_INSTRUCTED
-    assert details["author"] == "slack" and details["conversation_id"] == bus.MAIN
-    assert details["ask_id"] == ask_id
-    # the ask stays OPEN until the engine reports the act done (close_act) — so a failed
-    # send can be retried with a second tap; nothing is written meanwhile
-    assert await gate.open_ask(ask_id) is not None
+    assert await gate.resolve(ask_id, approved=True, conversation_id=bus.MAIN) == "act"
     assert await store.open_tasks() == [] and await store.recent_events() == []   # nothing written
-    assert await _feedback() == []                                 # no "Saved." — the agent's line is the confirmation
-    await gate.close_act(ask_id)
-    assert await gate.open_ask(ask_id) is None
+    assert await gate.open_ask(ask_id) is None                     # closed: nothing in Ken performs a reply
+    assert any("nothing in Ken performs it" in t for t in await _feedback())
     assert await gate.resolve(ask_id, approved=True, conversation_id=bus.MAIN) == "no_pending"
-
-
-async def test_act_approve_with_an_edit_sends_the_users_words(tmp_path):
-    await _setup(tmp_path)
-    ask_id, _ = await _open_act()
-    details = {}
-    assert await gate.resolve(ask_id, approved=True, conversation_id=bus.MAIN,
-                              edited="No, push it to Friday.", details=details) == "act"
-    p = details["proposal"]
-    assert p.content == "No, push it to Friday." and p.provenance is Provenance.USER_STATED
-    assert p.meta == {"channel": "eng", "ts": "1.2"}                # the target is untouched
 
 
 async def test_same_draft_to_two_threads_is_two_cards(tmp_path):
@@ -1134,9 +1113,7 @@ async def test_a_yes_on_a_task_card_is_applied_by_the_gate_with_no_agent(tmp_pat
     assert out == "pending" and len(await store.open_tasks()) == 1     # nothing changes before the Yes
     async with db.get_db() as c:
         ask_id = (await (await c.execute("SELECT ask_id FROM pending")).fetchone())["ask_id"]
-    details = {}
-    assert await gate.resolve(ask_id, approved=True, conversation_id=bus.MAIN, details=details) == "act"
-    assert details == {}                                               # nothing left for an agent to perform
+    assert await gate.resolve(ask_id, approved=True, conversation_id=bus.MAIN) == "act"
     assert await store.open_tasks() == [] and "Marked done." in await _feedback()
     assert await gate.open_ask(ask_id) is None
     assert await gate.resolve(ask_id, approved=True, conversation_id=bus.MAIN) == "no_pending"   # a second tap

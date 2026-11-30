@@ -52,8 +52,8 @@ def test_ken_cards_prints_the_open_cards_and_how_to_answer(tmp_path, capsys):
     import asyncio
 
     from ken.__main__ import _cmd_cards, _cmd_decide, system_snapshot
-    from ken.agents.base import Proposal
     from ken.consent import gate
+    from ken.contracts import Proposal
     from ken.conversation import bus
     db.configure(str(tmp_path / "ken.db"))
 
@@ -83,8 +83,8 @@ def test_ken_push_sends_the_digest_only_when_cards_wait(tmp_path, capsys, monkey
     import httpx
 
     from ken.__main__ import _cmd_push
-    from ken.agents.base import Proposal
     from ken.consent import gate
+    from ken.contracts import Proposal
     from ken.conversation import bus
     db.configure(str(tmp_path / "ken.db"))
     asyncio.run(db.init_db())

@@ -10,7 +10,7 @@ yes, and the next tick applies the write.
 import json
 
 from ken import db
-from ken.agents import Advice, Agent, OnMessage, OnSchedule, Proposal, Slice
+from ken.agents import Proposal
 from ken.consent import gate
 from ken.contracts import (
     Action,
@@ -29,29 +29,6 @@ from ken.util import new_id, now_ms
 async def _setup(tmp_path):
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
-
-
-# ── stub agents ──────────────────────────────────────────────────────────────
-
-class Other(Agent):
-    triggers = [OnMessage()]
-    slice = Slice()
-    session = "other"          # its own tab
-    last = None
-
-    async def run(self, ctx):
-        type(self).last = ctx.message
-        return Advice(text=f"other heard: {ctx.message}")
-
-
-class Goal(Agent):
-    """A proposing agent — records if a reply ever reaches it."""
-    triggers = [OnMessage()]
-    slice = Slice()
-    last = None
-
-    async def run(self, ctx):
-        type(self).last = ctx.message
 
 
 def _msg(text, *, anchor=None, session=bus.MAIN):
@@ -79,30 +56,15 @@ async def _latest_ask(target):
 
 # ── a message is one reconcile() turn, never an agent's ─────────────────────
 
-async def test_a_message_is_a_reconcile_turn_even_in_a_session_an_agent_owns(tmp_path):
+async def test_a_message_is_a_reconcile_turn_answered_where_it_was_said(tmp_path):
     await _setup(tmp_path)
-    Other.last = None
     eng = Engine()
-    eng.register_agent(Other())                               # owns "other", wakes on messages
     m = _msg("move my run to evening", session="other")
     await bus.append_action(m)
     await eng.pump_inbox()
-    assert Other.last is None                                 # no agent is looked up
     (reply,) = [r for _, r in await bus.read_outbox("other", 0) if r.kind is RenderableKind.ADVICE]
     assert reply.author == "kip" and reply.body["reply_to"] == m.id   # kip answers where it was said
     assert reply.body["outcome"] == "no_model"                # no model set on this engine
-
-
-async def test_two_agents_on_one_session_is_refused(tmp_path):
-    await _setup(tmp_path)
-    eng = Engine()
-    eng.register_agent(Other())
-    try:
-        eng.register_agent(type("Other2", (Other,), {})())      # also "other"
-    except ValueError as e:
-        assert "other" in str(e)
-    else:
-        raise AssertionError("expected a session collision to be refused")
 
 
 # ── token dispatch (internal tools only) ─────────────────────────────────────
@@ -254,34 +216,6 @@ async def test_bad_action_is_handled_not_jammed(tmp_path, monkeypatch):
     assert n == 1
 
 
-# ── the full circle: schedule -> ask -> user approves -> applied ─────────────
-
-class GoalAgent(Agent):
-    triggers = [OnSchedule("* * * * *")]     # fires on the first tick (any minute)
-    slice = Slice()
-
-    async def run(self, ctx):
-        return Proposal(intent="structured:goals.race",
-                        content="switch focus to recovery?")
-
-
-async def test_round_trip_schedule_ask_then_user_approves(tmp_path):
-    await _setup(tmp_path)
-    eng = Engine()
-    eng.register_agent(GoalAgent())
-
-    await eng.tick()                                          # cron -> proposal -> ask
-    out = await bus.read_outbox(bus.MAIN, 0)
-    ask = next(r for _, r in out if r.kind is RenderableKind.ASK)
-    assert await store.get_structured("goals.") == []        # nothing written yet
-
-    await bus.append_action(_resp(ask.actions[0].token))     # you tap "Yes"
-    await eng.tick()                                          # inbox pumped -> applied
-
-    (entry,) = await store.get_structured("goals.")
-    assert entry.provenance is Provenance.USER_INSTRUCTED
-
-
 # ── retire (the maintainer prunes a fast-track belief; user-owned is protected) ─
 
 async def test_retire_deletes_a_fast_track_belief(tmp_path):
@@ -317,22 +251,7 @@ async def test_retire_of_a_missing_belief_is_absent(tmp_path):
     assert out == "absent"
 
 
-# ── an approved act is performed by its agent, in its own code ───────────────
-
-class Sender(Agent):
-    """Declares one action. `act` records what it was asked to do."""
-    name = "sender"; session = "sender"; triggers = [OnMessage()]; slice = Slice()
-    def __init__(self): self.done = []
-    async def run(self, ctx): return None
-    async def act(self, ctx, proposal):
-        self.done.append((proposal.intent, proposal.content, dict(proposal.meta)))
-        return f"Sent to #{proposal.meta['channel']}."
-
-
-class Mute(Agent):
-    name = "mute"; session = "mute"; triggers = [OnMessage()]; slice = Slice()
-    async def run(self, ctx): return None          # no act(): the base raises
-
+# ── an approved act that no task verb covers: nothing performs it ─────────────
 
 async def _tap(eng, ask_id, approve=True, cid=bus.MAIN):
     await bus.append_action(Action(id=new_id(), conversation_id=cid, kind=ActionKind.ACTION_RESPONSE,
@@ -350,59 +269,20 @@ async def _advice_texts(cid=bus.MAIN):
     return [r.body.get("text") for _, r in await bus.read_outbox(cid, 0) if r.kind is RenderableKind.ADVICE]
 
 
-async def test_approved_act_is_dispatched_to_the_proposing_agent(tmp_path):
+async def test_an_approved_act_no_task_verb_covers_closes_undone(tmp_path):
+    # act:reply was an in-engine agent's to perform; none is left, so a Yes closes it as failed
     db.configure(str(tmp_path / "ken.db")); await db.init_db()
-    eng = Engine(); s = Sender(); eng.register_agent(s)
-    await gate.apply(Proposal(intent="act:reply", content="ok, Friday", meta={"channel": "eng", "ts": "1"},
-                              provenance=Provenance.USER_INSTRUCTED), conversation_id=bus.MAIN, author="sender")
-    await _tap(eng, await _ask_id())
-    assert s.done == [("act:reply", "ok, Friday", {"channel": "eng", "ts": "1"})]
-    assert "Sent to #eng." in await _advice_texts()
-    async with db.get_db() as c:
-        kinds = [r[0] for r in await (await c.execute("SELECT kind FROM audit ORDER BY at")).fetchall()]
-    assert "act_approved" in kinds and "act_done" in kinds
-
-
-async def test_act_delegates_to_the_agent_named_in_meta_via(tmp_path):
-    db.configure(str(tmp_path / "ken.db")); await db.init_db()
-    eng = Engine(); s = Sender(); m = Mute(); eng.register_agent(s); eng.register_agent(m)
-    # kip-style: proposed by one agent, performed by another (meta.via)
-    await gate.apply(Proposal(intent="act:reply", content="on it", meta={"via": "sender", "channel": "ops", "ts": "2"},
-                              provenance=Provenance.USER_INSTRUCTED), conversation_id=bus.MAIN, author="mute")
-    await _tap(eng, await _ask_id())
-    assert s.done and s.done[0][2]["channel"] == "ops"
-
-
-async def test_act_failure_is_shown_and_audited_never_a_crash(tmp_path):
-    db.configure(str(tmp_path / "ken.db")); await db.init_db()
-    eng = Engine(); eng.register_agent(Mute())
-    await gate.apply(Proposal(intent="act:reply", content="x", meta={"channel": "c"},
-                              provenance=Provenance.USER_INSTRUCTED), conversation_id=bus.MAIN, author="mute")
-    await _tap(eng, await _ask_id())                 # Mute has no act() → NotImplementedError inside
-    errs = [r.body for _, r in await bus.read_outbox(bus.MAIN, 0)
-            if r.kind is RenderableKind.ADVICE and r.body.get("type") == "error"]
-    assert errs and "Couldn't do that" in errs[0]["text"] and "tap Yes to retry" in errs[0]["text"]
-    async with db.get_db() as c:
-        assert (await (await c.execute("SELECT count(*) FROM audit WHERE kind='act_failed'")).fetchone())[0] == 1
-        # the ask is still open: a second tap retries instead of resolving to no_pending
-        assert (await (await c.execute("SELECT count(*) FROM pending")).fetchone())[0] == 1
-    assert await bus.take_unhandled_actions() == []  # the inbox was acked; nothing jammed
-
-
-async def test_a_successful_act_closes_the_ask_and_a_second_tap_is_a_noop(tmp_path):
-    db.configure(str(tmp_path / "ken.db")); await db.init_db()
-    eng = Engine(); s = Sender(); eng.register_agent(s)
-    await gate.apply(Proposal(intent="act:reply", content="ok", meta={"channel": "eng", "ts": "1"},
+    eng = Engine()
+    await gate.apply(Proposal(intent="act:reply", content="ok, Friday", meta={"channel": "eng"},
                               provenance=Provenance.USER_INSTRUCTED), conversation_id=bus.MAIN, author="sender")
     ask_id = await _ask_id()
     await _tap(eng, ask_id)
+    assert any("nothing in Ken performs it" in (t or "") for t in await _advice_texts())
     async with db.get_db() as c:
         assert (await (await c.execute("SELECT count(*) FROM pending")).fetchone())[0] == 0
-    await _tap(eng, ask_id)                                        # replayed / double tap
-    assert len(s.done) == 1                                        # sent exactly once
-
-
-# ── delegation: one agent asks another ───────────────────────────────────────
+        assert (await (await c.execute("SELECT count(*) FROM audit WHERE kind='act_failed'")).fetchone())[0] == 1
+    await _tap(eng, ask_id)                                          # a second tap finds nothing
+    assert await bus.take_unhandled_actions() == []
 
 
 # ── a card carries the id of the action that raised it ────────────────────────

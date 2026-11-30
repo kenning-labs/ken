@@ -134,19 +134,6 @@ async def test_a_batch_answer_says_what_the_yes_kept(tmp_path):
     assert (a["answer"], a["kept"], a["dropped"], a["held"]) == ("yes", 0, 2, 0)
 
 
-async def test_an_act_answers_once_when_it_is_done(tmp_path):
-    await _setup(tmp_path)
-    await _inbox("act-s", "mcp:agent:slack")
-    await gate.apply(Proposal(intent="act:reply", content="On it.", provenance=Provenance.USER_INSTRUCTED, meta={"channel": "c"}),
-                     conversation_id=bus.MAIN, author="slack", action_id="act-s")
-    card = await _only_ask()
-    assert await gate.resolve(card, approved=True, conversation_id=bus.MAIN) == "act"   # the send failed: no answer yet
-    assert await gate.resolve(card, approved=True, conversation_id=bus.MAIN) == "act"   # retried
-    assert (await _events_as("mcp:agent:slack", answers=True))["answers"] == []
-    await gate.close_act(card)                                                           # done
-    assert [a["answer"] for a in (await _events_as("mcp:agent:slack", answers=True))["answers"]] == ["yes"]
-
-
 async def test_one_answer_per_card_and_more_when_cut(tmp_path):
     await _setup(tmp_path)
     async with db.get_db() as c:
@@ -177,8 +164,7 @@ async def test_an_act_nobody_can_perform_is_answered_failed_not_yes(tmp_path):
     await gate.apply(Proposal(intent="act:reply", content="On it.", provenance=Provenance.USER_INSTRUCTED, meta={"channel": "c"}),
                      conversation_id=bus.MAIN, author="slack", action_id="act-s")
     card = await _only_ask()
-    assert await gate.resolve(card, approved=True, conversation_id=bus.MAIN) == "act"
-    await gate.close_act(card, done=False)
+    assert await gate.resolve(card, approved=True, conversation_id=bus.MAIN) == "act"   # closed undone
     assert [a["answer"] for a in (await _events_as("mcp:agent:slack", answers=True))["answers"]] == ["failed"]
 
 

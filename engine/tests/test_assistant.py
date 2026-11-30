@@ -6,10 +6,10 @@ ToolCallingLLM exercises capture (the model deciding to call a capture tool).
 
 from ken import db
 from ken.agents.assistant import reconcile
-from ken.agents.base import Context, Proposal
-from ken.capabilities import MemoryReader, Proposer, ViewPublisher
+from ken.agents.base import Context
+from ken.capabilities import MemoryReader, Proposer
 from ken.consent import gate
-from ken.contracts import Provenance, StructuredEntry, Task
+from ken.contracts import Proposal, Provenance, StructuredEntry, Task
 from ken.conversation import bus
 from ken.memory import store
 
@@ -55,7 +55,6 @@ def _ctx(message="", *, tasks=None, structured=None, events=None, now=0):
                   tasks=tasks or [], structured=structured or [], events=events or [])
     ctx.memory = MemoryReader()
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="Assistant")
-    ctx.view = ViewPublisher("main")
     return ctx
 
 

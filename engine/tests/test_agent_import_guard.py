@@ -83,4 +83,4 @@ def test_the_guard_passes_clean_agent_imports():
         "from ..contracts import Evidence\n"
         "from ..tools.base import Tool\n"
         "from ..util import norm, slug, when_label\n"
-        "from .base import Advice, Agent, Proposal, Slice\n") == set()
+        "from .base import Advice, Context\n") == set()

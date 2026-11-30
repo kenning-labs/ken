@@ -23,9 +23,8 @@ async def _fake_engine(reply: str | None, *, card: bool = False):
         if pending:
             seq, action = pending[0]
             if card:                                        # a real card, stamped with the action
-                from ken.agents.base import Proposal
                 from ken.consent import gate
-                from ken.contracts import Evidence
+                from ken.contracts import Evidence, Proposal
                 await gate.apply(Proposal(intent="structured:people.sam", content="Sam is my manager",
                                           evidence=[Evidence(ref=action.id, source="user")]),
                                  conversation_id=bus.MAIN, author="kip", action_id=action.id)
@@ -285,8 +284,8 @@ async def test_get_context_relates_by_name_and_evidence_and_computes_gaps(tmp_pa
                                                   subject="Valencia trip", content="her week away",
                                                   evidence=[Evidence(ref="m1", source="user")],   # same evidence as the task
                                                   provenance=Provenance.USER_STATED, updated_at=now), change_note="t")
-    from ken.agents.base import Proposal
     from ken.consent import gate
+    from ken.contracts import Proposal
     await gate.apply(Proposal(intent="event", content="Mei flies to Spain on the 12th",
                               at=now, evidence=[Evidence(ref="m2", source="user")]),
                      conversation_id=bus.MAIN, author="kip")
@@ -310,9 +309,8 @@ async def test_get_context_relates_by_name_and_evidence_and_computes_gaps(tmp_pa
 
 
 async def test_get_context_respects_its_budget_oldest_events_first(tmp_path):
-    from ken.agents.base import Proposal
     from ken.consent import gate
-    from ken.contracts import Evidence
+    from ken.contracts import Evidence, Proposal
     await _setup(tmp_path)
     now = now_ms()
     tid, _ = await store.add_task("write the quarterly report", Provenance.USER_STATED)
@@ -343,9 +341,8 @@ async def test_who_is_and_find(tmp_path):
 
 
 async def test_pending_and_decide_round_trip_through_the_engine(tmp_path):
-    from ken.agents.base import Proposal
     from ken.consent import gate
-    from ken.contracts import Evidence
+    from ken.contracts import Evidence, Proposal
     from ken.engine import Engine
     await _setup(tmp_path)
     await gate.apply(Proposal(intent="structured:people.jack", content="Jack is my manager",
@@ -373,9 +370,8 @@ async def test_pending_and_decide_round_trip_through_the_engine(tmp_path):
 
 
 async def test_decide_reports_the_engines_outcome_and_refuses_agent_tokens(tmp_path):
-    from ken.agents.base import Proposal
     from ken.consent import gate
-    from ken.contracts import Evidence
+    from ken.contracts import Evidence, Proposal
     from ken.engine import Engine
     await _setup(tmp_path)
     await gate.apply(Proposal(intent="structured:people.jack", content="Jack is my manager",
@@ -449,8 +445,8 @@ async def test_hydrate_plan_then_one_card_per_batch_then_per_item_decide(tmp_pat
 
 
 async def test_pending_digest_is_short_plain_text_or_empty(tmp_path):
-    from ken.agents.base import Proposal
     from ken.consent import gate
+    from ken.contracts import Proposal
     await _setup(tmp_path)
     assert await mcp_server.pending_digest() == ""
     await gate.apply(Proposal(intent="structured:people.jack", content="Jack is my manager"),
@@ -491,9 +487,8 @@ async def test_pending_digest_is_short_plain_text_or_empty(tmp_path):
 
 async def test_last_report_is_the_newest_logged_even_within_one_second_and_the_user_is_never_a_gap(tmp_path):
     from ken import config
-    from ken.agents.base import Proposal
     from ken.consent import gate
-    from ken.contracts import Evidence
+    from ken.contracts import Evidence, Proposal
     await _setup(tmp_path)
     config.set_section_value("user", "name", "Alex")
     now = now_ms()
@@ -508,9 +503,8 @@ async def test_last_report_is_the_newest_logged_even_within_one_second_and_the_u
 
 
 async def test_decide_no_on_an_identity_card_returns_the_fresh_cards_id(tmp_path):
-    from ken.agents.base import Proposal
     from ken.consent import gate, judge
-    from ken.contracts import Evidence, StructuredEntry
+    from ken.contracts import Evidence, Proposal, StructuredEntry
     from ken.engine import Engine
     await _setup(tmp_path)
     await store.upsert_structured(StructuredEntry(id="people.lucas", kind="people.lucas", subject="Lucas", content="Tallyhouse contact",
@@ -538,9 +532,8 @@ async def test_decide_no_on_an_identity_card_returns_the_fresh_cards_id(tmp_path
 
 
 async def test_get_context_follows_exactly_one_hop_of_links_and_shows_urls(tmp_path):
-    from ken.agents.base import Proposal
     from ken.consent import gate
-    from ken.contracts import Evidence, StructuredEntry
+    from ken.contracts import Evidence, Proposal, StructuredEntry
     await _setup(tmp_path)
     now = now_ms()
 
@@ -831,8 +824,8 @@ def test_evidence_dicts_keeps_the_origin_and_the_newest_and_loads_tolerantly():
 
 
 async def test_discard_closes_a_task_as_dropped_not_done(tmp_path):
-    from ken.agents.base import Proposal
     from ken.consent import gate
+    from ken.contracts import Proposal
     await _setup(tmp_path)
     now = now_ms()
     tid, _ = await store.add_task("buy the briefcase", Provenance.USER_STATED)
@@ -852,8 +845,8 @@ async def test_discard_closes_a_task_as_dropped_not_done(tmp_path):
 
 
 async def test_a_discard_from_an_agent_asks_first(tmp_path):
-    from ken.agents.base import Proposal
     from ken.consent import gate
+    from ken.contracts import Proposal
     await _setup(tmp_path)
     tid, _ = await store.add_task("investigate the Larder bug", Provenance.USER_STATED)
     out = await gate.apply(Proposal(intent="discard", content=tid, provenance=Provenance.WORLD,
@@ -865,8 +858,8 @@ async def test_a_discard_from_an_agent_asks_first(tmp_path):
 
 
 async def test_a_discard_report_supersedes_an_open_done_card_and_never_applies_the_other_verb(tmp_path):
-    from ken.agents.base import Proposal
     from ken.consent import gate
+    from ken.contracts import Proposal
     await _setup(tmp_path)
     tid, _ = await store.add_task("investigate the Larder bug", Provenance.USER_STATED)
     for intent in ("complete", "discard"):

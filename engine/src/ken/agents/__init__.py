@@ -1,11 +1,4 @@
-from .base import Advice, Agent, Context, OnMessage, OnSchedule, Proposal, Slice
+from ..contracts import Proposal
+from .base import Advice, Context
 
-__all__ = [
-    "Advice",
-    "Agent",
-    "Context",
-    "OnMessage",
-    "OnSchedule",
-    "Proposal",
-    "Slice",
-]
+__all__ = ["Advice", "Context", "Proposal"]

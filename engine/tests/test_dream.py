@@ -131,9 +131,8 @@ async def test_apply_saves_the_fix_on_the_note_as_it_is_now(tmp_path):
 
 
 async def test_apply_waits_while_an_outside_card_holds_the_record(tmp_path):
-    from ken.agents.base import Proposal
     from ken.consent import gate
-    from ken.contracts import Evidence
+    from ken.contracts import Evidence, Proposal
     _, when = await _setup(tmp_path)
     await dream.run_once(llm=FakeLLM({"tidy": [{"kind": "project", "name": "emigration",
                                                "add": "The consulate requires a round-trip ticket.", "source": {"event": when}}]}))
@@ -148,9 +147,8 @@ async def test_apply_waits_while_an_outside_card_holds_the_record(tmp_path):
 
 
 async def test_old_dreamer_cards_go_back_and_agents_cannot_apply(tmp_path):
-    from ken.agents.base import Proposal
     from ken.consent import gate
-    from ken.contracts import Evidence
+    from ken.contracts import Evidence, Proposal
     _, when = await _setup(tmp_path)
     await gate.apply(Proposal(intent="structured:projects.emigration", content="Moving to Portugal. Old style.",
                               evidence=[Evidence(ref="dreamer:x", source="Dreamer")]), conversation_id=bus.MAIN, author="Dreamer")
@@ -278,9 +276,8 @@ async def test_a_skipped_fact_is_not_proposed_again(tmp_path):
 
 
 async def test_a_card_an_earlier_apply_left_is_approved_not_a_block(tmp_path):
-    from ken.agents.base import Proposal
     from ken.consent import gate
-    from ken.contracts import Evidence
+    from ken.contracts import Evidence, Proposal
     from ken.engine import Engine
     _, when = await _setup(tmp_path)
     await dream.run_once(llm=FakeLLM({"tidy": [{"kind": "project", "name": "emigration",
@@ -350,9 +347,8 @@ async def test_apply_in_the_users_own_words(tmp_path):
 async def test_an_edit_survives_a_block_and_replaces_an_earlier_applys_waiting_card(tmp_path):
     """Review of #24: an edit blocked by an outside card is kept on the item for the retry; a card an
     earlier Apply left (the OLD words) is declined, and the NEW words are written. Empty or huge: refused."""
-    from ken.agents.base import Proposal
     from ken.consent import gate
-    from ken.contracts import Evidence
+    from ken.contracts import Evidence, Proposal
     from ken.engine import Engine
     _, when = await _setup(tmp_path)
     await dream.run_once(llm=FakeLLM({"tidy": [{"kind": "project", "name": "emigration",

@@ -12,14 +12,9 @@
   ken decide ID yes|no [--edited …]   answer one card (the same tap any client makes)
   ken maintain        run the maintainer pass now
   ken dream           run the Dreamer's night now (needs a model)
-
-Dev-loop commands for authoring plug-in agents/connectors (drop a file into
-``~/.ken/agents`` or ``~/.ken/connectors`` — see the `example` files):
-
-  ken eval            the card scoreboard: approve rate per agent + card type, and ignored cards
-  ken agents          list the discovered agents + connectors, and any load-skips
-  ken agent test NAME [MESSAGE]   run one agent once and print what it returns
-  ken reload          tell the running engine to rebuild its registry (no restart)
+  ken eval            the card scoreboard: approve rate per author + card type, and ignored cards
+  ken eval reconcile|context   the gated evals
+  ken status          the engine's heartbeat and the memory counts
 
 There is no terminal UI: the interfaces are the MCP server (`ken-mcp`) and any client
 that reads the outbox and writes the inbox. Everything shares one SQLite file (~/.ken/ken.db).
@@ -39,46 +34,7 @@ from pathlib import Path
 import yaml
 
 from . import config, db, service
-from .agents.base import Advice, agent_name
-from .app import RELOAD_FLAG, build_engine, run
-from .memory import store
-
-
-def _cmd_agents() -> None:
-    """`ken agents` — the plug-in doctor: what discovery actually registered, and why
-    anything was skipped. Pure wiring, no DB — safe to run anytime."""
-    eng = build_engine()
-    print("Agents")
-    for a in eng.agents:
-        print(f"  {agent_name(a):<16} {getattr(a, 'role', '') or ''}")
-    if eng.discovery_skips:
-        print("Skipped")
-        for src, err in eng.discovery_skips:
-            print(f"  {src}\n      {err}")
-
-
-def _cmd_agent_test(name: str, message: str) -> None:
-    """`ken agent test NAME [MESSAGE]` — run one agent once and print its output. It
-    assembles the real slice context and calls the agent, but does NOT post the reply
-    into a conversation or apply a proposal — a smoke test, not a live turn. (A tool the
-    agent calls that writes will still act; most authored agents only return Advice.)"""
-    async def _go() -> None:
-        await db.init_db()
-        eng = build_engine()
-        agent = eng._by_name.get(name)
-        if agent is None:
-            print(f"ken: no agent named {name!r}. Run `ken agents` to see the agents.")
-            return
-        ctx = await eng._assemble(agent.slice, agent_name(agent), agent.session, message=message)
-        out = await agent.run(ctx)
-        label = agent_name(agent)
-        if out is None:
-            print(f"{label}: (quiet — the agent chose not to respond)")
-        elif isinstance(out, Advice):
-            print(f"{label}: {out.text}")
-        else:
-            print(f"{label}: [proposal — not applied in a test] {out}")
-    asyncio.run(_go())
+from .app import build_engine, run
 
 
 async def eval_rows(now: int | None = None) -> dict:
@@ -144,8 +100,7 @@ async def system_snapshot() -> dict:
 
 
 def _cmd_status() -> None:
-    """`ken status` — the engine's vital signs, plain print: heartbeat, per-agent
-    ran/spoke, and the memory counts."""
+    """`ken status` — the engine's vital signs, plain print: heartbeat and the memory counts."""
     from .util import real_ms
 
     async def _go() -> None:
@@ -157,10 +112,6 @@ def _cmd_status() -> None:
         alive = bool(tick and tick.get("last_at") and now - tick["last_at"] < 30_000)
         print("engine   ", "live" if alive else "stale",
               f"· last beat {_ago(tick.get('last_at') if tick else None, now)}")
-        print("agents")
-        for name, s_ in sorted((n[4:], s_) for n, s_ in by.items() if n.startswith("run:")):
-            spoke = by.get(f"spoke:{name}", {}).get("count", 0)
-            print(f"  {name:<12} ran {s_['count']:<5} spoke {spoke:<5} {_ago(s_.get('last_at'), now)}")
         c_ = snap["counts"]
         print("memory   ", f"{c_['tasks']} open tasks · {c_['events']} events · "
                           f"{c_['structured']} beliefs · {c_['inbox']} unhandled · {c_['pending']} open cards")
@@ -250,7 +201,7 @@ def _cmd_activity() -> None:
             rows = await (await c.execute(
                 "SELECT kind, ref, reason, at FROM audit ORDER BY at DESC LIMIT 20")).fetchall()
         if not rows:
-            print("nothing yet — agents run in the background")
+            print("nothing yet")
         for r in rows:
             print(f"{_ago(r['at'], now):>8}  {r['kind']:<18} {str(r['ref'] or '')[:24]:<24} "
                   f"{str(r['reason'] or '')[:60]}")
@@ -262,17 +213,6 @@ def _ago(at, now: int) -> str:
         return "never"
     s = max(0, (now - at) // 1000)
     return f"{s}s ago" if s < 60 else f"{s // 60}m ago" if s < 3600 else f"{s // 3600}h ago"
-
-
-def _cmd_reload() -> None:
-    """`ken reload` — set the flag the running engine consumes on its next tick to
-    rebuild its registry. Picks up new/edited drop-ins without restarting the app."""
-    async def _go() -> None:
-        await db.init_db()
-        await store.set_meta(RELOAD_FLAG, "1")
-    asyncio.run(_go())
-    print("ken: reload requested — the running engine will rebuild on its next tick "
-          "(nothing running? the next start discovers fresh anyway).")
 
 
 _EXAMPLE_URL = "https://github.com/kenning-labs/ken/blob/main/engine/config.example.yaml"
@@ -703,18 +643,6 @@ def build_parser() -> argparse.ArgumentParser:
     oncep = sub.add_parser("tick-once", help="run exactly one tick, then exit")
     oncep.add_argument("--db", help="database path (default ~/.ken/ken.db)")
 
-    agentsp = sub.add_parser("agents", help="list discovered agents")
-    agentsp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
-
-    agentp = sub.add_parser("agent", help="author tools for a single agent")
-    agentp.add_argument("action", choices=["test"], help="what to do")
-    agentp.add_argument("name", help="the agent's name")
-    # nargs="*" keeps `--db` working anywhere on the line; for a message that itself
-    # starts with a dash, use argparse's `--` escape: `ken agent test c -- --hi there`.
-    agentp.add_argument("message", nargs="*",
-                        help="the message to send it (prefix with `--` if it starts with '-')")
-    agentp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
-
     cardsp = sub.add_parser("cards", help="the open consent cards")
     cardsp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
 
@@ -740,13 +668,10 @@ def build_parser() -> argparse.ArgumentParser:
     evalp.add_argument("--cases", help="a cases .jsonl (default: evals/<suite>.jsonl in the repo)")
     evalp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
 
-    for name, help_ in (("status", "engine heartbeat, agents"),
-                        ("activity", "what your agents did, newest first")):
+    for name, help_ in (("status", "engine heartbeat, memory counts"),
+                        ("activity", "what changed, newest first")):
         p = sub.add_parser(name, help=help_)
         p.add_argument("--db", help="database path (default ~/.ken/ken.db)")
-
-    reloadp = sub.add_parser("reload", help="tell the running engine to rebuild")
-    reloadp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
     return ap
 
 
@@ -785,18 +710,6 @@ def main() -> None:
             await db.init_db()
             await build_engine().tick()
         asyncio.run(_once())
-        return
-
-    if args.cmd == "agents":
-        _cmd_agents()
-        return
-
-    if args.cmd == "agent":       # only action is "test" (argparse-constrained)
-        _cmd_agent_test(args.name, " ".join(args.message).strip() or "hello")
-        return
-
-    if args.cmd == "reload":
-        _cmd_reload()
         return
 
     if args.cmd == "status":

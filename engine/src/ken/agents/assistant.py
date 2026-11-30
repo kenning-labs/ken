@@ -1,6 +1,6 @@
 """Kip: `reconcile()`, the reader of free-text `tell` reports and `POST /` messages. (AGENTS.md)
 
-It READS Ken's memory (the preloaded SLICE), CAPTURES what a message says through the consent
+It READS Ken's memory (the READS namespaces, open tasks and recent events, preloaded), CAPTURES what a message says through the consent
 gate (proposing, never writing directly), and answers in a sentence or two. Generic primitives
 (tasks, preferences, facts, people, projects), no methodology.
 
@@ -19,7 +19,7 @@ from ..contracts import RELS, Evidence
 from ..tools.base import Tool
 from ..util import GLUE, family_words, title_of, when_label
 from ..util import parse_when as _parse_when
-from .base import Advice, Slice
+from .base import Advice
 
 log = logging.getLogger(__name__)
 
@@ -300,8 +300,9 @@ _NO_MODEL_TEXT = ("Not processed: no model is configured, so Ken cannot read fre
                   "choose one (or add an `llm:` section to config.yaml); the typed writes (add_task, "
                   "log_event, remember, ...) work without it.")
 
-# what the engine preloads into the context before reconcile() runs
-SLICE = Slice(structured=["preferences", "facts", "people", "projects", "assets"], tasks="open", events="recent")
+# the record namespaces the engine preloads into the context before reconcile() runs (with the
+# open tasks and the recent events)
+READS = ("preferences", "facts", "people", "projects", "assets")
 
 
 async def reconcile(ctx, *, llm, judge=None) -> Advice | None:

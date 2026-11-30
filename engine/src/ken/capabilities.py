@@ -1,20 +1,14 @@
 """The capabilities the engine injects onto a Context. (AGENTS.md)
 
-The core invariant: a first-party agent touches memory ONLY through capabilities the
-engine hands it — it imports NEITHER `store` NOR `gate` NOR `db`. The engine (the
-composition layer) is the single holder of those; it builds one small set of
-capabilities per agent and attaches them to the Context.
+The core invariant: the code under agents/ (reconcile()) touches memory ONLY through the
+capabilities the engine hands it — it imports NEITHER `store` NOR `gate` NOR `db`. The
+engine (the composition layer) is the single holder of those; it builds one small set of
+capabilities per turn and attaches them to the Context. The import guard
+(tests/test_agent_import_guard.py) enforces it. It is discipline, not a sandbox.
 
-Honest framing: this is capability INJECTION plus first-party discipline plus
-auditability of a well-behaved plugin. It is NOT a sandbox — Python cannot stop a
-malicious in-process plugin (real containment needs process isolation, out of scope).
-The value is a clean, copyable reference pattern, enforced for first-party code by the
-import guard (tests/test_agent_import_guard.py).
-
-Three capabilities:
+Two capabilities:
   - MemoryReader  (ctx.memory)  — READ-ONLY, always LIVE.
   - Proposer      (ctx.propose) — the WRITE path, through the judge + consent gate.
-  - ViewPublisher (ctx.view)    — publish the standing panel (interface output).
 """
 from __future__ import annotations
 
@@ -114,18 +108,3 @@ class Proposer:
                      provenance=provenance or Provenance.AGENT_INFERRED,
                      meta={"depends_on": depends_on, "remove": bool(remove)}),
             conversation_id=self._cid, author=self._author, action_id=self.action_id)
-
-
-class ViewPublisher:
-    """Publish the agent's standing panel to its OWN session. This is interface output,
-    not memory — so it lives here, off ctx.memory. Best-effort: a write failure is
-    swallowed so a panel glitch never breaks the agent's reply."""
-
-    def __init__(self, session: str) -> None:
-        self._session = session
-
-    async def publish(self, view: dict) -> None:
-        try:
-            await store.set_view(self._session, view)
-        except Exception:  # noqa: BLE001, S110 — a panel is best-effort, never the reply
-            pass

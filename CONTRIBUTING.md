@@ -44,8 +44,7 @@ python3.12 -m venv .venv    # any python3.11+ works
 - **An agent that uses Ken** is any MCP client. It fetches its own data and needs only the MCP
   tools. The short contract is at the end of [AGENTS.md](AGENTS.md).
 - **A coding agent that works on this repo** reads [AGENTS.md](AGENTS.md) first.
-- **Agents inside the engine** (one `.py` file in `~/.ken/agents/`) are from an older design and
-  are planned for removal. Do not build on them.
+- **There are no agents inside the engine.** Ken no longer reads `~/.ken/agents/`.
 
 ## Reporting bugs
 

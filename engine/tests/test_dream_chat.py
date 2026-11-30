@@ -2,7 +2,6 @@
 import json
 
 from ken import dream, mcp_server
-from ken.agents.assistant import Assistant
 from ken.conversation import bus
 from ken.llm import _run
 from ken.memory import store
@@ -81,7 +80,7 @@ async def test_inbox_chat_runs_in_the_engine_and_refuses_agents(tmp_path, monkey
     await dream.run_once(llm=FakeLLM({"asks": [_ask("x", f"task {task.id}")]}))
     (item,) = await dream.items()
     monkeypatch.setattr(dream, "_llm", lambda: ChatLLM([], "Which one?"))
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
     out = await _pumped(eng, mcp_server.inbox_chat(item["id"], "hm", timeout=5))
     assert (out["reply"], out["outcome"]) == ("Which one?", "answered")
     assert [m["role"] for m in out["item"]["thread"]] == ["user", "dreamer"]

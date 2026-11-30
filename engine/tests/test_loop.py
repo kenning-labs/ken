@@ -77,7 +77,7 @@ async def test_engine_injects_the_capabilities(tmp_path):
     await store.add_task("live task", Provenance.AGENT_INFERRED)
     # answer in a DIFFERENT conversation than the agent owns, to prove propose uses the
     # reply cid while view uses the agent's OWN session (the cid-vs-session distinction).
-    await eng.run_agent(probe, message="hi", conversation_id="reply-tab")
+    await eng.run_agent(probe, conversation_id="reply-tab")
     ctx = probe.seen
 
     assert ctx.memory is not None and ctx.propose is not None and ctx.view is not None
@@ -114,7 +114,7 @@ async def test_assemble_fills_context_events_from_the_slice(tmp_path):
     probe = EventProbe()
     eng.register_agent(probe)
     await gate_apply_event("saw the dentist")
-    await eng.run_agent(probe, message="hi", conversation_id="ev-tab")
+    await eng.run_agent(probe, conversation_id="ev-tab")
     assert [e.summary for e in probe.seen.events] == ["saw the dentist"]   # preloaded
 
 

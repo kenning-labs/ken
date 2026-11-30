@@ -4,7 +4,6 @@ import asyncio
 import json
 
 from ken import evals
-from ken.agents.assistant import Assistant
 
 
 def test_context_eval_runs_the_repo_cases_above_threshold(capsys):
@@ -47,7 +46,7 @@ def test_reconcile_runner_scores_scripted_outcomes(tmp_path, capsys):
     script = {"mark done": [("complete_task", {"task": "ship it"})],
               "Started": [("log_event", {"text": "started it"}), ("complete_task", {"task": "ship it"})],
               "review PR": [("add_task", {"text": "review PR 12"})]}
-    score = asyncio.run(evals.run_reconcile(cases, assistant_factory=lambda: Assistant(llm=_Scripted(script))))
+    score = asyncio.run(evals.run_reconcile(cases, llm=_Scripted(script)))
     out = capsys.readouterr().out
     assert "ok   done" in out and "FAIL must-not" in out and "ok   agent-card" in out, out
     assert abs(score - 2 / 3) < 1e-9

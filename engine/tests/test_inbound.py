@@ -1,6 +1,6 @@
 """The inbound half — the pump reads the inbox and closes the loop.
 
-  message          -> the author who spoke (anchor), or the assistant (bare);
+  message          -> one reconcile() turn by kip, answered where it was said;
   action_response  -> approve/reject a consent ask, or a validated internal tool;
   a bad action     -> handled and audited, never left to jam the inbox.
 
@@ -44,16 +44,6 @@ class Other(Agent):
         return Advice(text=f"other heard: {ctx.message}")
 
 
-class Assistant(Agent):
-    triggers = [OnMessage()]
-    slice = Slice()
-    last = None
-
-    async def run(self, ctx):
-        type(self).last = ctx.message
-        return Advice(text=f"assistant heard: {ctx.message}")
-
-
 class Goal(Agent):
     """A proposing agent — records if a reply ever reaches it."""
     triggers = [OnMessage()]
@@ -87,83 +77,30 @@ async def _latest_ask(target):
     return (await _asks_for(target))[-1]
 
 
-def _engine_with_agents():
+# ── a message is one reconcile() turn, never an agent's ─────────────────────
+
+async def test_a_message_is_a_reconcile_turn_even_in_a_session_an_agent_owns(tmp_path):
+    await _setup(tmp_path)
+    Other.last = None
     eng = Engine()
-    eng.register_agent(Other())
-    eng.register_agent(Assistant(), assistant=True)
-    return eng
-
-
-# ── message routing (address by session / tab) ───────────────────────────────
-
-async def test_message_routes_to_its_session_owner(tmp_path):
-    await _setup(tmp_path)
-    Other.last = Assistant.last = None
-    eng = _engine_with_agents()
-    await bus.append_action(_msg("move my run to evening", session="other"))
+    eng.register_agent(Other())                               # owns "other", wakes on messages
+    m = _msg("move my run to evening", session="other")
+    await bus.append_action(m)
     await eng.pump_inbox()
-
-    assert Other.last == "move my run to evening"           # the other tab -> Other
-    assert Assistant.last is None
-
-
-async def test_bare_message_routes_to_the_assistant(tmp_path):
-    await _setup(tmp_path)
-    Other.last = Assistant.last = None
-    eng = _engine_with_agents()
-    await bus.append_action(_msg("what should I do today?"))
-    await eng.pump_inbox()
-
-    assert Assistant.last == "what should I do today?"       # the front door
-    assert Other.last is None
-
-
-async def test_message_in_an_unowned_session_falls_back_to_assistant(tmp_path):
-    await _setup(tmp_path)
-    Other.last = Assistant.last = None
-    eng = _engine_with_agents()
-    await bus.append_action(_msg("hello?", session="ghost-session"))
-    await eng.pump_inbox()
-    assert Assistant.last == "hello?"       # no agent owns it -> the front door
-    assert Other.last is None
-
-
-async def test_bare_message_without_assistant_is_audited(tmp_path):
-    await _setup(tmp_path)
-    eng = Engine()                                            # no assistant
-    await bus.append_action(_msg("anyone there?"))
-    await eng.pump_inbox()
-    async with db.get_db() as c:
-        cur = await c.execute("SELECT COUNT(*) FROM audit WHERE kind='no_route'")
-        (n,) = await cur.fetchone()
-    assert n == 1
-
-
-async def test_misroute_replies_in_the_originating_session_and_audits(tmp_path):
-    await _setup(tmp_path)
-    eng = _engine_with_agents()
-    await bus.append_action(_msg("hello?", session="ghost-session"))
-    await eng.pump_inbox()
-
-    # the fallback reply lands where the user spoke, not silently in "main"
-    out = await bus.read_outbox("ghost-session", 0)
-    assert any(r.kind is RenderableKind.ADVICE and "hello?" in r.body["text"]
-               for _, r in out)
-    assert await bus.read_outbox(bus.MAIN, 0) == []
-    async with db.get_db() as c:
-        cur = await c.execute("SELECT COUNT(*) FROM audit WHERE kind='misroute'")
-        (n,) = await cur.fetchone()
-    assert n == 1
+    assert Other.last is None                                 # no agent is looked up
+    (reply,) = [r for _, r in await bus.read_outbox("other", 0) if r.kind is RenderableKind.ADVICE]
+    assert reply.author == "kip" and reply.body["reply_to"] == m.id   # kip answers where it was said
+    assert reply.body["outcome"] == "no_model"                # no model set on this engine
 
 
 async def test_two_agents_on_one_session_is_refused(tmp_path):
     await _setup(tmp_path)
     eng = Engine()
-    eng.register_agent(Assistant(), assistant=True)      # owns "main"
+    eng.register_agent(Other())
     try:
-        eng.register_agent(Goal())                       # also defaults to "main"
+        eng.register_agent(type("Other2", (Other,), {})())      # also "other"
     except ValueError as e:
-        assert "main" in str(e)
+        assert "other" in str(e)
     else:
         raise AssertionError("expected a session collision to be refused")
 
@@ -300,18 +237,13 @@ async def test_unknown_token_does_nothing_but_audit(tmp_path):
 
 # ── resilience: one bad action must not jam the inbox ────────────────────────
 
-class BoomAssistant(Agent):
-    triggers = [OnMessage()]
-    slice = Slice()
-
-    async def run(self, ctx):
-        raise RuntimeError("boom")
-
-
-async def test_bad_action_is_handled_not_jammed(tmp_path):
+async def test_bad_action_is_handled_not_jammed(tmp_path, monkeypatch):
     await _setup(tmp_path)
+
+    async def boom(ctx, **_kw):
+        raise RuntimeError("boom")
+    monkeypatch.setattr("ken.engine.reconcile", boom)
     eng = Engine()
-    eng.register_agent(BoomAssistant(), assistant=True)
     await bus.append_action(_msg("this explodes"))
     await eng.pump_inbox()
 
@@ -475,20 +407,14 @@ async def test_a_successful_act_closes_the_ask_and_a_second_tap_is_a_noop(tmp_pa
 
 # ── a card carries the id of the action that raised it ────────────────────────
 
-class Proposer_(Agent):
-    """An agent whose reply is a people proposal: the gate cards it."""
-    triggers = [OnMessage()]
-    slice = Slice()
-
-    async def run(self, ctx):
-        return Proposal(intent="structured:people.jack", content="Jack is my manager",
-                        evidence=[Evidence(ref=ctx.message, source="user")])
-
-
-async def test_a_card_carries_the_action_that_raised_it(tmp_path):
+async def test_a_card_carries_the_action_that_raised_it(tmp_path, monkeypatch):
     await _setup(tmp_path)
+
+    async def propose(ctx, **_kw):                       # a reconcile() turn whose capture the gate cards
+        await ctx.propose.capture(Proposal(intent="structured:people.jack", content="Jack is my manager",
+                                           evidence=[Evidence(ref=ctx.message, source="user")]))
+    monkeypatch.setattr("ken.engine.reconcile", propose)
     eng = Engine()
-    eng.register_agent(Proposer_(), assistant=True)
     a = _msg("Jack is my manager")
     await bus.append_action(a)
     await eng.pump_inbox()
@@ -504,11 +430,9 @@ async def test_a_card_carries_the_action_that_raised_it(tmp_path):
 # ── a typed write from an interface: no model turn, judged, answered with its cards ───
 
 async def test_a_typed_tool_action_runs_the_capture_and_answers_with_outcome(tmp_path):
-    from ken.agents.assistant import Assistant
     from ken.memory import store
     await _setup(tmp_path)
     eng = Engine()
-    eng.register_agent(Assistant(llm=None), assistant=True)
     a = Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.TOOL, channel="mcp:user",
                text=json.dumps({"tool": "add_task", "args": {"text": "buy milk"}}),
                meta={"provenance": "user", "source": "claude-app"}, at=now_ms())
@@ -576,11 +500,9 @@ async def test_a_typed_tool_action_runs_the_capture_and_answers_with_outcome(tmp
 
 
 async def test_hydrate_skips_the_judge_on_empty_namespaces_and_judges_once_filled(tmp_path):
-    from ken.agents.assistant import Assistant
     from ken.consent import judge as _judge
     await _setup(tmp_path)
     eng = Engine()
-    eng.register_agent(Assistant(llm=None), assistant=True)
     calls = []
 
     async def counting_judge(proposal, *, message, existing):
@@ -634,11 +556,9 @@ async def test_hydrate_skips_the_judge_on_empty_namespaces_and_judges_once_fille
     assert again["outcome"] == "pending" and again["cards"] == [card_id]
 
 
-async def test_a_preference_rewrite_says_replaced_and_a_told_report_cites_the_action_and_its_source(tmp_path):
-    from ken.agents.assistant import Assistant
+async def test_a_preference_rewrite_says_replaced_and_a_told_report_cites_the_action_and_its_source(tmp_path, monkeypatch):
     await _setup(tmp_path)
     eng = Engine()
-    eng.register_agent(Assistant(llm=None), assistant=True)
 
     async def typed(tool, args):
         a = Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.TOOL, channel="mcp:user",
@@ -661,11 +581,10 @@ async def test_a_preference_rewrite_says_replaced_and_a_told_report_cites_the_ac
     await eng.pump_inbox()
     ctx_seen = {}
 
-    class _Spy(Assistant):
-        async def run(self, ctx):
-            ctx_seen.update(action_id=ctx.action_id, source=ctx.source, task_id=ctx.task_id)
-            return await super().run(ctx)
-    eng2 = Engine(); eng2.register_agent(_Spy(llm=None), assistant=True)
+    async def spy(ctx, **_kw):
+        ctx_seen.update(action_id=ctx.action_id, source=ctx.source, task_id=ctx.task_id)
+    monkeypatch.setattr("ken.engine.reconcile", spy)
+    eng2 = Engine()
     m2 = Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.MESSAGE, channel="mcp:user",
                 text="(via web research) found 3 shops", meta={"provenance": "agent", "source": "web research", "task_id": tid}, at=now_ms())
     await bus.append_action(m2)
@@ -676,10 +595,8 @@ async def test_a_preference_rewrite_says_replaced_and_a_told_report_cites_the_ac
 async def test_a_date_alone_or_midnight_means_nine_in_the_morning(tmp_path):
     from datetime import datetime
 
-    from ken.agents.assistant import Assistant
     await _setup(tmp_path)
     eng = Engine()
-    eng.register_agent(Assistant(llm=None), assistant=True)
 
     async def typed(tool, args):
         a = Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.TOOL, channel="mcp:user",
@@ -701,11 +618,9 @@ async def test_a_date_alone_or_midnight_means_nine_in_the_morning(tmp_path):
 
 
 async def test_remember_with_links_and_url_through_the_inbox(tmp_path):
-    from ken.agents.assistant import Assistant
     from ken.contracts import Evidence, StructuredEntry
     await _setup(tmp_path)
     eng = Engine()
-    eng.register_agent(Assistant(llm=None), assistant=True)
     await store.upsert_structured(StructuredEntry(id="projects.recipes", kind="projects.recipes", subject="Recipes", content="recipes in-app",
                                                   evidence=[Evidence(ref="m0", source="user")],
                                                   provenance=Provenance.USER_STATED, updated_at=1), change_note="t")
@@ -730,11 +645,9 @@ async def test_remember_with_links_and_url_through_the_inbox(tmp_path):
 
 
 async def test_hydrate_links_resolve_to_card_mates_only_and_show_the_resolved_title(tmp_path):
-    from ken.agents.assistant import Assistant
     from ken.contracts import Evidence, StructuredEntry
     await _setup(tmp_path)
     eng = Engine()
-    eng.register_agent(Assistant(llm=None), assistant=True)
     await store.upsert_structured(StructuredEntry(id="people.robert_smith", kind="people.robert_smith", subject="Robert Smith", content="designer",
                                                   evidence=[Evidence(ref="m0", source="user")],
                                                   provenance=Provenance.USER_STATED, updated_at=1), change_note="t")
@@ -761,14 +674,12 @@ async def test_hydrate_links_resolve_to_card_mates_only_and_show_the_resolved_ti
     assert got == [("assets.figma", "projects.recipes", "part_of"), ("people.robert_smith", "projects.recipes", "member")]
 
 
-async def test_an_agent_token_cannot_edit_a_task_silently_and_a_ref_becomes_the_evidence(tmp_path):
+async def test_an_agent_token_cannot_edit_a_task_silently_and_a_ref_becomes_the_evidence(tmp_path, monkeypatch):
     from datetime import datetime, timedelta
 
-    from ken.agents.assistant import Assistant
     from ken.consent import gate
     await _setup(tmp_path)
     eng = Engine()
-    eng.register_agent(Assistant(llm=None), assistant=True)
 
     async def typed(tool, args, channel="mcp:agent:commitments", ref=""):
         meta = {"provenance": "agent", "source": "commitments"}
@@ -808,11 +719,10 @@ async def test_an_agent_token_cannot_edit_a_task_silently_and_a_ref_becomes_the_
     # and on a told report: the context carries the ref for the reconciler's captures
     seen = {}
 
-    class _Spy(Assistant):
-        async def run(self, ctx):
-            seen.update(ref=ctx.ref, source=ctx.source)
-            return await super().run(ctx)
-    eng2 = Engine(); eng2.register_agent(_Spy(llm=None), assistant=True)
+    async def spy(ctx, **_kw):
+        seen.update(ref=ctx.ref, source=ctx.source)
+    monkeypatch.setattr("ken.engine.reconcile", spy)
+    eng2 = Engine()
     m = Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.MESSAGE, channel="mcp:agent:commitments",
                text="(via commitments) Jack says the deck is sent", meta={"provenance": "agent", "source": "commitments",
                                                                           "ref": "https://slack.com/archives/C1/p3"}, at=now_ms())
@@ -824,14 +734,12 @@ async def test_an_agent_token_cannot_edit_a_task_silently_and_a_ref_becomes_the_
 async def test_world_task_edits_one_card_per_task_show_the_time_and_never_roll_forward(tmp_path):
     from datetime import datetime, timedelta
 
-    from ken.agents.assistant import Assistant
     from ken.engine import _provenance_of
     await _setup(tmp_path)
     # an agent channel is WORLD even with no provenance key at all
     assert _provenance_of(type("A", (), {"channel": "mcp:agent:x", "meta": {}})()) is Provenance.WORLD
     assert _provenance_of(type("A", (), {"channel": "mcp:user", "meta": {}})()) is None
     eng = Engine()
-    eng.register_agent(Assistant(llm=None), assistant=True)
 
     async def typed(tool, args, source):
         a = Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.TOOL, channel=f"mcp:agent:{source}",
@@ -883,10 +791,8 @@ async def _tool(eng, tool: str, args: dict, channel: str = "mcp:agent:daily") ->
 async def test_schedule_task_sets_and_clears_a_slot_without_a_card(tmp_path):
     from datetime import datetime, timedelta
 
-    from ken.agents.assistant import Assistant
     await _setup(tmp_path)
     eng = Engine()
-    eng.register_agent(Assistant(llm=None), assistant=True)
     tid, _ = await store.add_task("write the brief", Provenance.USER_STATED)
     start = (datetime.now() + timedelta(days=1)).replace(hour=14, minute=0, second=0, microsecond=0)
     # an AGENT token slots it: applied at once, no card (a slot is planning, not world knowledge)
@@ -911,10 +817,8 @@ async def test_schedule_task_sets_and_clears_a_slot_without_a_card(tmp_path):
 async def test_a_slot_the_user_set_by_hand_is_held_from_agents(tmp_path):
     from datetime import datetime, timedelta
 
-    from ken.agents.assistant import Assistant
     await _setup(tmp_path)
     eng = Engine()
-    eng.register_agent(Assistant(llm=None), assistant=True)
     tid, _ = await store.add_task("review the mockups", Provenance.USER_STATED)
     start = (datetime.now() + timedelta(days=1)).replace(hour=11, minute=0, second=0, microsecond=0)
     other = (start + timedelta(hours=3)).isoformat()
@@ -938,10 +842,8 @@ async def test_a_slot_the_user_set_by_hand_is_held_from_agents(tmp_path):
 async def test_the_old_when_name_still_sets_the_deadline(tmp_path):
     from datetime import datetime, timedelta
 
-    from ken.agents.assistant import Assistant
     await _setup(tmp_path)
     eng = Engine()
-    eng.register_agent(Assistant(llm=None), assistant=True)
     day = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d")
     body = await _tool(eng, "add_task", {"text": "file the taxes", "when": day}, channel="mcp:user")
     assert body["outcome"] == "task"

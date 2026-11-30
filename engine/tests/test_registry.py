@@ -2,8 +2,8 @@
 
 A fixture agent written into a temp dir is discovered, built, registered, and
 attributed by its `name`; a broken file is skipped (recorded, not fatal); a
-duplicate name collides loudly. The built-in Kip is always discovered too. No DB
-needed — discovery is pure wiring.
+duplicate name collides loudly. The built-in package ships no agent (Kip is the
+reconcile() function, not an agent). No DB needed — discovery is pure wiring.
 """
 from ken import registry
 from ken.agents.base import agent_name
@@ -14,7 +14,7 @@ from ken.agents.base import Agent, OnMessage, Slice, Advice
 class Coach(Agent):
     name = "coach"
     role = "nags you kindly"
-    session = "coach"                 # its own tab (Kip owns "main")
+    session = "coach"                 # its own tab
     triggers = [OnMessage()]
     slice = Slice(tasks="open")
     async def run(self, ctx):
@@ -45,42 +45,39 @@ def _discover(tmp_path):
     return eng, skips
 
 
-def test_built_in_kip_is_always_discovered(tmp_path):
+def test_the_built_in_package_ships_no_agent(tmp_path):
     eng, skips = _discover(tmp_path)
-    assert "kip" in eng._by_name and eng.assistant is eng._by_name["kip"]
-    assert skips == []
+    assert eng._by_name == {} and skips == []
 
 
 def test_discovers_a_dropin_agent_and_attributes_it_by_name(tmp_path):
     _write(tmp_path, "coach", _COACH)
     eng, skips = _discover(tmp_path)
     assert skips == []
-    assert "coach" in eng._by_name and "kip" in eng._by_name    # drop-in + built-in
     coach = eng._by_name["coach"]
     assert agent_name(coach) == "coach"
     assert coach.session == "coach"                             # its own tab (declared)
-    assert eng.assistant is not coach                          # not the default
 
 
 def test_a_broken_dropin_is_skipped_not_fatal(tmp_path):
     _write(tmp_path, "broken", "this is not valid python :::\n")
-    eng, skips = _discover(tmp_path)
+    _, skips = _discover(tmp_path)
     assert any("broken" in src for src, _ in skips)            # the failure is recorded
-    assert "kip" in eng._by_name                               # the good agents still register
 
 
 def test_a_file_with_no_agent_is_ignored(tmp_path):
     _write(tmp_path, "notes", "greeting = 'hello'\n")
     eng, skips = _discover(tmp_path)
     assert skips == []                                         # not an error — nothing to register
-    assert set(eng._by_name) == {"kip"}                       # only the built-in; notes added none
+    assert eng._by_name == {}                                  # notes added none
 
 
 def test_a_duplicate_name_collides_loudly(tmp_path):
-    _write(tmp_path, "dupe", _COACH.replace('name = "coach"', 'name = "kip"'))
+    _write(tmp_path, "a_coach", _COACH)
+    _write(tmp_path, "b_dupe", _COACH.replace('session = "coach"', 'session = "dupe"'))
     eng, skips = _discover(tmp_path)
-    assert any("kip" in err and "already registered" in err for _, err in skips)
-    assert "coach" not in eng._by_name                         # it was the renamed one
+    assert any("coach" in err and "already registered" in err for _, err in skips)
+    assert eng._by_name["coach"].session == "coach"            # the first one stays
 
 
 def test_one_broken_file_does_not_hide_the_good_ones(tmp_path):
@@ -88,12 +85,5 @@ def test_one_broken_file_does_not_hide_the_good_ones(tmp_path):
     _write(tmp_path, "aaa_broken", "this is ::: not python\n")
     _write(tmp_path, "coach", _COACH)
     eng, skips = _discover(tmp_path)
-    assert "coach" in eng._by_name and "kip" in eng._by_name   # good ones survive
+    assert "coach" in eng._by_name                              # the good one survives
     assert any("aaa_broken" in src for src, _ in skips)         # broken recorded
-
-
-def test_a_second_default_assistant_collides_loudly(tmp_path):
-    _write(tmp_path, "boss", _agent_src("boss", "boss", "default_assistant = True"))
-    eng, skips = _discover(tmp_path)
-    assert eng.assistant.name == "kip"                          # Kip stays the default
-    assert any("default_assistant" in err for _, err in skips)

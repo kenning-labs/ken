@@ -631,10 +631,10 @@ def test_the_engine_wires_decisions_first_only_when_enabled(tmp_path):
     llm = "llm:\n  provider: openai\n  api_key: sk-test\n"
     config.config_path().write_text(llm + "decisions:\n  enabled: false\n")
     eng = app.build_engine()
-    assert isinstance(eng.judge, LlmJudge) and eng.assistant._rank is None   # turned off: no Decisions
+    assert isinstance(eng.judge, LlmJudge) and eng.rank is None   # turned off: no Decisions
     config.config_path().write_text(llm)
     eng = app.build_engine()
-    assert isinstance(eng.judge, FallbackJudge) and eng.assistant._rank is not None   # on by default
+    assert isinstance(eng.judge, FallbackJudge) and eng.rank is not None   # on by default
 
 
 async def test_decisions_ranker_scores_align_with_items_and_never_raise():

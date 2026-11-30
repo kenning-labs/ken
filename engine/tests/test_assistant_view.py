@@ -1,41 +1,15 @@
-"""The Assistant's Today panel — the deterministic spec, and that run() publishes it."""
+"""The Today panel — the deterministic spec, and that the engine publishes it."""
 import json
 from datetime import datetime
 
 from ken import db
 from ken.agents import assistant_view
-from ken.agents.assistant import Assistant
-from ken.agents.base import Context
-from ken.capabilities import MemoryReader, Proposer, ViewPublisher
 from ken.contracts import Provenance, Task
 from ken.conversation import bus
+from ken.engine import Engine
 from ken.memory import store
 
 _NOW = int(datetime(2026, 8, 14, 9, 0).timestamp() * 1000)  # noqa: DTZ001 — local, by design
-
-
-def _ctx(conversation_id, *, message="hi"):
-    """A Context with the engine's capabilities. The panel publishes to
-    the Assistant's OWN session ("main"), never the conversation it is answering in —
-    so a misroute reply cannot leak the panel onto a foreign tab."""
-    ctx = Context(conversation_id=conversation_id, now=_NOW, message=message,
-                  history=[], tasks=[])
-    ctx.memory = MemoryReader()
-    ctx.propose = Proposer(conversation_id=conversation_id, author="Assistant")
-    ctx.view = ViewPublisher("main")
-    return ctx
-
-
-class _Capture:
-    """Fires the named capture tools, then replies — simulates the model capturing."""
-    def __init__(self, calls):
-        self.calls = calls
-
-    async def complete(self, system, messages, *, tools=None):
-        specs = {t.name: t for t in (tools or [])}
-        for name, args in self.calls:
-            await specs[name].fn(**args)
-        return "done"
 
 
 def _agenda_texts(view):
@@ -124,11 +98,11 @@ def test_done_tasks_and_events_this_week_make_the_bars():
     assert h["label"] == "happened" and h["count"] == 1 and "lunch with Sarah" in h["tail"]
 
 
-async def test_run_publishes_the_today_view(tmp_path):
+async def test_the_engine_publishes_the_today_view(tmp_path):
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
     await store.add_task("water plants", Provenance.AGENT_INFERRED)
-    await Assistant(llm=None).run(_ctx(bus.MAIN))          # even the stub path refreshes it
+    await Engine()._run_today(_NOW)
     view = await _view_of(bus.MAIN)
     assert "water plants" in _lane(view, "someday")["names"]
 
@@ -158,20 +132,26 @@ async def test_a_short_score_list_falls_back_to_unranked_lanes(tmp_path):
     await db.init_db()
     await store.add_task("a", Provenance.AGENT_INFERRED)
     await store.add_task("b", Provenance.AGENT_INFERRED)
-    await Assistant(llm=None, rank=_FakeRank([2.9])).run(_ctx(bus.MAIN))   # 1 score for 2 tasks
+    eng = Engine()
+    eng.rank = _FakeRank([2.9])                                          # 1 score for 2 tasks
+    await eng._run_today(_NOW)
     view = await _view_of(bus.MAIN)
     assert _lane(view, "someday")["count"] == 2 and "ranked" not in view["subtitle"]   # published, unranked
 
 
-async def test_the_refresh_cron_republishes_the_panel_and_says_nothing(tmp_path):
-    from ken.agents.assistant import _REFRESH_CRON
+async def test_a_tick_publishes_the_panel_at_most_every_15_minutes(tmp_path):
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
     await store.add_task("water plants", Provenance.AGENT_INFERRED)
-    ctx = _ctx(bus.MAIN, message="")
-    ctx.woke_by, ctx.cron = "schedule", _REFRESH_CRON
-    assert await Assistant(llm=None).run(ctx) is None              # no brief, no advice
+    eng = Engine()
+    await eng.tick()
     assert "water plants" in _lane(await _view_of(bus.MAIN), "someday")["names"]
+    async with db.get_db() as c:
+        await c.execute("DELETE FROM views")
+        await c.commit()
+    eng._last_sched_min = -1                                  # the next tick runs the minute's work again
+    await eng.tick()
+    assert await _view_of(bus.MAIN) is None                   # within 15 minutes: not republished
 
 
 async def test_completing_a_task_stamps_the_time_and_shows_in_done(tmp_path):
@@ -183,42 +163,22 @@ async def test_completing_a_task_stamps_the_time_and_shows_in_done(tmp_path):
     (t,) = await store.done_since(0)
     assert t.id == tid and t.status == "done" and t.completed_at is not None
     assert await store.complete_task(tid) is False              # already done: no re-stamp
-    await Assistant(llm=None).run(_ctx(bus.MAIN))
+    await Engine()._run_today(_NOW)
     view = await _view_of(bus.MAIN)
     assert "1 done this week" in view["blocks"][0]["tail"]
     (bars,) = [b for b in view["blocks"] if b["type"] == "bars"]
     assert bars["items"][0]["label"] == "done ·7d" and "water plants" in bars["items"][0]["tail"]
 
 
-async def test_run_ranks_only_the_untimed_tasks(tmp_path):
+async def test_the_engine_ranks_only_the_untimed_tasks(tmp_path):
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
     await store.add_task("water plants", Provenance.AGENT_INFERRED)
     await store.add_task("dentist", Provenance.AGENT_INFERRED, deadline=_NOW + 3_600_000)
-    rank = _FakeRank([2.9])
-    await Assistant(llm=None, rank=rank).run(_ctx(bus.MAIN))
+    eng = Engine()
+    eng.rank = rank = _FakeRank([2.9])
+    await eng._run_today(_NOW)
     assert rank.seen == ["water plants"]                          # the timed one is placed by time
     view = await _view_of(bus.MAIN)
     assert "water plants" in _lane(view, "today")["names"]        # ranked 2.9 → today (with the 10:00 dentist)
     assert "ranked" in view["subtitle"]
-
-
-async def test_panel_goes_to_the_assistants_own_tab_not_a_foreign_session(tmp_path):
-    db.configure(str(tmp_path / "ken.db"))
-    await db.init_db()
-    await store.add_task("water plants", Provenance.AGENT_INFERRED)
-    # the Assistant answers a message in a session it does NOT own (misroute fallback)
-    await Assistant(llm=None).run(_ctx("someone-elses-tab"))
-    assert await _view_of(bus.MAIN) is not None          # the panel lands on its own tab
-    assert await _view_of("someone-elses-tab") is None   # NOT the foreign tab
-
-
-async def test_view_reflects_a_task_captured_this_turn(tmp_path):
-    db.configure(str(tmp_path / "ken.db"))
-    await db.init_db()
-    # ctx.tasks is empty at run start; the task is captured mid-run, and the panel is
-    # rebuilt from FRESH open_tasks() — so it must already show the new task.
-    await Assistant(llm=_Capture([("add_task", {"text": "buy milk"})])).run(
-        _ctx(bus.MAIN, message="remind me to X"))
-    view = await _view_of(bus.MAIN)
-    assert "buy milk" in _lane(view, "someday")["names"]

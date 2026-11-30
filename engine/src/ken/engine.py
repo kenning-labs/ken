@@ -1,8 +1,8 @@
 """Engine — wire the parts and run the loop. One long-lived process.
 
-The loop, minimally: pump the inbox, then wake agents on their schedule; an agent
-fetches what it needs through its own tools, returns advice (-> outbox) or a
-proposal (-> consent). Interfaces drain the outbox and fill the inbox on their own.
+The loop, minimally: pump the inbox (a message is one `reconcile()` turn by kip, a typed
+write one capture), then the time-driven work. Interfaces drain the outbox and fill the
+inbox on their own.
 
 V1 keeps this a plain object with an explicit `tick()`, so it is trivial to
 drive from a test. The always-on daemon is a thin wrapper over `tick()`.
@@ -13,12 +13,14 @@ import asyncio
 import json
 from datetime import datetime
 
+from .agents.assistant import SLICE, reconcile
 from .agents.base import (
     Advice,
     Agent,
     Context,
     OnSchedule,
     Proposal,
+    Slice,
     agent_name,
 )
 from .capabilities import MemoryReader, Proposer, ViewPublisher
@@ -31,6 +33,7 @@ from .util import new_id, now_ms, real_ms
 
 _HEARTBEAT_MS = 15_000            # write the liveness heartbeat at most this often
 _SCHED_CATCHUP_MIN = 240          # a scheduled occurrence can fire up to this late (box asleep)
+_TODAY_EVERY_MS = 15 * 60_000     # republish the Today panel this often
 
 
 def _said_at(action) -> int | None:
@@ -60,8 +63,10 @@ class Engine:
         self.agents: list[Agent] = []
         self._by_session: dict[str, Agent] = {}   # session (conversation) -> owning agent
         self._by_name: dict[str, Agent] = {}      # name -> agent (attribution)
-        self.assistant: Agent | None = None       # fallback for an unowned session
-        self.judge = None                          # the fast-tier judge for typed writes (app sets it)
+        self.llm = None                            # the model reconcile() reads messages with (app sets it)
+        self.judge = None                          # the judge for every write (app sets it)
+        self.rank = None                           # the Today panel's ranker (app sets it)
+        self._today_at = 0                         # when the Today panel was last published
         self._last_heartbeat = 0                   # throttles the liveness write
         self._last_sched_min = -1                  # schedule is checked once a minute
         self.discovery_skips: list[tuple[str, str]] = []   # drop-ins that failed to load
@@ -69,12 +74,10 @@ class Engine:
         self._chatting: set[str] = set()   # Inbox items with a Dreamer turn running
         self._background: set = set()      # those turns' tasks (a reference, so none is collected mid-run)
 
-    def register_agent(self, a: Agent, *, assistant: bool = False) -> None:
-        # one session, one owning agent — a silent overwrite would misroute every
-        # message on that tab, so refuse a collision loudly at wire-up time. Names
-        # collide loudly too (a duplicate would shadow attribution).
+    def register_agent(self, a: Agent) -> None:
+        # one session, one owning agent (its panel and its history), so refuse a collision
+        # loudly at wire-up time. Names collide loudly too (a duplicate would shadow attribution).
         name = agent_name(a)
-        is_default = assistant or getattr(a, "default_assistant", False)
         if a.session in self._by_session:
             raise ValueError(
                 f"session {a.session!r} already owned by "
@@ -82,17 +85,9 @@ class Engine:
                 f"{name} must declare a distinct session")
         if name in self._by_name:
             raise ValueError(f"agent name {name!r} is already registered")
-        # exactly one default: a second one would silently steal every unaddressed
-        # message, so refuse it loudly.
-        if is_default and self.assistant is not None:
-            raise ValueError(
-                f"{name} sets default_assistant, but {agent_name(self.assistant)} "
-                f"is already the default")
         self.agents.append(a)
         self._by_session[a.session] = a
         self._by_name[name] = a
-        if is_default:
-            self.assistant = a
 
     def adopt_registry(self, other: Engine) -> None:
         """Swap in another engine's freshly discovered registry — the live-reload seam
@@ -102,7 +97,6 @@ class Engine:
         self.agents = other.agents
         self._by_session = other._by_session
         self._by_name = other._by_name
-        self.assistant = other.assistant
         self.discovery_skips = other.discovery_skips
 
     async def audit_discovery_skips(self) -> None:
@@ -119,7 +113,7 @@ class Engine:
     async def prune_orphan_views(self) -> None:
         """Drop published panels for a session no LIVE agent owns — a removed drop-in leaves its
         `views` row behind, and the palette builds `/<session>` panel commands from that table, so
-        a stale `/github` would linger after @github is gone. MAIN (the assistant's /today) is kept.
+        a stale `/github` would linger after @github is gone. MAIN (the Today panel) is kept.
         Runs on startup and every reload."""
         from . import db as _db
         live = set(self._by_session) | {bus.MAIN}     # _by_session is keyed by each live agent's session
@@ -133,28 +127,28 @@ class Engine:
 
     # ── reason ───────────────────────────────────────────────────────────────
 
-    async def _assemble(self, agent: Agent, *, message: str = "",
+    async def _assemble(self, s: Slice, author: str, session: str, *, message: str = "",
                         conversation_id: str | None = None, woke_by: str = "",
                         cron: str = "", action_id: str = "") -> Context:
-        s = agent.slice
-        cid = conversation_id or agent.session
+        """The context one turn reads: history, the capabilities, and the slice preloaded.
+        `author` tags every write and the history; `session` is where its panel publishes."""
+        cid = conversation_id or session
         ctx = Context(conversation_id=cid, now=now_ms(), message=message, woke_by=woke_by,
                       cron=cron)
-        ctx.history = await bus.history(cid, author=agent_name(agent))
+        ctx.history = await bus.history(cid, author=author)
         # the capabilities: LIVE read (memory), the gate-fronted write
         # (propose), and the panel publish (view). The engine is the ONLY holder of
         # store/gate; the agent reaches them only through these. The reply lands in
         # `cid`; the panel always publishes to the agent's OWN session (its tab).
         ctx.memory = MemoryReader()
-        ctx.propose = Proposer(conversation_id=cid, author=agent_name(agent), action_id=action_id or None)
-        ctx.view = ViewPublisher(agent.session)
+        ctx.propose = Proposer(conversation_id=cid, author=author, action_id=action_id or None)
+        ctx.view = ViewPublisher(session)
         # an audit trail an agent may leave (e.g. what a brief dropped) — tagged by the agent,
         # so the module never imports db. Best-effort; a logging miss never fails a run.
-        who = agent_name(agent)
 
         async def _agent_audit(kind: str, reason: str) -> None:
             try:
-                await self._audit(kind, who, reason)
+                await self._audit(kind, author, reason)
             except Exception:  # noqa: BLE001, S110 — never fail a run over a log row
                 pass
         ctx.audit = _agent_audit
@@ -167,22 +161,15 @@ class Engine:
             ctx.events = await store.recent_events()
         return ctx
 
-    async def run_agent(self, agent: Agent, *, message: str = "",
-                        conversation_id: str | None = None, woke_by: str = "",
-                        cron: str = "", reply_to: str = "", task_id: str = "",
-                        provenance=None, source: str = "", ref: str = "",
-                        said_at: int | None = None) -> str:
-        """Run one agent. Handle its advice or proposal. Returns the outcome. The
-        reply lands in `conversation_id` when given (a fallback answers in the
-        session the user spoke in), otherwise the agent's own session. `reply_to`
-        is the inbound action's id, echoed into the advice body so an interface
-        that waits for the answer to ITS message can tell it from a nudge."""
+    async def run_agent(self, agent: Agent, *, conversation_id: str | None = None,
+                        woke_by: str = "", cron: str = "") -> str:
+        """Run one agent (a scheduled wake). Handle its advice or proposal. Returns the
+        outcome. The reply lands in `conversation_id` when given, otherwise the agent's
+        own session."""
         cid = conversation_id or agent.session
         name = agent_name(agent)
-        ctx = await self._assemble(agent, message=message, conversation_id=cid, woke_by=woke_by,
-                                   cron=cron, action_id=reply_to)
-        ctx.task_id, ctx.provenance, ctx.action_id, ctx.source = task_id, provenance, reply_to, source
-        ctx.ref, ctx.said_at = ref, said_at
+        ctx = await self._assemble(agent.slice, name, agent.session, conversation_id=cid,
+                                   woke_by=woke_by, cron=cron)
         out = await agent.run(ctx)
         await store.bump(f"run:{name}", now_ms())
         if out is not None:
@@ -190,21 +177,25 @@ class Engine:
         if out is None:
             return "quiet"
         if isinstance(out, Advice):
-            body = {**(getattr(out, "body", None) or {}), "text": out.text}
-            if reply_to:
-                body["reply_to"] = reply_to
-                body["cards"] = await gate.cards_for(reply_to, cid)   # the cards THIS turn raised
-            if getattr(out, "error", False):
-                body["type"] = "error"   # a loud failure — the interface flags it (▲)
-            await bus.append_renderable(Renderable(
-                id=new_id(), conversation_id=cid,
-                kind=RenderableKind.ADVICE, author=agent_name(agent),
-                body=body, at=now_ms()))
+            await self._post_advice(out, cid, name)
             return "advice"
         if isinstance(out, Proposal):
-            return await gate.apply(
-                out, conversation_id=cid, author=agent_name(agent), action_id=reply_to or None)
+            return await gate.apply(out, conversation_id=cid, author=name)
         return "quiet"
+
+    async def _post_advice(self, out: Advice, cid: str, author: str, reply_to: str = "") -> None:
+        """An advice into the outbox. `reply_to` is the inbound action's id, echoed into the body
+        with the cards that action raised, so an interface that waits for the answer to ITS
+        message can tell it from any other post."""
+        body = {**(out.body or {}), "text": out.text}
+        if reply_to:
+            body["reply_to"] = reply_to
+            body["cards"] = await gate.cards_for(reply_to, cid)   # the cards THIS turn raised
+        if out.error:
+            body["type"] = "error"   # a loud failure — the interface flags it (▲)
+        await bus.append_renderable(Renderable(
+            id=new_id(), conversation_id=cid, kind=RenderableKind.ADVICE, author=author,
+            body=body, at=now_ms()))
 
     # ── respond (the inbound half) ───────────────────────────────────────────
 
@@ -229,7 +220,7 @@ class Engine:
 
     async def _dispatch_action(self, action) -> None:
         if action.kind == ActionKind.MESSAGE:
-            await self._route_message(action)
+            await self._reconcile(action)
         elif action.kind == ActionKind.ACTION_RESPONSE:
             await self._dispatch_token(action)
         elif action.kind == ActionKind.TOOL:
@@ -322,30 +313,19 @@ class Engine:
             id=new_id(), conversation_id=cid, kind=RenderableKind.ADVICE, author="kip",
             body=body, at=now_ms()))
 
-    async def _route_message(self, action) -> None:
-        """Route a message to the agent that owns the session, falling back to the
-        assistant. (ARCHITECTURE.md)"""
-        text = action.text or ""
-        agent = self._by_session.get(action.conversation_id)
-        if agent is None:
-            # no agent owns this session: the assistant answers, but in the
-            # session the user spoke in — never silently in the main tab — and
-            # the misroute is audited so it leaves a trail.
-            agent = self.assistant
-            if agent is None:
-                await self._audit("no_route", action.id,
-                                  f"no agent owns session {action.conversation_id!r}")
-                return
-            await self._audit("misroute", action.id,
-                              f"session {action.conversation_id!r} unowned; "
-                              f"{agent_name(agent)} answered")
-        await self.run_agent(agent, message=text,
-                             conversation_id=action.conversation_id, reply_to=action.id,
-                             task_id=str((action.meta or {}).get("task_id") or ""),
-                             provenance=_provenance_of(action),
-                             source=str((action.meta or {}).get("source") or action.channel or ""),
-                             ref=str((action.meta or {}).get("ref") or ""),
-                             said_at=_said_at(action))
+    async def _reconcile(self, action) -> None:
+        """A message (`tell`, `POST /`): one reconcile() turn, written and answered as kip in the
+        conversation it came from. No agent is looked up. (ARCHITECTURE.md)"""
+        cid, meta = action.conversation_id, action.meta or {}
+        ctx = await self._assemble(SLICE, "kip", cid, message=action.text or "", action_id=action.id)
+        ctx.task_id, ctx.provenance, ctx.action_id = str(meta.get("task_id") or ""), _provenance_of(action), action.id
+        ctx.source = str(meta.get("source") or action.channel or "")
+        ctx.ref, ctx.said_at = str(meta.get("ref") or ""), _said_at(action)
+        out = await reconcile(ctx, llm=self.llm, judge=self.judge)
+        await store.bump("run:kip", now_ms())
+        if out is not None:
+            await store.bump("spoke:kip", now_ms())
+            await self._post_advice(out, cid, "kip", reply_to=action.id)
 
     async def _dispatch_token(self, action) -> None:
         """A tapped token calls one internal, validated tool — never an external
@@ -393,7 +373,7 @@ class Engine:
                 body={"type": "error", "text": f"Couldn't do that — no agent named {name}."},
                 at=now_ms()))
             return
-        ctx = await self._assemble(agent, conversation_id=cid)
+        ctx = await self._assemble(agent.slice, name, agent.session, conversation_id=cid)
         try:
             line = await agent.act(ctx, proposal)
         except Exception as exc:  # noqa: BLE001 — an agent's action must not abort the tick
@@ -415,7 +395,7 @@ class Engine:
 
     async def tick(self) -> None:
         """One turn: hear the user (pump the inbox), then the once-a-minute time-driven
-        work (cron agents, the maintainer, the Dreamer)."""
+        work (cron agents, the Today panel, the maintainer, the Dreamer)."""
         # heartbeat FIRST (throttled), so the header goes live the moment the loop is
         # running. A truly dead engine is still caught by the process supervisor.
         hb = real_ms()        # liveness stays on the wall clock, even under KEN_NOW
@@ -429,8 +409,29 @@ class Engine:
         if now_min != self._last_sched_min:
             self._last_sched_min = now_min
             await self._run_scheduled(now)
+            if now - self._today_at >= _TODAY_EVERY_MS:
+                self._today_at = now
+                await self._run_today(now)
             await self._run_maintainer(now)
             await self._run_dreamer(now)
+
+    async def _run_today(self, now: int) -> None:
+        """Republish the Today panel: the lanes `tasks` and `/today` read. Decisions (when on)
+        ranks the untimed tasks into today / this week; one failure never aborts the tick."""
+        from .agents import assistant_view as view
+        try:
+            tasks = await store.open_tasks()
+            untimed = [t.text for t in tasks if not t.deadline]
+            scores = None
+            if self.rank and untimed:
+                scores = await self.rank(untimed, instructions=view.RUBRIC_ASK, rubric=view.RUBRIC)
+                if scores is not None and len(scores) != len(untimed):
+                    scores = None                 # a short or odd answer: the deterministic lanes
+            await store.set_view(bus.MAIN, view.build_view(
+                tasks, now, events=await store.recent_events(200), done=await store.done_since(now - 7 * 86_400_000),
+                scores=scores, ranked_at=now if scores is not None else None))
+        except Exception as exc:  # noqa: BLE001 — audited, never fatal
+            await self._audit("today_error", "today", repr(exc))
 
     async def _run_maintainer(self, now: int) -> None:
         """The daily maintenance pass (stale-task cards); one failure never aborts the tick."""

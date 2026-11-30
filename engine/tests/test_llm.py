@@ -5,7 +5,7 @@ No network: a fake LLM stands in for the real client.
 import json
 
 from ken import db
-from ken.agents.assistant import Assistant
+from ken.agents.assistant import reconcile
 from ken.agents.base import Context
 from ken.contracts import Action, ActionKind
 from ken.conversation import bus
@@ -197,21 +197,19 @@ class EmptyLLM:
     async def complete(self, system, messages, *, tools=None):
         return "   "
 
-async def test_assistant_stub_without_llm():
-    a = Assistant(llm=None)
+async def test_reconcile_without_llm():
     ctx = Context(conversation_id=bus.MAIN, now=0, message="hello",
                   history=[{"role": "user", "content": "hello"}])
-    adv = await a.run(ctx)
+    adv = await reconcile(ctx, llm=None)
     assert adv.body == {"outcome": "no_model"} and "not processed" in adv.text.lower()
 
 
-async def test_assistant_uses_the_llm_and_passes_history():
+async def test_reconcile_uses_the_llm_and_passes_history():
     llm = FakeLLM("You slept well.")
-    a = Assistant(llm=llm)
     hist = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hey"},
             {"role": "user", "content": "how did I sleep?"}]
     ctx = Context(conversation_id=bus.MAIN, now=0, message="how did I sleep?", history=hist)
-    adv = await a.run(ctx)
+    adv = await reconcile(ctx, llm=llm)
     assert adv.text == "You slept well."
     seen = llm.seen[1]
     assert seen[:2] == hist[:2]                       # prior turns pass through
@@ -219,15 +217,14 @@ async def test_assistant_uses_the_llm_and_passes_history():
 
 
 async def test_empty_message_stays_quiet():
-    a = Assistant(llm=FakeLLM())
     ctx = Context(conversation_id=bus.MAIN, now=0, message="   ")
-    assert await a.run(ctx) is None
+    assert await reconcile(ctx, llm=FakeLLM()) is None
 
 
 async def test_assistant_llm_error_still_replies():
     ctx = Context(conversation_id=bus.MAIN, now=0, message="hi",
                   history=[{"role": "user", "content": "hi"}])
-    adv = await Assistant(llm=BoomLLM()).run(ctx)
+    adv = await reconcile(ctx, llm=BoomLLM())
     # loud failure: flagged as an error (▲ + retry), says nothing was saved, never silent
     assert adv is not None and adv.error and "model" in adv.text.lower()
 
@@ -235,7 +232,7 @@ async def test_assistant_llm_error_still_replies():
 async def test_assistant_empty_reply_asks_to_rephrase():
     ctx = Context(conversation_id=bus.MAIN, now=0, message="hi",
                   history=[{"role": "user", "content": "hi"}])
-    adv = await Assistant(llm=EmptyLLM()).run(ctx)
+    adv = await reconcile(ctx, llm=EmptyLLM())
     assert adv is not None and adv.text.strip() and "rephrase" in adv.text.lower()
 
 
@@ -246,7 +243,7 @@ async def test_engine_feeds_history_to_the_assistant(tmp_path):
     await db.init_db()
     llm = FakeLLM("hi back")
     eng = Engine()
-    eng.register_agent(Assistant(llm=llm), assistant=True)
+    eng.llm = llm
 
     await bus.append_action(Action(
         id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.MESSAGE,

@@ -32,12 +32,21 @@ def _disabled_handles() -> set:
     return {handle_slug(x) for x in raw if isinstance(x, str)}
 
 
+def _llm(llm_cfg: dict, tier: str, name: str):
+    """The model for one job: `llm.overrides[name]`, else the tier's model. Many chat-style hosts
+    reject reasoning_effort; the responses API and DeepSeek take it."""
+    chat = str(llm_cfg.get("api_style") or "responses") == "chat"
+    takes = not chat or urlparse(str(llm_cfg.get("base_url") or "")).hostname == "api.deepseek.com"
+    effort = llm_cfg.get("reasoning_effort") if tier == "reasoning" and takes else None
+    return build_llm(llm_cfg, model=resolve_model(llm_cfg, tier=tier, agent=name), effort=effort)
+
+
 def discover_into(eng: Engine) -> Engine:
     """(Re)populate an engine's registry by DISCOVERY: every `Agent` subclass in the
     built-in package and in ``~/.ken/agents`` is found, built, and registered — no
     hand-editing here. Each agent is handed only the deps its ``__init__`` declares (an
-    Advice-only drop-in takes none; the Assistant takes llm + judge). A broken drop-in
-    is skipped, never fatal.
+    Advice-only drop-in takes none). A broken drop-in is skipped, never fatal. It also sets
+    the engine's own model (``reconcile()``, override key ``Assistant``), judge and ranker.
 
     Shared by ``build_engine`` (a fresh engine at startup) and ``ken reload`` (a
     rebuild onto the live engine). Sets ``eng.discovery_skips``."""
@@ -57,29 +66,18 @@ def discover_into(eng: Engine) -> Engine:
         dj = DecisionsJudge(decisions)
         judge = FallbackJudge(dj, judge) if judge is not None else dj
     eng.judge = judge                          # typed writes (the TOOL inbox path) are judged too
+    eng.rank = rank                            # the Today panel's lanes
+    eng.llm = _llm(llm_cfg, "reasoning", "Assistant")   # reconcile(): the reader of `tell` reports
     disabled = _disabled_handles()
 
     def build(cls):
-        # a config-disabled built-in is turned OFF here (None → skipped, not a failure).
-        # the default assistant is exempt — disabling it would leave sessions with no
-        # fallback — so a disable of Kip is ignored and noted, never silently obeyed.
-        name = getattr(cls, "name", "") or cls.__name__
-        if handle_slug(name) in disabled:
-            if getattr(cls, "default_assistant", False):
-                _log.warning("ignoring agents.disabled %r — the default assistant "
-                             "cannot be disabled", name)
-            else:
-                return None
+        # a config-disabled agent is turned OFF here (None → skipped, not a failure)
+        if handle_slug(getattr(cls, "name", "") or cls.__name__) in disabled:
+            return None
         params = inspect.signature(cls.__init__).parameters
         kwargs = {}
         if "llm" in params:
-            model = resolve_model(llm_cfg, tier=cls.model_tier, agent=cls.__name__)
-            # a chat-style host may reject reasoning_effort: only the responses API gets it here
-            # many chat-style hosts reject reasoning_effort; the responses API and DeepSeek take it
-            chat = str(llm_cfg.get("api_style") or "responses") == "chat"
-            takes = not chat or urlparse(str(llm_cfg.get("base_url") or "")).hostname == "api.deepseek.com"
-            effort = llm_cfg.get("reasoning_effort") if cls.model_tier == "reasoning" and takes else None
-            kwargs["llm"] = build_llm(llm_cfg, model=model, effort=effort)
+            kwargs["llm"] = _llm(llm_cfg, cls.model_tier, cls.__name__)
         if "judge" in params:
             kwargs["judge"] = judge
         if "rank" in params:                  # a Decisions ranker for panels; None when off

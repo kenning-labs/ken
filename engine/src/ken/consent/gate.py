@@ -771,7 +771,7 @@ async def _apply(proposal, *, conversation_id: str, author: str) -> str:
     if intent == "reschedule":
         # a user-instructed re-time — the one path allowed to overwrite an existing
         # time. Fast-track but audited; validated to an existing open task by the store.
-        # Floor (defense-in-depth for ANY proposer, not just the Assistant closure): a
+        # Floor (defense-in-depth for ANY proposer, not just reconcile()): a
         # missing time would null the schedule and a past time can never fire a nudge, so
         # refuse both LOUDLY with a non-success token rather than apply a dead schedule.
         if proposal.at is None or gone(proposal.at, now_ms()):

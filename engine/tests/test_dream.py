@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 
 from ken import db, dream, mcp_server
-from ken.agents.assistant import Assistant, _parse_when
+from ken.agents.assistant import _parse_when
 from ken.agents.base import Context
 from ken.capabilities import MemoryReader, Proposer
 from ken.captures import Captures
@@ -121,7 +121,7 @@ async def test_apply_saves_the_fix_on_the_note_as_it_is_now(tmp_path):
     await store.upsert_structured(StructuredEntry(id="projects.emigration", kind="projects.emigration", subject="emigration",
                                                   content="Moving to Portugal on a D8 visa in June.",
                                                   provenance=Provenance.USER_STATED), change_note="test")
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
     out = await _pumped(eng, mcp_server.inbox_apply(fix["id"]))
     assert out["outcome"] == "applied", out
     rec = next(e for e in await store.get_structured("projects.") if e.kind == "projects.emigration")
@@ -236,7 +236,7 @@ async def test_unproven_facts_and_links_to_nobody_are_refused_a_real_link_applie
     assert done["tidy"][1] == "maria: proposed"
     (fix,) = await dream.items()
     assert (fix["title"], fix["add"]) == ("Link maria", "")
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
     out = await _pumped(eng, mcp_server.inbox_apply(fix["id"]))
     assert out["outcome"] == "applied", out
     assert {(lk["src"], lk["dst"]) for lk in await store.links_of(["people.maria"])} == {("people.maria", "projects.emigration")}
@@ -255,7 +255,7 @@ async def test_apply_finds_the_record_by_its_key_and_adds_only_missing_sentences
     await store.upsert_structured(StructuredEntry(id="projects.emigration", kind="projects.emigration", subject="Emigration to Portugal",
                                                   content="Moving on a D8 visa. The consulate answered on the 13th.",
                                                   provenance=Provenance.USER_STATED), change_note="the user typed one fact")
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
     assert (await _pumped(eng, mcp_server.inbox_apply(fix["id"])))["outcome"] == "applied"
     kinds = [e.kind for e in await store.get_structured("projects.")]
     assert kinds == ["projects.emigration"]                          # no copy under another key
@@ -290,7 +290,7 @@ async def test_a_card_an_earlier_apply_left_is_approved_not_a_block(tmp_path):
     await gate.apply(Proposal(intent="structured:projects.emigration",
                               content="Moving to Portugal on a D8 visa. The consulate requires a round-trip ticket.",
                               evidence=[Evidence(ref="dreamer:x", source="Dreamer")]), conversation_id=bus.MAIN, author="kip")
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
     assert (await _pumped(eng, mcp_server.inbox_apply(fix["id"])))["outcome"] == "applied"
     assert await mcp_server.pending_cards() == []
 
@@ -318,16 +318,16 @@ async def test_no_model_is_audited_and_dreamer_llm_stands_alone(tmp_path, monkey
     assert (type(llm).__name__, llm._model, llm._effort, llm._api_style) == ("OpenAILLM", "deepseek-flash", "max", "chat")
 
 
-def test_a_chat_style_agent_never_gets_the_shared_effort(monkeypatch):
+def test_reconciles_chat_style_model_never_gets_the_shared_effort(monkeypatch):
     from ken import app
     cfg = {"api_key": "sk-x", "api_style": "chat", "reasoning_effort": "high"}
     monkeypatch.setattr(app.config, "section", lambda name: cfg if name == "llm" else {})
     eng = app.build_engine()
-    assert eng.assistant._llm._effort is None                         # was sent before: a 400 on many hosts
+    assert eng.llm._effort is None                                    # was sent before: a 400 on many hosts
     cfg["api_style"] = "responses"
-    assert app.build_engine().assistant._llm._effort == "high"
+    assert app.build_engine().llm._effort == "high"
     cfg.update(api_style="chat", base_url="https://api.deepseek.com", reasoning_effort="max")   # DeepSeek takes it
-    assert app.build_engine().assistant._llm._effort == "max"
+    assert app.build_engine().llm._effort == "max"
 
 
 async def test_apply_in_the_users_own_words(tmp_path):
@@ -337,7 +337,7 @@ async def test_apply_in_the_users_own_words(tmp_path):
     await dream.run_once(llm=FakeLLM({"tidy": [{"kind": "project", "name": "emigration",
                                                "add": "The consulate requires a round-trip ticket.", "source": {"event": when}}]}))
     (fix,) = await dream.items()
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
     out = await _pumped(eng, mcp_server.inbox_apply(fix["id"], "  A one-way ticket is enough,   per the 13 Nov email. "))
     assert out["outcome"] == "applied", out
     rec = next(e for e in await store.get_structured("projects.") if e.kind == "projects.emigration")
@@ -360,7 +360,7 @@ async def test_an_edit_survives_a_block_and_replaces_an_earlier_applys_waiting_c
     (fix,) = await dream.items()
     for bad in ("   ", "x" * 1001):
         assert json.loads(await mcp_server.inbox_apply(fix["id"], bad))["outcome"] == "error"
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
     # an outside agent's card holds the record: blocked, and the user's words are kept for the retry
     await gate.apply(Proposal(intent="structured:projects.emigration", content="Moving to Spain instead.",
                               evidence=[Evidence(ref="x", source="codex")]), conversation_id=bus.MAIN, author="codex")

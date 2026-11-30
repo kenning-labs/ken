@@ -1,10 +1,10 @@
-"""The Assistant's Today panel — the bridge: a deterministic standing view of the day.
+"""The Today panel — the bridge: a deterministic standing view of the day.
 
 Pure function over the open tasks, recent events, now, and (optionally) a rank score
 per task. No LLM: the panel is instant and free. Emits the generic block spec
 (note / timeline / lanes / agenda / bars) the engine stores opaquely and any interface
-draws — nothing here is known to the engine or the CLI. The Assistant refreshes it
-every run.
+draws — nothing here is known to the engine or the CLI. The engine republishes it
+every 15 minutes.
 
 Lanes: overdue (timed, in the past) · today (timed today, or ranked "today") · this
 week · someday. With no ranker every untimed task is "someday" — an honest floor, not

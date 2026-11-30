@@ -2,7 +2,6 @@
 from datetime import datetime
 
 from ken import db, maintain
-from ken.agents.assistant import Assistant
 from ken.contracts import Provenance, RenderableKind
 from ken.conversation import bus
 from ken.engine import Engine
@@ -33,7 +32,7 @@ async def test_stale_task_gets_one_drop_card_and_kip_drops_it(tmp_path):
     assert card.body["title"] == "Discard?" and card.author == "kip"
     assert card.body["subject"] == "start the birdhouse build" and "14 days overdue" in card.body["note"]
     # a Yes: kip drops it — closed as dropped, not counted as done
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
     await eng._dispatch_token(type("A", (), {"token": f"approve:{card.id}", "text": "", "channel": "tui",
                                             "conversation_id": bus.MAIN, "id": "a"})())
     assert old_id not in {t.id for t in await store.open_tasks()}
@@ -70,7 +69,7 @@ async def test_a_no_keeps_the_task_and_is_remembered_until_it_moves(tmp_path):
 
 async def test_engine_tick_runs_the_maintainer_and_survives_its_failure(tmp_path, monkeypatch):
     await _setup(tmp_path)
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
     calls = []
 
     async def fake(now):
@@ -112,7 +111,7 @@ async def test_reported_open_task_gets_one_done_card_and_a_yes_closes_it(tmp_pat
     assert card.body["title"] == "Mark done?" and card.body["subject"] == "order the briefcase"
     assert "3 days ago" in card.body["note"] and "Bellroy" in card.body["note"]
     assert await maintain.run_once(now) == {"loop_cards": 0, "stale_cards": 0, "expired_events": 0}  # asked once
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
     await _tap(eng, card.id)
     assert tid not in {t.id for t in await store.open_tasks()}
     async with db.get_db() as c:

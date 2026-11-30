@@ -5,8 +5,8 @@ EXPECTED_TABLES = {
     "tasks", "events", "structured",
     "outbox", "inbox", "audit", "kv",
 }
-# the connector layer and the chat-client tables, dropped on migration
-GONE_TABLES = {"raw_events", "metrics", "notes", "conversations", "channel_cursors", "agent_log"}
+# the connector layer, the chat-client tables and the Today panel's views, dropped on migration
+GONE_TABLES = {"raw_events", "metrics", "notes", "conversations", "channel_cursors", "agent_log", "views"}
 
 
 async def _tables() -> set:
@@ -68,6 +68,7 @@ async def test_migration_drops_the_connector_tables(tmp_path):
             "CREATE TABLE metrics (id TEXT PRIMARY KEY, value REAL);"
             "CREATE TABLE notes (id TEXT PRIMARY KEY, text TEXT);"
             "CREATE TABLE raw_events (id TEXT PRIMARY KEY);"
+            "CREATE TABLE views (conversation_id TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL);"
             "INSERT INTO metrics VALUES ('m', 1.0);")
         await conn.commit()
     await db.init_db()

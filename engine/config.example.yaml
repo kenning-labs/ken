@@ -36,7 +36,7 @@ llm:
 # For your own machine only: a hosted service for other people needs an API key.
 
 # OpenAI Decisions — typed, calibrated answers. ON BY DEFAULT whenever llm is OpenAI with a
-# real key: it is the consent judge (keep / collapse / conflict) and ranks the Today lanes;
+# real key: it is the consent judge (keep / collapse / conflict);
 # the LLM judge answers only when a Decisions call fails. It bills per input token (about
 # $0.10 per 1M). Any other provider or base_url (claude-code, OpenRouter, Ollama) leaves it off.
 # decisions:

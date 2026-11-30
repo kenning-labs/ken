@@ -58,36 +58,6 @@ async def log_action(agent: str, action: str, target: str | None = None,
     await _db.audit(action, target, f"by {agent}" + (f": {detail}" if detail else ""))
 
 
-async def refresh_view(conversation_id: str, build) -> None:
-    """Rebuild and publish a conversation's standing panel from `build` (an async
-    thunk returning the block spec). Any failure — building or writing — is swallowed,
-    so a panel glitch never breaks the agent's reply. The one safe-publish path both
-    agents use."""
-    try:
-        await set_view(conversation_id, await build())
-    except Exception:  # noqa: BLE001, S110 — a panel is best-effort, never the reply
-        pass
-
-
-async def get_view(conversation_id: str) -> dict | None:
-    """An agent's latest published panel spec, or None. Opaque to the store."""
-    async with _db.get_db() as c:
-        cur = await c.execute("SELECT body FROM views WHERE conversation_id=?", (conversation_id,))
-        row = await cur.fetchone()
-    return json.loads(row["body"]) if row else None
-
-
-async def set_view(conversation_id: str, body: dict) -> None:
-    """Store an agent's current rendered panel for a conversation (the latest, not
-    a log). The engine stores it opaquely; an interface parses and draws it."""
-    async with _db.get_db() as c:
-        await c.execute(
-            "INSERT INTO views (conversation_id, body, at) VALUES (?,?,?) "
-            "ON CONFLICT(conversation_id) DO UPDATE SET body=excluded.body, at=excluded.at",
-            (conversation_id, json.dumps(body), now_ms()))
-        await c.commit()
-
-
 async def get_meta(key: str) -> str | None:
     """Small durable agent state (kv), e.g. an agent's last check-in day."""
     async with _db.get_db() as c:

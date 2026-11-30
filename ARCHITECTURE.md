@@ -28,22 +28,21 @@ flowchart LR
 
 | Module | Role |
 |---|---|
-| `engine.py` | The tick loop. Each tick: pump the inbox (a message is one `reconcile()` turn by kip, a typed write one capture, a tap answers a card) → once a minute, the Today panel (every 15 minutes), the maintainer and the Dreamer. |
+| `engine.py` | The tick loop. Each tick: pump the inbox (a message is one `reconcile()` turn by kip, a typed write one capture, a tap answers a card) → once a minute, the maintainer and the Dreamer. |
 | `db.py` | The bus: schema + access. `configure()` sets the home (`~/.ken`, or `KEN_HOME`). |
 | `contracts.py` | The shared vocabulary: `Task`, `Event`, `StructuredEntry`, `Provenance`, and the interface seam (`Renderable`, `Action`). |
-| `agents/` | Kip (`assistant.py`): `reconcile()`, a plain function that reads a `tell` report or a `POST /` message and proposes its writes, authored "kip". `base.py`: the `Context` a turn reads and the `Advice` it returns. `assistant_view.py`: the Today panel's lanes. |
+| `agents/` | Kip (`assistant.py`): `reconcile()`, a plain function that reads a `tell` report or a `POST /` message and proposes its writes, authored "kip". `base.py`: the `Context` a turn reads and the `Advice` it returns. |
 | `consent/` | The write path. An agent's `Proposal` is judged by the gate (`gate.py`) — keep / collapse / conflict — before it becomes a task, event, or belief. An `act:` proposal always cards and never writes; on Yes the gate performs a task verb itself (any other verb has nothing to perform it and closes undone). A `batch:` proposal (hydrate) skips the judge and cards once; on Yes the gate applies keep / edit / drop per item in one transaction. |
 | `captures.py` | The typed writes (add/complete/discard/reschedule/schedule/assign/link task, log event, remember, forget) plus `hydrate` — one module, two callers (kip's tool loop and the MCP tools). Each proposes through the gate and returns the TRUE outcome. A hydrate batch into an empty namespace skips the judge and raises one card. |
 | `maintain.py` | The maintainer: what the engine does while nobody is talking to it. Two daily passes, each a card: "done?" on a task reported on but still open, "still real?" on a task a week overdue. A No is remembered. One audit row per pass. Events carry an `until`: past it they leave reads, never the table. |
 | `evals.py` | `ken eval reconcile` (real tiers) and `ken eval context` (deterministic); cases in `engine/evals/*.jsonl`. |
-| `mcp_server.py` | The MCP server: reads hit the store; every write posts to the inbox and waits for the engine's reply, with the ids of the cards it raised. |
+| `mcp_server.py` | The MCP server: reads hit the store; every write posts to the inbox and waits for the engine's reply, with the ids of the cards it raised. Task lanes come from the deadline alone: overdue, today, this week, someday. |
 | `tools/` | Tools an agent calls mid-reasoning (deterministic reads of our own memory). |
 | `capabilities.py` | Builds the live read and write handles (`ctx.memory`, `ctx.propose`), so `reconcile()` never imports the store or gate. |
 | `memory/` | Read models over the bus — the slice preload and the live reader. Records link to each other in one table (`links`: src, dst, a closed `rel` list); `get_context` follows exactly one hop, both directions. Not a graph. |
 | `llm.py` | The model client + tier→model mapping (`fast` / `reasoning`), OpenAI-compatible. |
 | `conversation/` | The message bus seam (`inbox`/`outbox`) between an interface and the engine. |
-| `rank.py` | An optional ranker (OpenAI Decisions): one calibrated score per item, for the Today panel's lanes. |
-| `app.py` | Wiring: builds the engine with its own `llm` (for `reconcile()`), `judge` and `rank`, and runs the loop. |
+| `app.py` | Wiring: builds the engine with its own `llm` (for `reconcile()`) and `judge`, and runs the loop. |
 | `config.py`, `util.py` | The `~/.ken/config.yaml` reader; time/id helpers. |
 
 **Task state.** A task has an `owner` (empty = the user, else a `people.<slug>` record or the

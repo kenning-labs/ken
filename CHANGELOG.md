@@ -29,6 +29,10 @@
   `ken agent test` and `ken reload` are gone: restart the engine to change its config.
   `ken status` no longer prints per-agent counts. An approved `act:` card that is not a task
   edit (the gate performs those) now closes as failed, because nothing in Ken performs it.
+- Removed the Today panel, the Decisions ranker and the engine's 15-minute job. Task lanes come
+  from the deadline alone: overdue, today, this week, someday; a task with no deadline is
+  someday. `tasks()`, `world()` and `GET /today` compute them on each read. The `views` table
+  is dropped from an existing database at start. `decisions:` stays: Decisions is still the judge.
 
 ## 0.1.0 — 2026-10-31
 

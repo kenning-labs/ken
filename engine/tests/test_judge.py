@@ -631,32 +631,10 @@ def test_the_engine_wires_decisions_first_only_when_enabled(tmp_path):
     llm = "llm:\n  provider: openai\n  api_key: sk-test\n"
     config.config_path().write_text(llm + "decisions:\n  enabled: false\n")
     eng = app.build_engine()
-    assert isinstance(eng.judge, LlmJudge) and eng.rank is None   # turned off: no Decisions
+    assert isinstance(eng.judge, LlmJudge)                       # turned off: no Decisions
     config.config_path().write_text(llm)
     eng = app.build_engine()
-    assert isinstance(eng.judge, FallbackJudge) and eng.rank is not None   # on by default
-
-
-async def test_decisions_ranker_scores_align_with_items_and_never_raise():
-    from ken.rank import DecisionsRanker
-    c, seen = _client(lambda body: {"answers": [
-        {"type": "score", "name": q["name"], "score": float(i), "probabilities": [], "confidence": 1}
-        for i, q in enumerate(body["questions"])]})
-    out = await DecisionsRanker(c)(["a", "b", "c"], instructions="how soon?", rubric=["0", "1", "2"])
-    assert out == [0.0, 1.0, 2.0]
-    assert [it["text"] for it in json.loads(seen[0]["input"])["items"]] == ["a", "b", "c"]
-    q2 = seen[0]["questions"][2]
-    assert q2["name"] == "s2" and q2["type"] == "score"
-    assert q2["instructions"].startswith("For item i=2 only:")
-    assert [lv["label"] for lv in q2["levels"]] == ["0", "1", "2"]
-    import logging
-    from unittest import mock
-    refused = _client(lambda body: {"answers": [{"type": "refusal", "name": "s0"}]})[0]
-    for bad in (_client(lambda body: 500)[0], refused):
-        with mock.patch.object(logging.getLogger("ken.rank"), "warning") as warn:
-            assert await DecisionsRanker(bad)(["a"], instructions="", rubric=["0", "1"]) is None
-        assert warn.called                                      # a failure is logged, never silent
-    assert await DecisionsRanker(c)([], instructions="", rubric=["0"]) == []
+    assert isinstance(eng.judge, FallbackJudge)                   # on by default
 
 
 def test_decisions_is_on_by_default_and_openai_only():

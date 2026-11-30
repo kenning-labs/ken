@@ -182,7 +182,7 @@ matters, and sends Ken structured updates. Ken itself calls a model for a few jo
 
 | Job | Model (OpenAI default) |
 |---|---|
-| Decide whether a write is new, a duplicate or a conflict; rank your undated tasks | [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions) (`gpt-6-luna`) |
+| Decide whether a write is new, a duplicate or a conflict | [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions) (`gpt-6-luna`) |
 | Judge a write when Decisions cannot | `gpt-5.6-luna` |
 | Turn a free-text report (`tell`) into the right writes | `gpt-5.6-terra` |
 
@@ -361,10 +361,9 @@ https://api.kenninglabs.com/mcp
 <summary><b>Tasks, if you want them.</b> Ken is not a to-do app, and you keep your calendar</summary>
 
 When you tell an AI app "I need to review Nina's mockups by Thursday", Ken keeps that too, so the
-next app knows what is open. A Today page shows those tasks next to your calendar. Use it, or ignore
-it: nothing in Ken depends on it, and Ken does not replace your calendar or your to-do list.
-
-<img alt="The Today page: a day timeline with calendar events and a few tasks, and a short list of to-dos for this week." src=".github/assets/cloud-day.png" width="100%">
+next app knows what is open. Ken Cloud lists those tasks by deadline: overdue, today, this week,
+someday. Use it, or ignore it: nothing in Ken depends on it, and Ken does not replace your calendar
+or your to-do list.
 
 </details>
 

@@ -28,10 +28,10 @@ flowchart LR
 
 | Module | Role |
 |---|---|
-| `engine.py` | The tick loop. Each tick: pump the inbox → run scheduled + message-triggered agents. An approved `act:` is dispatched back to its agent here. |
+| `engine.py` | The tick loop. Each tick: pump the inbox (a message is one `reconcile()` turn by kip, a typed write one capture) → run scheduled agents → republish the Today panel every 15 minutes. An approved `act:` is dispatched back to its agent here. |
 | `db.py` | The bus: schema + access. `configure()` sets the home (`~/.ken`, or `KEN_HOME`). |
 | `contracts.py` | The shared vocabulary: `Task`, `Event`, `StructuredEntry`, `Provenance`, and the interface seam (`Renderable`, `Action`). |
-| `agents/` | The agent base + Kip, the engine's built-in assistant agent. An agent declares a `slice` + `triggers` and returns `Advice` / `Proposal` / `None`. |
+| `agents/` | Kip (`assistant.py`): `reconcile()`, a plain function that reads a `tell` report or a `POST /` message and proposes its writes, authored "kip". Also the agent base for drop-ins: an agent declares a `slice` + `triggers` and returns `Advice` / `Proposal` / `None`. |
 | `consent/` | The write path. An agent's `Proposal` is judged by the gate (`gate.py`) — keep / collapse / conflict — before it becomes a task, event, or belief. An `act:` proposal always cards and never writes; on Yes the engine hands it back to the agent. A `batch:` proposal (hydrate) skips the judge and cards once; on Yes the gate applies keep / edit / drop per item in one transaction. |
 | `captures.py` | The typed writes (add/complete/discard/reschedule/schedule/assign/link task, log event, remember, forget) plus `hydrate` — one module, two callers (kip's tool loop and the MCP tools). Each proposes through the gate and returns the TRUE outcome. A hydrate batch into an empty namespace skips the judge and raises one card. |
 | `maintain.py` | The maintainer: what the engine does while nobody is talking to it. Two daily passes, each a card: "done?" on a task reported on but still open, "still real?" on a task a week overdue. A No is remembered. One audit row per pass. Events carry an `until`: past it they leave reads, never the table. |
@@ -44,7 +44,7 @@ flowchart LR
 | `llm.py` | The model client + tier→model mapping (`fast` / `reasoning`), OpenAI-compatible. |
 | `conversation/` | The message bus seam (`inbox`/`outbox`) between an interface and the engine. |
 | `rank.py` | An optional ranker (OpenAI Decisions): one calibrated score per item, injected into agents that accept `rank`. |
-| `app.py` | Wiring: builds the engine, injects `llm`/`judge`/`rank`/`config` by `__init__` signature, creates `~/.ken/agents`. |
+| `app.py` | Wiring: builds the engine and sets its own `llm` (for `reconcile()`), `judge` and `rank`; injects them into drop-in agents by `__init__` signature; creates `~/.ken/agents`. |
 | `schedule.py`, `config.py`, `util.py` | Cron matching; the `~/.ken/config.yaml` reader; time/id helpers. |
 
 **Task state.** A task has an `owner` (empty = the user, else a `people.<slug>` record or the

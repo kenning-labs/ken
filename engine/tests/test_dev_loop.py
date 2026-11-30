@@ -37,8 +37,7 @@ def test_config_disables_an_agent(tmp_path):
     _prep(tmp_path, "agents:\n  disabled: [coach]\n")
     _drop_agent(tmp_path, "coach", _COACH)
     eng = app.build_engine()
-    assert "coach" not in eng._by_name            # the disabled agent is OFF...
-    assert "kip" in eng._by_name                   # ...Kip is untouched
+    assert "coach" not in eng._by_name            # the disabled agent is OFF
     assert eng.discovery_skips == []               # a chosen disable is not a failure
 
 
@@ -48,13 +47,6 @@ def test_disable_accepts_a_bare_string_and_a_handle_slug(tmp_path):
     _drop_agent(tmp_path, "coach", _COACH)
     eng = app.build_engine()
     assert "coach" not in eng._by_name
-
-
-def test_the_default_assistant_cannot_be_disabled(tmp_path):
-    _prep(tmp_path, "agents:\n  disabled: [kip]\n")
-    eng = app.build_engine()
-    assert eng.assistant is not None and eng.assistant.name == "kip"   # Kip still answers
-    assert "kip" in eng._by_name
 
 
 # ── live reload (what `ken reload` triggers) ────────────────────────────────

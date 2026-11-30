@@ -36,7 +36,7 @@ llm:
 # For your own machine only: a hosted service for other people needs an API key.
 
 # OpenAI Decisions — typed, calibrated answers. ON BY DEFAULT whenever llm is OpenAI with a
-# real key: it is the consent judge (keep / collapse / conflict) and ranks kip's Today lanes;
+# real key: it is the consent judge (keep / collapse / conflict) and ranks the Today lanes;
 # the LLM judge answers only when a Decisions call fails. It bills per input token (about
 # $0.10 per 1M). Any other provider or base_url (claude-code, OpenRouter, Ollama) leaves it off.
 # decisions:
@@ -89,7 +89,7 @@ llm:
 #   url: https://ntfy.sh/<your-private-topic>
 #   headers: {Title: Ken}
 
-# The assistant's memory preload (optional). "full" sends every note in full on every turn.
+# The `tell` reader's (kip's) memory preload (optional). "full" sends every note in full on every turn.
 # "index" sends one line per record, opens the records a message names, and lets the model
 # read any other full note with a tool. About half the input tokens on a filled world.
 # assistant:

@@ -93,16 +93,15 @@ class Advice:
 class Agent(ABC):
     # An agent declares its IDENTITY (name/role), WHEN it wakes (triggers), WHAT it
     # reads (slice), which tab it owns (session) and which model tier it wants. It
-    # builds its tools and prompt inline in run() — see the Assistant for the pattern.
+    # builds its tools and prompt inline in run(). A message never wakes an agent: it is
+    # one `reconcile()` turn. An agent wakes on its OnSchedule cron.
     #
     # `name` is the single identity string: the speaker tag (`✦ <name>`). It defaults
     # to the class name (see `agent_name`); a drop-in sets it explicitly. `role` is the
-    # one-line description `ken agents` prints. Set `default_assistant = True` on the
-    # one agent that answers un-addressed messages.
+    # one-line description `ken agents` prints.
     name: str = ""                       # identity; blank -> the class name
     role: str = ""                       # one-line description
-    default_assistant: bool = False      # the fallback for an unowned/unaddressed message
-    triggers: list                       # OnMessage / OnSchedule
+    triggers: list                       # OnSchedule
     slice: Slice
     session: str = "main"                # the conversation this agent owns (its tab)
     model_tier: str = "fast"             # fast | reasoning; config maps tier -> model

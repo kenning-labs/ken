@@ -343,7 +343,6 @@ async def test_who_is_and_find(tmp_path):
 
 
 async def test_pending_and_decide_round_trip_through_the_engine(tmp_path):
-    from ken.agents.assistant import Assistant
     from ken.agents.base import Proposal
     from ken.consent import gate
     from ken.contracts import Evidence
@@ -356,7 +355,7 @@ async def test_pending_and_decide_round_trip_through_the_engine(tmp_path):
     assert card["kind"] == "people.jack" and card["action_id"] == "act-1" and card["type"] == "belief"
     assert card["evidence"] == [{"ref": "m1", "source": "user"}]          # a card shows where it came from
     assert (card["title"], card["subject"]) == ("Save person", "Jack")    # never an anonymous description
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
 
     async def pump():
         for _ in range(40):
@@ -374,7 +373,6 @@ async def test_pending_and_decide_round_trip_through_the_engine(tmp_path):
 
 
 async def test_decide_reports_the_engines_outcome_and_refuses_agent_tokens(tmp_path):
-    from ken.agents.assistant import Assistant
     from ken.agents.base import Proposal
     from ken.consent import gate
     from ken.contracts import Evidence
@@ -390,7 +388,7 @@ async def test_decide_reports_the_engines_outcome_and_refuses_agent_tokens(tmp_p
     finally:
         mcp_server._CALLER.reset(tok)
     assert await mcp_server.pending_cards() != []                                    # untouched
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
 
     async def pump():
         for _ in range(40):
@@ -404,7 +402,6 @@ async def test_decide_reports_the_engines_outcome_and_refuses_agent_tokens(tmp_p
 
 
 async def test_hydrate_plan_then_one_card_per_batch_then_per_item_decide(tmp_path):
-    from ken.agents.assistant import Assistant
     from ken.engine import Engine
     await _setup(tmp_path)
     fresh = json.loads(await mcp_server.hydrate())
@@ -412,7 +409,7 @@ async def test_hydrate_plan_then_one_card_per_batch_then_per_item_decide(tmp_pat
     assert len(fresh["plan"]) == 5 and fresh["open_batches"] == [] and fresh["batch_size"] == 10
     assert "Your world is ready. Ask me anything about it." in fresh["when_done"]      # a plain install: no web app to send to
     assert json.loads(await mcp_server.hydrate("not json"))["outcome"] == "invalid"
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
 
     async def pump():
         for _ in range(60):
@@ -511,7 +508,6 @@ async def test_last_report_is_the_newest_logged_even_within_one_second_and_the_u
 
 
 async def test_decide_no_on_an_identity_card_returns_the_fresh_cards_id(tmp_path):
-    from ken.agents.assistant import Assistant
     from ken.agents.base import Proposal
     from ken.consent import gate, judge
     from ken.contracts import Evidence, StructuredEntry
@@ -528,7 +524,7 @@ async def test_decide_no_on_an_identity_card_returns_the_fresh_cards_id(tmp_path
                      conversation_id=bus.MAIN, author="kip", judge=_Collapse())
     (card,) = await mcp_server.pending_cards()
     assert card["existing"] == "Tallyhouse contact"
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
 
     async def pump():
         for _ in range(40):

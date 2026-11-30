@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timedelta
 
 from ken import db, mcp_server
-from ken.agents.assistant import Assistant, _parse_when
+from ken.agents.assistant import _parse_when, reconcile
 from ken.agents.base import Context
 from ken.capabilities import MemoryReader, Proposer, ViewPublisher
 from ken.captures import Captures
@@ -153,7 +153,6 @@ async def test_assign_and_link_are_typed_tools_through_the_engine(tmp_path):
     a, _ = await store.add_task("ship it", Provenance.USER_STATED)
     b, _ = await store.add_task("test it", Provenance.USER_STATED)
     eng = Engine()
-    eng.register_agent(Assistant(llm=None), assistant=True)
 
     async def pump():
         for _ in range(40):
@@ -179,7 +178,7 @@ async def test_kip_has_the_owner_and_assign_tools(tmp_path):
     ctx.memory = MemoryReader()
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
     ctx.view = ViewPublisher("main")
-    await Assistant(llm=llm)._chat(ctx, "hi")
+    await reconcile(ctx, llm=llm)
     assert "owner" in llm.tools["add_task"].parameters["properties"]
     assert set(llm.tools["assign_task"].parameters["properties"]) >= {"task", "owner"}
     assert "assign_task" in llm.system
@@ -320,14 +319,14 @@ async def test_kip_records_a_dependency_from_the_users_words(tmp_path):
 
     llm = _LLM([("link_tasks", {"task": "send the invitations", "depends_on": "confirm the venue"}),
                 ("link_tasks", {"task": "confirm the venue", "depends_on": "send the invitations"})])
-    await Assistant(llm=llm).run(_ctx("I can only send the invitations after the venue is confirmed"))
+    await reconcile(_ctx("I can only send the invitations after the venue is confirmed"), llm=llm)
     assert "link_tasks" in llm.system and "waits on" in llm.system
     assert "cycle" in llm.results[1]                                  # the reverse link is refused
     row = _row(json.loads(await mcp_server.tasks())["tasks"], "send the invitations")
     assert row["blocked"] is True and [d["id"] for d in row["depends_on"]] == [b]
     assert "depends_on" not in _row(json.loads(await mcp_server.tasks())["tasks"], "confirm the venue")
     llm = _LLM([("link_tasks", {"task": "invitations", "depends_on": "venue", "remove": True})])
-    await Assistant(llm=llm).run(_ctx("the invitations no longer wait on the venue"))
+    await reconcile(_ctx("the invitations no longer wait on the venue"), llm=llm)
     assert "depends_on" not in _row(json.loads(await mcp_server.tasks())["tasks"], "send the invitations")
 
 

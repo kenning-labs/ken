@@ -18,6 +18,12 @@
 - Removed the read scopes on `ctx.memory` and `ScopeError`. `ctx.memory` keeps `open_tasks`,
   `done_since` and `recent_events`; `structured`, `find_tasks`, `find_events`, `panel` and
   `Slice.panels` are gone. No shipped agent used them. A `Slice` now sets only the preload.
+- Kip is a plain function, `reconcile()`, not an agent. `tell` and `POST /` call it directly; it
+  still writes as "kip". A message never goes to a drop-in agent any more: `OnMessage` wakes
+  nothing, `default_assistant` and the misroute fallback are gone, and `ken agents` no longer
+  lists kip. A drop-in agent wakes only on its `OnSchedule` cron.
+- The engine republishes the Today panel every 15 minutes, not after each `tell`.
+- `ken eval reconcile` takes the model directly (`run_reconcile(llm=..., judge=...)`).
 
 ## 0.1.0 — 2026-10-31
 

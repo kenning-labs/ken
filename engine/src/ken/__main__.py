@@ -50,9 +50,7 @@ def _cmd_agents() -> None:
     eng = build_engine()
     print("Agents")
     for a in eng.agents:
-        tag = "  (default)" if a is eng.assistant else ""
-        role = getattr(a, "role", "") or ""
-        print(f"  {agent_name(a):<16} {role}{tag}")
+        print(f"  {agent_name(a):<16} {getattr(a, 'role', '') or ''}")
     if eng.discovery_skips:
         print("Skipped")
         for src, err in eng.discovery_skips:
@@ -71,7 +69,7 @@ def _cmd_agent_test(name: str, message: str) -> None:
         if agent is None:
             print(f"ken: no agent named {name!r}. Run `ken agents` to see the agents.")
             return
-        ctx = await eng._assemble(agent, message=message)
+        ctx = await eng._assemble(agent.slice, agent_name(agent), agent.session, message=message)
         out = await agent.run(ctx)
         label = agent_name(agent)
         if out is None:

@@ -42,7 +42,7 @@ class Quiet(Agent):
 
 async def test_run_agent_records_ran_and_spoke(tmp_path):
     await _setup(tmp_path)
-    await Engine().run_agent(Speaker(), message="yo")
+    await Engine().run_agent(Speaker())
     s = await _stats()
     assert s["run:Speaker"][0] == 1 and s["spoke:Speaker"][0] == 1
 

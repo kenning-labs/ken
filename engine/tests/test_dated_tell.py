@@ -3,7 +3,6 @@ import asyncio
 import json
 
 from ken import db, mcp_server
-from ken.agents.assistant import Assistant
 from ken.contracts import Provenance
 from ken.conversation import bus
 from ken.engine import Engine
@@ -33,7 +32,7 @@ async def test_dated_tell_resolves_against_the_message_day(tmp_path, monkeypatch
     monkeypatch.setenv("KEN_NOW", "2026-03-11T12:00")                  # the harness: session day
     llm = ModelThatReadsTheDate()
     eng = Engine()
-    eng.register_agent(Assistant(llm=llm), assistant=True)
+    eng.llm = llm
 
     async def pump():
         for _ in range(60):

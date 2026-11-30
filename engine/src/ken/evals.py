@@ -95,18 +95,18 @@ def _check_reconcile(case: dict, result: list[dict], cards: list[str]) -> CaseRe
     return CaseResult(case["id"], True, "", got)
 
 
-async def run_reconcile(path: Path | None = None, *, assistant_factory=None, verbose: bool = True) -> float:
-    """Run every reconcile case against a fresh DB and the assistant `assistant_factory()`
-    returns (default: the real configured one). Prints one line per case and the score."""
+async def run_reconcile(path: Path | None = None, *, llm=None, judge=None, verbose: bool = True) -> float:
+    """Run every reconcile case against a fresh DB and reconcile() with `llm` and `judge`
+    (default: the real configured ones). Prints one line per case and the score."""
     cases = load_cases(path or CASES_DIR / "reconcile.jsonl")
-    if assistant_factory is None:
+    if llm is None:
         from .app import build_engine
         eng = build_engine()
-        if eng.assistant is None or getattr(eng.assistant, "_llm", None) is None:
+        if eng.llm is None:
             raise SystemExit("ken eval reconcile: no model key configured (llm.api_key) — "
                              "this eval runs the real tiers, never a substitute")
-        assistant = eng.assistant
-        assistant_factory = lambda: assistant
+        llm, judge = eng.llm, eng.judge
+    from .agents.assistant import SLICE, reconcile
     from .engine import Engine, _provenance_of
     results: list[CaseResult] = []
     for case in cases:
@@ -115,12 +115,9 @@ async def run_reconcile(path: Path | None = None, *, assistant_factory=None, ver
             await db.init_db()
             now = now_ms()
             ids = await _seed(case.get("seed") or {}, now)
-            eng = Engine()
-            assistant = assistant_factory()
-            eng.register_agent(assistant, assistant=True)
             action_id = f"eval-{case['id']}"
-            ctx = await eng._assemble(assistant, message=f"(via {case.get('source', 'an agent')}) {case['report']}",
-                                      conversation_id=bus.MAIN, action_id=action_id)
+            ctx = await Engine()._assemble(SLICE, "kip", bus.MAIN, action_id=action_id,
+                                           message=f"(via {case.get('source', 'an agent')}) {case['report']}")
             ctx.task_id = ids.get(case.get("task") or "", "")
             # the ceiling is the CHANNEL (which token called), the ask is the provenance:
             # default = the user's own machine (stdio), asking as an agent → AGENT_INFERRED
@@ -128,7 +125,7 @@ async def run_reconcile(path: Path | None = None, *, assistant_factory=None, ver
                                   "channel": "mcp:agent:eval" if case.get("channel") == "agent" else "mcp:user"})()
             ctx.provenance = _provenance_of(fake)
             try:
-                adv = await assistant.run(ctx)
+                adv = await reconcile(ctx, llm=llm, judge=judge)
                 result = list((getattr(adv, "body", None) or {}).get("result") or [])
             except Exception as exc:  # noqa: BLE001 — a crash is a failed case, never a crashed eval
                 results.append(CaseResult(case["id"], False, f"crashed: {exc!r}"))

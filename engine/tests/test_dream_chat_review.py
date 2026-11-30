@@ -4,7 +4,6 @@ import asyncio
 import json
 
 from ken import dream, mcp_server
-from ken.agents.assistant import Assistant
 from ken.llm import _run
 from ken.memory import store
 
@@ -104,7 +103,7 @@ async def test_a_turn_runs_beside_the_loop_one_per_item_and_answers_with_its_own
             await gate_open.wait()
             return await super().complete(system, messages, tools=tools, max_hops=max_hops)
     monkeypatch.setattr(dream, "_llm", lambda: Slow([("complete_task", {"task": task.id})], "Done."))
-    eng = Engine(); eng.register_agent(Assistant(llm=None), assistant=True)
+    eng = Engine()
     first = asyncio.create_task(_pumped(eng, mcp_server.inbox_chat(item["id"], "mark it done", timeout=5)))
     await asyncio.sleep(0.3)
     busy = await _pumped(eng, mcp_server.inbox_chat(item["id"], "and again", timeout=5))   # the loop still answers

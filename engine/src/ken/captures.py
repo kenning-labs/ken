@@ -258,8 +258,7 @@ class Captures:
                         owner: str | None = None) -> CaptureResult:
         now = self.ctx.now
         at = self._due(when)
-        # a resolved time already in the past can never fire a nudge — do NOT schedule
-        # it (that would promise a reminder that never comes); say so honestly below.
+        # a resolved time already in the past is NOT stored as the deadline; say so honestly below.
         past = at is not None and gone(at, now)
         meta = {k: v for k, v in (("project", kind), ("owner", owner)) if v}
         out = await self._propose("task", text, None if past else at, details, meta=meta or None)
@@ -283,7 +282,7 @@ class Captures:
         if stored:
             return CaptureResult(f"{verb} — scheduled for {when_label(stored, now)}", out)
         if past:
-            return CaptureResult(f"{verb} — but that time has already passed, so I set no reminder", out)
+            return CaptureResult(f"{verb} — but that time has already passed, so it has no time set", out)
         if when:
             return CaptureResult(f"{verb} — I couldn't read that time, so it has no time set", out)
         return CaptureResult(verb, out)

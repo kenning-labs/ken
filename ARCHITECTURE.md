@@ -28,7 +28,7 @@ flowchart LR
 
 | Module | Role |
 |---|---|
-| `engine.py` | The tick loop. Each tick: pump the inbox → run scheduled + message-triggered agents → fire due reminders. An approved `act:` is dispatched back to its agent here. |
+| `engine.py` | The tick loop. Each tick: pump the inbox → run scheduled + message-triggered agents. An approved `act:` is dispatched back to its agent here. |
 | `db.py` | The bus: schema + access. `configure()` sets the home (`~/.ken`, or `KEN_HOME`). |
 | `contracts.py` | The shared vocabulary: `Task`, `Event`, `StructuredEntry`, `Provenance`, and the interface seam (`Renderable`, `Action`). |
 | `agents/` | The agent base + Kip, the engine's built-in assistant agent. An agent declares a `slice` + `triggers` and returns `Advice` / `Proposal` / `None`. |

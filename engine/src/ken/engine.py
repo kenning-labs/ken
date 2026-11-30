@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from datetime import datetime
 
 from .agents.base import (
@@ -20,7 +19,6 @@ from .agents.base import (
     Context,
     OnSchedule,
     Proposal,
-    agent_handle,
     agent_name,
 )
 from .capabilities import MemoryReader, Proposer, ViewPublisher
@@ -33,12 +31,6 @@ from .util import new_id, now_ms, real_ms
 
 _HEARTBEAT_MS = 15_000            # write the liveness heartbeat at most this often
 _SCHED_CATCHUP_MIN = 240          # a scheduled occurrence can fire up to this late (box asleep)
-_REMINDER_STALE_MS = 4 * 3_600_000  # a reminder more than 4h late is retired, not fired
-# `@handle rest…` — a leading mention addresses one agent by its slug handle. The
-# handle may be followed by whitespace, trailing punctuation, or nothing at all
-# (a bare `@example` still addresses it), and the rest — possibly empty — is the
-# message. Only a LEADING @ counts, so "email@x" / "a @b" are never mentions.
-_MENTION = re.compile(r"^\s*@([a-z0-9-]+)[\s,:;.!?]*(.*)$", re.IGNORECASE | re.DOTALL)
 
 
 def _said_at(action) -> int | None:
@@ -68,7 +60,6 @@ class Engine:
         self.agents: list[Agent] = []
         self._by_session: dict[str, Agent] = {}   # session (conversation) -> owning agent
         self._by_name: dict[str, Agent] = {}      # name -> agent (attribution)
-        self._by_handle: dict[str, Agent] = {}    # @handle -> agent (Phase-B routing)
         self.assistant: Agent | None = None       # fallback for an unowned session
         self.judge = None                          # the fast-tier judge for typed writes (app sets it)
         self._last_heartbeat = 0                   # throttles the liveness write
@@ -81,9 +72,8 @@ class Engine:
     def register_agent(self, a: Agent, *, assistant: bool = False) -> None:
         # one session, one owning agent — a silent overwrite would misroute every
         # message on that tab, so refuse a collision loudly at wire-up time. Names
-        # collide loudly too (a duplicate would shadow attribution + @routing).
+        # collide loudly too (a duplicate would shadow attribution).
         name = agent_name(a)
-        handle = agent_handle(a)
         is_default = assistant or getattr(a, "default_assistant", False)
         if a.session in self._by_session:
             raise ValueError(
@@ -92,12 +82,8 @@ class Engine:
                 f"{name} must declare a distinct session")
         if name in self._by_name:
             raise ValueError(f"agent name {name!r} is already registered")
-        if handle in self._by_handle:
-            raise ValueError(
-                f"@{handle} (from {name!r}) collides with "
-                f"{agent_name(self._by_handle[handle])!r}")
         # exactly one default: a second one would silently steal every unaddressed
-        # message + the reminder attribution, so refuse it loudly.
+        # message, so refuse it loudly.
         if is_default and self.assistant is not None:
             raise ValueError(
                 f"{name} sets default_assistant, but {agent_name(self.assistant)} "
@@ -105,7 +91,6 @@ class Engine:
         self.agents.append(a)
         self._by_session[a.session] = a
         self._by_name[name] = a
-        self._by_handle[handle] = a
         if is_default:
             self.assistant = a
 
@@ -117,7 +102,6 @@ class Engine:
         self.agents = other.agents
         self._by_session = other._by_session
         self._by_name = other._by_name
-        self._by_handle = other._by_handle
         self.assistant = other.assistant
         self.discovery_skips = other.discovery_skips
 
@@ -132,20 +116,11 @@ class Engine:
             self._audited_skips.add((src, err))
             await self._audit("plugin_skipped", src, err)
 
-    async def publish_roster(self) -> None:
-        """Write the registered agents (name · role · @handle) to a meta row, so the
-        client — a separate process — can show the REAL roster instead of a hardcoded
-        list, even before an agent has run."""
-        roster = [{"name": agent_name(a), "handle": agent_handle(a),
-                   "role": getattr(a, "role", ""), "default": a is self.assistant}
-                  for a in self.agents]
-        await store.set_meta("roster", json.dumps(roster))
-
     async def prune_orphan_views(self) -> None:
         """Drop published panels for a session no LIVE agent owns — a removed drop-in leaves its
         `views` row behind, and the palette builds `/<session>` panel commands from that table, so
         a stale `/github` would linger after @github is gone. MAIN (the assistant's /today) is kept.
-        Runs with `publish_roster` on startup and every reload, so the palette follows the roster."""
+        Runs on startup and every reload."""
         from . import db as _db
         live = set(self._by_session) | {bus.MAIN}     # _by_session is keyed by each live agent's session
         async with _db.get_db() as c:
@@ -348,21 +323,10 @@ class Engine:
             body=body, at=now_ms()))
 
     async def _route_message(self, action) -> None:
-        """Route a message to an agent. A leading ``@handle`` addresses that agent
-        directly (the mention is stripped, and its reply lands in the CURRENT
-        conversation, not its own tab); otherwise it goes to the agent that owns the
-        session, falling back to the assistant. (ARCHITECTURE.md)"""
+        """Route a message to the agent that owns the session, falling back to the
+        assistant. (ARCHITECTURE.md)"""
         text = action.text or ""
-        agent = None
-        m = _MENTION.match(text)
-        if m:                                    # `@handle rest…`
-            target = self._by_handle.get(m.group(1).lower())
-            if target is not None:
-                agent, text = target, m.group(2)   # addressed agent + stripped text
-            # an unknown @handle is left as ordinary text and routed normally below.
-
-        if agent is None:
-            agent = self._by_session.get(action.conversation_id)
+        agent = self._by_session.get(action.conversation_id)
         if agent is None:
             # no agent owns this session: the assistant answers, but in the
             # session the user spoke in — never silently in the main tab — and
@@ -451,7 +415,7 @@ class Engine:
 
     async def tick(self) -> None:
         """One turn: hear the user (pump the inbox), then the once-a-minute time-driven
-        work (cron agents + due reminders)."""
+        work (cron agents, the maintainer, the Dreamer)."""
         # heartbeat FIRST (throttled), so the header goes live the moment the loop is
         # running. A truly dead engine is still caught by the process supervisor.
         hb = real_ms()        # liveness stays on the wall clock, even under KEN_NOW
@@ -460,12 +424,11 @@ class Engine:
             await store.bump("tick", hb)
         await self.pump_inbox()
         now = now_ms()
-        # time-driven work: check once a minute — cron agents + due task reminders
+        # time-driven work: check once a minute
         now_min = now // 60_000
         if now_min != self._last_sched_min:
             self._last_sched_min = now_min
             await self._run_scheduled(now)
-            await self._run_reminders(now)
             await self._run_maintainer(now)
             await self._run_dreamer(now)
 
@@ -484,35 +447,6 @@ class Engine:
             await dream.run_scheduled(now)
         except Exception as exc:  # noqa: BLE001 — audited, never fatal
             await self._audit("dream_error", "dreamer", repr(exc))
-
-    async def _run_reminders(self, now: int) -> None:
-        """Nudge each open task whose scheduled time has arrived, exactly once. The
-        nudge is the Assistant's, posted to its tab as an ADVICE renderable whose
-        structured body flags it a reminder (`type: reminder`) — so an interface can
-        style a timed alarm apart from ordinary chat WITHOUT a fourth renderable kind,
-        and the engine never formats the text (no glyph). Post BEFORE marking, so a
-        failed post re-fires next tick rather than silently drops.
-
-        A reminder too stale to matter (the box was down for hours) is NOT nudged — a
-        wake-up never dumps days of old alarms — but it is never a SILENT drop either:
-        it is retired with an audit row, so the miss leaves a trail."""
-        cid = self.assistant.session if self.assistant else bus.MAIN
-        author = agent_name(self.assistant) if self.assistant else "kip"
-        for task in await store.due_reminders(now):
-            try:
-                if now - task.deadline <= _REMINDER_STALE_MS:   # fresh enough to nudge
-                    await bus.append_renderable(Renderable(
-                        id=new_id(), conversation_id=cid, kind=RenderableKind.ADVICE,
-                        author=author,
-                        body={"type": "reminder", "text": task.text,
-                              "at": task.deadline}, at=now))
-                else:                                                # too stale to nudge
-                    late_h = (now - task.deadline) // 3_600_000
-                    await self._audit("reminder_stale", task.id,
-                                      f"retired without a nudge; {late_h}h late")
-                await store.mark_reminded(task.id, now)
-            except Exception as exc:  # noqa: BLE001 — one bad reminder must not abort the tick
-                await self._audit("reminder_error", task.id, repr(exc))
 
     async def _run_scheduled(self, now: int) -> None:
         """Fire each agent whose OnSchedule cron had an occurrence in the recent

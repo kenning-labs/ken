@@ -91,10 +91,8 @@ _SYSTEM = (
     "of yours can do — for example FORGETTING or DELETING something from memory — tell them "
     "plainly you cannot do that yet; NEVER say you did. Report only an action a tool you "
     "actually called performed.\n"
-    "- A task WITH a time gets a nudge here in the app at that time — so for a timed task "
-    "you may say you'll remind them then. A task with NO time just sits on their list "
-    "(no nudge) — do NOT promise to remind them at a time you didn't set; ask for the "
-    "time or say it's on their list. You still cannot email, text, or push.\n"
+    "- Ken sends no reminders: a task just sits on their list, with its time if it has one. "
+    "NEVER promise to remind them; say it's on their list. You cannot email, text, or push.\n"
     "- add_task: an actionable to-do; pass `when` (a local ISO 8601 datetime like "
     "2026-08-17T15:00) ONLY if the user gave a specific time, else omit it. A date goes in "
     "`when`, NEVER in `text`: text 'Order floor tiles', when '2026-03-20' — not 'Order floor "
@@ -312,8 +310,7 @@ _NO_MODEL_TEXT = ("Not processed: no model is configured, so Ken cannot read fre
                   "log_event, remember, ...) work without it.")
 
 class Assistant(Agent):
-    name = "kip"                         # the companion — its speaker tag, roster, @handle
-                                         # (lowercase, matching every other agent handle)
+    name = "kip"                         # the companion — its speaker tag
     role = "your companion"
     default_assistant = True             # answers every un-addressed message
     # reactive chat + a quiet refresh so the Today panel's lanes/ages stay live

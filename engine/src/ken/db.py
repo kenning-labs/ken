@@ -37,7 +37,6 @@ CREATE TABLE IF NOT EXISTS tasks (
   slot_start    INTEGER,                        -- when the user works on it (ms epoch), with slot_minutes
   slot_minutes  INTEGER,                        -- how long that slot lasts; NULL with slot_start = no slot
   slot_by       TEXT,                           -- who set the slot: user (by hand, held from agents) | agent
-  reminded_at   INTEGER,                        -- when its reminder fired (fire-once guard)
   completed_at  INTEGER,                        -- when it was closed: done or dropped (NULL while open)
   drop_reason   TEXT,                           -- why it was discarded (status 'dropped' only)
   project       TEXT,                           -- the structured kind of its project (NULL = none)
@@ -95,8 +94,7 @@ CREATE TABLE IF NOT EXISTS outbox (
   seq             INTEGER PRIMARY KEY AUTOINCREMENT,
   id              TEXT NOT NULL,               -- stable renderable id
   conversation_id TEXT NOT NULL,
-  kind            TEXT NOT NULL,               -- advice | ask (a reminder is
-                                               -- an advice; its body.type marks the flavor)
+  kind            TEXT NOT NULL,               -- advice | ask
   author          TEXT NOT NULL,
   body            TEXT NOT NULL,               -- json
   actions         TEXT,                        -- json: [{label, token}]
@@ -318,13 +316,6 @@ async def init_db() -> None:
         await _add_column(conn, "tasks", "slot_by", "TEXT")
         # add-column migrations for DBs created before a column existed (CREATE TABLE
         # IF NOT EXISTS never alters an existing table).
-        if await _add_column(conn, "tasks", "reminded_at", "INTEGER"):
-            # a task already PAST-due at upgrade time must not surprise-nudge on the
-            # first tick — treat it as already reminded. Future-scheduled tasks keep
-            # reminded_at NULL and fire normally at their time.
-            await conn.execute(
-                "UPDATE tasks SET reminded_at=? WHERE deadline IS NOT NULL "
-                "AND deadline <= ?", (now_ms(), now_ms()))
         # evidence on the other two nouns, and the two pending columns Steps 2-3
         # consume. All nullable — an existing row migrates to NULL cleanly; the
         # write paths supply the value going forward. No backfill needed.
@@ -362,19 +353,16 @@ async def init_db() -> None:
         await conn.commit()
 
 
-async def _add_column(conn, table: str, column: str, decl: str) -> bool:
-    """Add a column if the table lacks it. Returns True only when it just added it,
-    so a one-time backfill can run exactly on the migrating startup."""
+async def _add_column(conn, table: str, column: str, decl: str) -> None:
+    """Add a column if the table lacks it."""
     cur = await conn.execute(f"PRAGMA table_info({table})")
     if column in [r[1] for r in await cur.fetchall()]:
-        return False
+        return
     try:
         await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
     except sqlite3.OperationalError as exc:
         if "duplicate column" not in str(exc):
-            raise
-        return False      # another process (engine + MCP server booting together) won the race
-    return True
+            raise         # else another process (engine + MCP server booting together) won the race
 
 
 async def audit(kind: str, ref: str | None, reason: str) -> None:

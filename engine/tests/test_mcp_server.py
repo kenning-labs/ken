@@ -39,10 +39,10 @@ async def _fake_engine(reply: str | None, *, card: bool = False):
         await asyncio.sleep(0.05)
 
 
-async def _nudge(text: str, kind: str = "reminder"):
+async def _nudge(text: str):
     await bus.append_renderable(Renderable(
         id=new_id(), conversation_id=bus.MAIN, kind=RenderableKind.ADVICE, author="kip",
-        body={"type": kind, "text": text}, at=now_ms()))
+        body={"text": text}, at=now_ms()))
 
 
 async def test_tell_posts_a_tagged_message_and_returns_kips_reply(tmp_path):
@@ -57,7 +57,7 @@ async def test_tell_posts_a_tagged_message_and_returns_kips_reply(tmp_path):
 
 
 async def test_tell_ignores_a_nudge_that_is_not_the_reply(tmp_path):
-    """A reminder / the brief posted meanwhile carries no reply_to — never handed back."""
+    """Another post meanwhile (a scheduled agent's) carries no reply_to — never handed back."""
     await _setup(tmp_path)
 
     async def engine():

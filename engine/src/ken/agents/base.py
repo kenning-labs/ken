@@ -105,12 +105,12 @@ class Agent(ABC):
     # reads (slice), which tab it owns (session) and which model tier it wants. It
     # builds its tools and prompt inline in run() — see the Assistant for the pattern.
     #
-    # `name` is the single identity string: the speaker tag (`✦ <name>`), the roster
-    # entry, and the `@name` handle. It defaults to the class name (see `agent_name`);
-    # a drop-in sets it explicitly. `role` is the one-line roster description. Set
-    # `default_assistant = True` on the one agent that answers un-addressed messages.
+    # `name` is the single identity string: the speaker tag (`✦ <name>`). It defaults
+    # to the class name (see `agent_name`); a drop-in sets it explicitly. `role` is the
+    # one-line description `ken agents` prints. Set `default_assistant = True` on the
+    # one agent that answers un-addressed messages.
     name: str = ""                       # identity; blank -> the class name
-    role: str = ""                       # one-line roster description
+    role: str = ""                       # one-line description
     default_assistant: bool = False      # the fallback for an unowned/unaddressed message
     triggers: list                       # OnMessage / OnSchedule
     slice: Slice
@@ -139,17 +139,8 @@ def agent_name(a: Agent) -> str:
 
 
 def handle_slug(name: str) -> str:
-    """A name → an addressable ``@handle`` token: lowercased, non-alnum runs collapsed
-    to one '-', ASCII. "Day Organizer" -> "day-organizer". This is the handle rule —
-    distinct from ``ken.util.slug`` (underscore + unicode, used for memory keys) — so
-    a `@handle` and a config-disable entry resolve an agent by the SAME rule, matching
-    the ``[a-z0-9-]+`` the mention parser accepts."""
+    """A name → the key an ``agents.disabled`` entry matches: lowercased, non-alnum runs
+    collapsed to one '-', ASCII. "Day Organizer" -> "day-organizer". Distinct from
+    ``ken.util.slug`` (underscore + unicode, used for memory keys)."""
     import re
     return re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")
-
-
-def agent_handle(a: Agent) -> str:
-    """The `@handle` for routing/display — a handle_slug of the name. Handles collide
-    (see register_agent) so two names that slug the same are refused rather than
-    becoming an ambiguous `@handle`."""
-    return handle_slug(agent_name(a))

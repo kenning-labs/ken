@@ -125,9 +125,7 @@ class StructuredEntry:
 # never formats. An interface formats for its medium. (ARCHITECTURE.md)
 
 class RenderableKind(str, Enum):
-    ADVICE = "advice"          # an agent's authored text (a reminder is an advice whose
-                               # body carries type=reminder — the flavor is in the body,
-                               # not a distinct kind, so the interface styles it from there)
+    ADVICE = "advice"          # an agent's authored text
     ASK = "ask"                # a consent approval request
 
 

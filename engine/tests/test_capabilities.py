@@ -132,15 +132,10 @@ _FUTURE = 9_999_999_999_999                                # ~year 2286 — safe
 async def test_propose_reschedule_goes_through_the_gate_and_is_audited(tmp_path):
     await _setup(tmp_path)
     tid, _ = await store.add_task("ring the plumber", Provenance.AGENT_INFERRED)
-    await store.mark_reminded(tid, 1)                       # an old reminder is set
     prop = Proposer(conversation_id="main", author="Assistant")
     assert await prop.reschedule(tid, _FUTURE) == "rescheduled"
     task = (await store.open_tasks())[0]
     assert task.deadline == _FUTURE                    # re-timed by the gate
-    async with db.get_db() as c:
-        row = await (await c.execute(
-            "SELECT reminded_at FROM tasks WHERE id=?", (tid,))).fetchone()
-    assert row["reminded_at"] is None                       # cleared -> a fresh nudge can fire
     assert await _agent_log("reschedule") == [("Assistant", "rescheduled", tid)]   # audited
 
 

@@ -15,12 +15,12 @@ _NOW = int(datetime(2026, 8, 14, 9, 0).timestamp() * 1000)  # noqa: DTZ001 — l
 
 
 def _ctx(conversation_id, *, message="hi"):
-    """A Context with the engine's slice-scoped capabilities. The panel publishes to
+    """A Context with the engine's capabilities. The panel publishes to
     the Assistant's OWN session ("main"), never the conversation it is answering in —
     so a misroute reply cannot leak the panel onto a foreign tab."""
     ctx = Context(conversation_id=conversation_id, now=_NOW, message=message,
                   history=[], tasks=[])
-    ctx.memory = MemoryReader(Assistant.slice)
+    ctx.memory = MemoryReader()
     ctx.propose = Proposer(conversation_id=conversation_id, author="Assistant")
     ctx.view = ViewPublisher("main")
     return ctx

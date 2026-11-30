@@ -1,99 +1,43 @@
-"""Slice-scoped capabilities the engine injects onto a Context. (AGENTS.md)
+"""The capabilities the engine injects onto a Context. (AGENTS.md)
 
 The core invariant: a first-party agent touches memory ONLY through capabilities the
 engine hands it — it imports NEITHER `store` NOR `gate` NOR `db`. The engine (the
 composition layer) is the single holder of those; it builds one small set of
-capabilities per agent, from that agent's declared Slice + session, and attaches them
-to the Context.
+capabilities per agent and attaches them to the Context.
 
 Honest framing: this is capability INJECTION plus first-party discipline plus
 auditability of a well-behaved plugin. It is NOT a sandbox — Python cannot stop a
 malicious in-process plugin (real containment needs process isolation, out of scope).
-The value is a clean, copyable reference pattern and a real read/write scope, enforced
-for first-party code by the import guard (tests/test_agent_import_guard.py).
+The value is a clean, copyable reference pattern, enforced for first-party code by the
+import guard (tests/test_agent_import_guard.py).
 
 Three capabilities:
-  - MemoryReader  (ctx.memory)  — READ-ONLY, always LIVE, slice-scoped.
+  - MemoryReader  (ctx.memory)  — READ-ONLY, always LIVE.
   - Proposer      (ctx.propose) — the WRITE path, through the judge + consent gate.
   - ViewPublisher (ctx.view)    — publish the standing panel (interface output).
 """
 from __future__ import annotations
 
-from .agents.base import Slice
 from .consent import gate
 from .contracts import Proposal, Provenance
 from .memory import store
 
 
-class ScopeError(RuntimeError):
-    """A read outside the agent's declared slice. LOUD by doctrine (AGENTS.md):
-    an out-of-scope read raises, it never returns a silent empty result that would let
-    a mis-scoped agent quietly believe the memory is empty."""
-
-
 class MemoryReader:
-    """A READ-ONLY, always-LIVE, slice-scoped view of memory. Every method hits the
-    store NOW (never a stale snapshot), so a task captured this same turn is visible.
-    A read outside the declared slice RAISES (ScopeError) rather than lying with [].
-
-    Built by the engine from the agent's Slice: `tasks` (a truthy grant like "open")
-    grants the tasks noun — which is what lets `find_tasks` reach COMPLETED tasks even
-    though the preload is bounded to the open view; `structured` grants exactly the
-    listed namespaces."""
-
-    def __init__(self, slice_: Slice) -> None:
-        self._tasks_granted = bool(slice_.tasks)          # the tasks noun (not just the preload)
-        self._events_granted = bool(slice_.events)        # the events noun (append-only log)
-        self._namespaces = frozenset(slice_.structured)   # granted structured namespaces
-        self._panels = frozenset(slice_.panels)           # other agents' panels readable live
+    """A READ-ONLY, always-LIVE view of memory. Every method hits the store NOW (never a
+    stale snapshot), so a task captured this same turn is visible."""
 
     async def open_tasks(self):
-        """Every open task, live. Requires the tasks scope."""
-        if not self._tasks_granted:
-            raise ScopeError("this agent's slice does not grant the tasks scope")
+        """Every open task, live."""
         return await store.open_tasks()
 
     async def done_since(self, since_ms: int):
-        """Tasks completed at or after `since_ms`, newest first, live. Requires the tasks scope."""
-        if not self._tasks_granted:
-            raise ScopeError("this agent's slice does not grant the tasks scope")
+        """Tasks completed at or after `since_ms`, newest first, live."""
         return await store.done_since(since_ms)
 
-    async def find_tasks(self, query: str, include_done: bool = True):
-        """Text-search tasks (reaching completed ones when include_done), live.
-        Requires the tasks scope."""
-        if not self._tasks_granted:
-            raise ScopeError("this agent's slice does not grant the tasks scope")
-        return await store.find_tasks(query, include_done=include_done)
-
     async def recent_events(self, limit: int = 10):
-        """The most recent events, newest first, live. Requires the events scope."""
-        if not self._events_granted:
-            raise ScopeError("this agent's slice does not grant the events scope")
+        """The most recent events, newest first, live."""
         return await store.recent_events(limit)
-
-    async def find_events(self, query: str):
-        """Text-search the append-only event log, live. Requires the events scope."""
-        if not self._events_granted:
-            raise ScopeError("this agent's slice does not grant the events scope")
-        return await store.find_events(query)
-
-    async def panel(self, session: str):
-        """Another agent's latest published panel spec (its `views` row), live, or None
-        when it has not published yet. An ungranted session raises."""
-        if session not in self._panels:
-            raise ScopeError(
-                f"panel {session!r} is not in this agent's slice "
-                f"(granted: {sorted(self._panels) or 'none'})")
-        return await store.get_view(session)
-
-    async def structured(self, namespace: str):
-        """Every belief in one GRANTED namespace, live. An ungranted namespace raises."""
-        if namespace not in self._namespaces:
-            raise ScopeError(
-                f"namespace {namespace!r} is not in this agent's slice "
-                f"(granted: {sorted(self._namespaces) or 'none'})")
-        return await store.get_structured(namespace + ".")
 
 
 class Proposer:

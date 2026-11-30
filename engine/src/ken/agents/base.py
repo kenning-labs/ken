@@ -36,24 +36,14 @@ class OnSchedule:
 
 @dataclass
 class Slice:
-    """The declared read. Slow-maintained (structured) + fast-fresh (tasks,
-    events). The engine assembles exactly this into the
-    preloaded snapshot AND uses it to scope the live `ctx.memory` capability.
-
-    Each field grants BOTH a bounded preload and a read scope — do not let the string
-    under-report the grant:
-      structured  the namespaces preloaded AND readable live via ctx.memory.structured;
-                  an ungranted namespace raises. e.g. ["preferences", "facts"].
-      tasks       a truthy value (e.g. "open") preloads that bounded task view AND
-                  grants the tasks NOUN — so ctx.memory.find_tasks can reach COMPLETED
-                  tasks that the bounded open preload never contains. None -> no tasks.
-      events      the bounded event view to preload (V1: preload only). e.g. "today".
-      panels      other agents' published panels readable live via ctx.memory.panel()."""
-    structured: list[str] = field(default_factory=list)   # e.g. ["patterns", "world"]
-    tasks: str | None = None                           # e.g. "open" — preload + tasks noun
-    events: str | None = None                          # e.g. "today"
-    panels: list[str] = field(default_factory=list)       # other agents' published panels readable
-                                                          # live via ctx.memory.panel(session)
+    """The declared preload. Slow-maintained (structured) + fast-fresh (tasks,
+    events). The engine assembles exactly this into the preloaded snapshot:
+      structured  the namespaces to preload, e.g. ["preferences", "facts"].
+      tasks       a truthy value (e.g. "open") preloads the open tasks. None -> no tasks.
+      events      a truthy value (e.g. "recent") preloads the recent events."""
+    structured: list[str] = field(default_factory=list)   # e.g. ["preferences", "facts"]
+    tasks: str | None = None                           # e.g. "open"
+    events: str | None = None                          # e.g. "recent"
 
 
 # ── the assembled context an agent reads (built by the engine from the slice) ─
@@ -76,12 +66,12 @@ class Context:
     said_at: int | None = None   # ms epoch the message was SAID (tell(at=...)); None = now
     provenance: Any = None       # the provenance this turn's writes carry (clamped by the caller's
                                  # token ceiling); None = each capture's default
-    # ── injected capabilities (built by the engine from the slice + session) ──
+    # ── injected capabilities (built by the engine) ──
     # The preloaded structured/tasks/events above are the default-prompt SNAPSHOT —
     # the reliability floor. These capabilities are the LIVE + WRITE + PUBLISH paths
     # tools use. Typed loosely (Any) so this agent-facing module never imports the
     # engine's store/gate — the composition layer holds those. See capabilities.py.
-    memory: Any = None           # MemoryReader — read-only, live, slice-scoped
+    memory: Any = None           # MemoryReader — read-only, live
     propose: Any = None          # Proposer — the write path, through the gate
     view: Any = None             # ViewPublisher — publish the standing panel
     audit: Any = None            # async (kind, reason) -> None — leave an audit trail, tagged by agent

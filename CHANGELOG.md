@@ -15,6 +15,9 @@
 - Removed `@name` addressing: a message that starts with `@name` goes to Kip as plain text.
   `ken agent test` takes the agent's exact name.
 - Removed the `roster` row in `kv` that the engine wrote at start. No client read it.
+- Removed the read scopes on `ctx.memory` and `ScopeError`. `ctx.memory` keeps `open_tasks`,
+  `done_since` and `recent_events`; `structured`, `find_tasks`, `find_events`, `panel` and
+  `Slice.panels` are gone. No shipped agent used them. A `Slice` now sets only the preload.
 
 ## 0.1.0 — 2026-10-31
 

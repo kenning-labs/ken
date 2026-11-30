@@ -20,8 +20,6 @@ import os
 import shutil
 from typing import Protocol
 
-from .capabilities import ScopeError
-
 # Built-in tier -> model, per provider. Config overrides these; with no config, these apply.
 _DEFAULT_TIERS = {"fast": "gpt-5.6-luna", "reasoning": "gpt-5.6-terra"}
 _CLAUDE_CODE_TIERS = {"fast": "sonnet", "reasoning": "opus"}
@@ -41,11 +39,6 @@ async def _run(fn, args: dict) -> str:
         result = fn(**args)
         if hasattr(result, "__await__"):
             result = await result
-    except ScopeError:
-        # an out-of-scope read is a PROGRAMMING error in the agent's slice declaration,
-        # not a recoverable tool failure. Never paraphrase it back to the model (which
-        # would let a mis-scoped agent narrate around it) — let it surface LOUDLY.
-        raise
     except Exception as exc:  # noqa: BLE001 — a bad tool call is fed back, never raised
         return json.dumps({"error": f"tool failed: {exc}"})
     return result if isinstance(result, str) else json.dumps(result)

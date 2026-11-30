@@ -141,11 +141,11 @@ class Engine:
         ctx = Context(conversation_id=cid, now=now_ms(), message=message, woke_by=woke_by,
                       cron=cron)
         ctx.history = await bus.history(cid, author=agent_name(agent))
-        # the slice-scoped capabilities: LIVE read (memory), the gate-fronted write
+        # the capabilities: LIVE read (memory), the gate-fronted write
         # (propose), and the panel publish (view). The engine is the ONLY holder of
         # store/gate; the agent reaches them only through these. The reply lands in
         # `cid`; the panel always publishes to the agent's OWN session (its tab).
-        ctx.memory = MemoryReader(s)
+        ctx.memory = MemoryReader()
         ctx.propose = Proposer(conversation_id=cid, author=agent_name(agent), action_id=action_id or None)
         ctx.view = ViewPublisher(agent.session)
         # an audit trail an agent may leave (e.g. what a brief dropped) — tagged by the agent,

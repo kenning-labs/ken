@@ -205,16 +205,15 @@ async def test_the_loop_stamp_follows_the_newest_report_by_insert_order(tmp_path
 
 
 async def test_until_floors_past_and_date_only_and_non_integers(tmp_path):
-    from ken.agents.assistant import Assistant, _parse_when
+    from ken.agents.assistant import _parse_when
     from ken.agents.base import Context, Proposal
     from ken.capabilities import MemoryReader, Proposer
     from ken.captures import Captures
     from ken.consent import gate
     await _setup(tmp_path)
     now = now_ms()
-    a = Assistant(llm=None)
     ctx = Context(conversation_id=bus.MAIN, now=now, message="")
-    ctx.memory = MemoryReader(a.slice); ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+    ctx.memory = MemoryReader(); ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
     cap = Captures(ctx, parse_when=_parse_when)
     r = await cap.log_event("offer expired", until="2020-01-01T09:00")
     assert r.outcome == "event" and "already passed" in r.text
@@ -234,14 +233,13 @@ async def test_until_floors_past_and_date_only_and_non_integers(tmp_path):
 
 
 async def test_a_task_id_names_exactly_one_task_where_the_text_is_ambiguous(tmp_path):
-    from ken.agents.assistant import Assistant, _parse_when
+    from ken.agents.assistant import _parse_when
     from ken.agents.base import Context
     from ken.capabilities import MemoryReader, Proposer
     from ken.captures import Captures
     await _setup(tmp_path)
-    a = Assistant(llm=None)
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="")
-    ctx.memory = MemoryReader(a.slice); ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+    ctx.memory = MemoryReader(); ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
     cap = Captures(ctx, parse_when=_parse_when)
     one, _ = await store.add_task("investigate pre order skips lines", Provenance.USER_INSTRUCTED)
     two, _ = await store.add_task("investigate pre order loses place", Provenance.USER_INSTRUCTED)

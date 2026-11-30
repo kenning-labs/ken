@@ -4,11 +4,9 @@ Stub agents on an every-minute cron exercise the whole loop end-to-end, in memor
 on a temp database. (An agent fetches its own data through tools; the loop only
 wakes it.)
 """
-import pytest
 
 from ken import db
 from ken.agents import Advice, Agent, OnMessage, OnSchedule, Proposal, Slice
-from ken.capabilities import ScopeError
 from ken.contracts import Evidence, Provenance
 from ken.conversation import bus
 from ken.engine import Engine
@@ -49,7 +47,7 @@ class GoalAgent(Agent):
 
 class ProbeAgent(Agent):
     """Captures the Context the engine hands it — so a test can assert the engine
-    actually injected the slice-scoped capabilities (memory/propose/view) itself,
+    actually injected the capabilities (memory/propose/view) itself,
     not just that a hand-built Context works."""
     triggers = [OnMessage()]
     slice = Slice(structured=["preferences"], tasks="open")
@@ -67,7 +65,7 @@ async def _setup(tmp_path):
     await db.init_db()
 
 
-async def test_engine_injects_slice_scoped_capabilities(tmp_path):
+async def test_engine_injects_the_capabilities(tmp_path):
     # the wiring itself — a regression (wrong slice, cid/session swap, a dropped
     # capability) would leave every hand-built-Context test green, so assert against
     # the REAL _assemble/run_agent. Expected slice/session/author are DERIVED from the
@@ -83,11 +81,8 @@ async def test_engine_injects_slice_scoped_capabilities(tmp_path):
     ctx = probe.seen
 
     assert ctx.memory is not None and ctx.propose is not None and ctx.view is not None
-    # memory is LIVE and scoped to the probe's declared slice
+    # memory is LIVE
     assert [t.text for t in await ctx.memory.open_tasks()] == ["live task"]
-    await ctx.memory.structured("preferences")             # granted -> no raise
-    with pytest.raises(ScopeError):
-        await ctx.memory.structured("facts")               # NOT in the slice -> loud
     # the proposer carries the reply conversation + the agent's own name
     assert ctx.propose._cid == "reply-tab"
     assert ctx.propose._author == type(probe).__name__

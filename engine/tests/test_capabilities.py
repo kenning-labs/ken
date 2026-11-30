@@ -1,17 +1,13 @@
-"""The injected capabilities — the engine's slice-scoped seam onto memory.
+"""The injected capabilities — the engine's seam onto memory.
 
-ctx.memory is READ-ONLY, always LIVE, and slice-scoped (out-of-scope RAISES, never a
-silent []). ctx.propose is the WRITE path through the gate (complete/reschedule are
+ctx.memory is READ-ONLY and always LIVE. ctx.propose is the WRITE path through the gate (complete/reschedule are
 fast-track but AUDITED). ctx.view publishes the standing panel. No network — a real
 temp DB, no LLM.
 """
 import json
 
-import pytest
-
 from ken import db
-from ken.agents.base import Slice
-from ken.capabilities import MemoryReader, Proposer, ScopeError, ViewPublisher
+from ken.capabilities import MemoryReader, Proposer, ViewPublisher
 from ken.contracts import Provenance
 from ken.memory import store
 
@@ -21,51 +17,14 @@ async def _setup(tmp_path):
     await db.init_db()
 
 
-# ── ctx.memory: live, slice-scoped, loud out-of-scope ────────────────────────
+# ── ctx.memory: live ─────────────────────────────────────────────────────────
 
 async def test_memory_open_tasks_is_live(tmp_path):
     await _setup(tmp_path)
-    mem = MemoryReader(Slice(tasks="open"))
+    mem = MemoryReader()
     assert await mem.open_tasks() == []                 # live: nothing yet
     await store.add_task("call mom", Provenance.AGENT_INFERRED)
     assert [t.text for t in await mem.open_tasks()] == ["call mom"]   # sees the new task NOW
-
-
-async def test_memory_structured_reads_a_granted_namespace(tmp_path):
-    await _setup(tmp_path)
-    await store.upsert_structured(
-        store.StructuredEntry(id="preferences.coffee", kind="preferences.coffee",
-                              subject="you", content="black", provenance=Provenance.USER_INSTRUCTED),
-        change_note="seed")
-    mem = MemoryReader(Slice(structured=["preferences"]))
-    got = await mem.structured("preferences")
-    assert [e.content for e in got] == ["black"]
-
-
-async def test_memory_out_of_scope_structured_raises(tmp_path):
-    await _setup(tmp_path)
-    mem = MemoryReader(Slice(structured=["preferences"]))   # facts NOT granted
-    with pytest.raises(ScopeError):
-        await mem.structured("facts")                       # loud, never a silent []
-
-
-async def test_memory_tasks_without_the_scope_raises(tmp_path):
-    await _setup(tmp_path)
-    mem = MemoryReader(Slice(structured=["preferences"]))    # no tasks grant
-    with pytest.raises(ScopeError):
-        await mem.open_tasks()
-    with pytest.raises(ScopeError):
-        await mem.find_tasks("x")
-
-
-async def test_memory_find_tasks_reaches_completed(tmp_path):
-    await _setup(tmp_path)
-    tid, _ = await store.add_task("book the dentist", Provenance.AGENT_INFERRED)
-    await store.complete_task(tid)                          # now done — gone from open_tasks
-    mem = MemoryReader(Slice(tasks="open"))
-    assert await mem.open_tasks() == []                     # the open view cannot see it
-    hits = await mem.find_tasks("dentist", include_done=True)
-    assert [t.text for t in hits] == ["book the dentist"] and hits[0].status == "done"
 
 
 async def _log_event(summary, at=1000):
@@ -77,29 +36,10 @@ async def _log_event(summary, at=1000):
 
 async def test_memory_recent_events_is_live(tmp_path):
     await _setup(tmp_path)
-    mem = MemoryReader(Slice(events="recent"))
+    mem = MemoryReader()
     assert await mem.recent_events() == []                   # live: nothing yet
     await _log_event("ran 10k")
     assert [e.summary for e in await mem.recent_events()] == ["ran 10k"]   # sees it NOW
-
-
-async def test_memory_find_events_searches_the_log(tmp_path):
-    await _setup(tmp_path)
-    await _log_event("had lunch with Sarah", at=1)
-    await _log_event("finished the report", at=2)
-    mem = MemoryReader(Slice(events="recent"))
-    hits = await mem.find_events("lunch")
-    assert [e.summary for e in hits] == ["had lunch with Sarah"]   # substring match
-    assert await mem.find_events("nothing here") == []             # honest empty
-
-
-async def test_memory_events_without_the_scope_raises(tmp_path):
-    await _setup(tmp_path)
-    mem = MemoryReader(Slice(tasks="open"))                  # no events grant
-    with pytest.raises(ScopeError):
-        await mem.recent_events()
-    with pytest.raises(ScopeError):
-        await mem.find_events("x")
 
 
 # ── ctx.propose: the write path through the gate, audited ────────────────────

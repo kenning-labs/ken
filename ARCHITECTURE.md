@@ -109,7 +109,9 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
   of a user's agents share one principal, `agents`, and so one budget, until KC2.
 - **Plain HTTP,** for a client with no MCP (a phone Shortcut, a script), with the same tokens:
   `POST /` (text in, Ken's reply out), `GET /today` (the deadline lanes), `GET /pending` (the open
-  cards).
+  cards). The owner's token alone also reaches `GET|POST /tokens`, `DELETE /tokens/<name>` (the
+  callers and their tokens, as `ken token`) and `POST /secret-check` (the secret filter, for a chat
+  outside the engine). They are not MCP tools: every OAuth app acts as the owner.
 - **Terminal:** `ken cards`, `ken decide`, `ken push` (the open cards to `push.url`),
   `ken status`, `ken activity`.
 

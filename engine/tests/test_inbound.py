@@ -29,6 +29,9 @@ from ken.util import new_id, now_ms
 async def _setup(tmp_path):
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
+    # the agent tokens these tests stand for: an `mcp:agent:<name>` channel is a configured agent
+    (tmp_path / "config.yaml").write_text(
+        "http:\n  agent_tokens: {codex: t1, commitments: t2, github: t3, daily: t4}\n")
 
 
 def _msg(text, *, anchor=None, session=bus.MAIN):

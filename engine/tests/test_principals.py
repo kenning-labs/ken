@@ -36,6 +36,19 @@ async def _call(srv, tool, args, rights):
         mcp_server._CALLER.reset(tok)
 
 
+# every right a principal can hold: the five base rights, and read/propose for each kind
+ALL_RIGHTS = set(principals.RIGHTS) | {f"{v}:{k}" for v in ("read", "propose") for k in principals.KINDS}
+
+
+def _grants(held: str, need: str) -> bool:
+    return principals.allowed(principals.Principal("x", frozenset({held})), need)
+
+
+def _just(need: str) -> set:
+    """The smallest rights that grant `need`: one kind for `…:any`, else the right itself."""
+    return {need.split(":")[0] + ":people"} if need.endswith(":any") else {need}
+
+
 @pytest.fixture
 def no_engine(monkeypatch):
     async def answered(kind, text, **kw):                 # a write is answered at once: no engine to wait for
@@ -46,7 +59,8 @@ def no_engine(monkeypatch):
 def test_every_tool_and_route_names_one_known_right():
     assert set(mcp_server.REQUIRES) == set(mcp_server.TOOL_NAMES)
     assert set(mcp_server.ROUTE_REQUIRES) == {"POST /", "GET /today", "GET /pending"}
-    assert set(mcp_server.REQUIRES.values()) | set(mcp_server.ROUTE_REQUIRES.values()) <= set(principals.RIGHTS)
+    for right in set(mcp_server.REQUIRES.values()) | set(mcp_server.ROUTE_REQUIRES.values()):
+        assert principals.valid_right(right) or right in ("read:any", "propose:any"), right
 
 
 async def test_each_tool_refuses_a_caller_without_its_right_and_serves_one_with_it(tmp_path, no_engine):
@@ -57,25 +71,25 @@ async def test_each_tool_refuses_a_caller_without_its_right_and_serves_one_with_
     for name, right in mcp_server.REQUIRES.items():
         schema = tools[name].input_schema or {}
         args = {k: _value(schema["properties"][k]) for k in schema.get("required", [])}
-        others = set(principals.RIGHTS) - {right}
+        others = {r for r in ALL_RIGHTS if not _grants(r, right)}      # every right that does not grant it
         refused = await _call(srv, name, args, others)
         assert mcp_server.FORBIDDEN.format(right).replace("`", "") in refused.replace("`", "").replace("\\", ""), (name, refused)
-        served = await _call(srv, name, args, {right})
+        served = await _call(srv, name, args, _just(right))
         assert "forbidden" not in served, (name, served)
 
 
 async def test_each_route_refuses_a_caller_without_its_right(tmp_path, no_engine):
     await _setup(tmp_path)
     tokens = {}
-    for right in principals.RIGHTS:
-        tokens[right], _ = await principals.add(right.replace("-", ""), [right])
+    for right in ALL_RIGHTS:
+        tokens[right], _ = await principals.add(right.replace(":", "-"), [right])
     app = mcp_server.http_app(None)                        # no config token: the stored tokens turn the gate on
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         for route, right in mcp_server.ROUTE_REQUIRES.items():
             method, path = route.split(" ")
             for held, token in tokens.items():
                 r = await c.request(method, path, headers={"authorization": f"Bearer {token}"}, content=b"hello")
-                assert (r.status_code == 403) == (held != right), (route, held, r.status_code, r.text)
+                assert (r.status_code == 403) == (not _grants(held, right)), (route, held, r.status_code, r.text)
         assert (await c.get("/today")).status_code == 401                         # no token at all
         assert (await c.get("/today", headers={"authorization": "Bearer nope"})).status_code == 401
 

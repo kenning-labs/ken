@@ -5,7 +5,7 @@ How Ken is put together, for someone about to change it. If you want to *use* Ke
 
 ## One idea
 
-Ken is a gated store for one owner's world: tasks, people, projects, assets, preferences, facts
+Ken is a gated store for one owner's world: commitments, people, projects, assets, preferences, facts
 and events, in one SQLite file (`~/.ken/ken.db`). The owner is a person or a company. Agents live
 outside Ken (Claude Code, Codex, Paperclip agents, a script on a schedule) and reach it only
 through MCP or HTTP. They read freely and propose writes. The gate and its judge decide what
@@ -32,7 +32,7 @@ flowchart LR
   `agent_inferred`, `world`) and the evidence behind it (`[{ref, source}]`).
 - **MCP and HTTP are the only front doors.**
 - **No built-in connectors.** Ken reads no mail, chat or calendar; agents bring what they read.
-- **Ken never acts on the outside world.** An approved action card edits a task in Ken, nothing
+- **Ken never acts on the outside world.** An approved action card edits a commitment in Ken, nothing
   more. Only the model calls and, if you turn it on, `ken push` of your open cards leave the machine.
 
 ## How a write lands
@@ -52,23 +52,23 @@ flowchart LR
    cards it raised. The MCP server waits for it. With the engine stopped, a write answers
    `queued` and applies when the engine starts.
 5. **A card** waits in `pending` until the owner answers it: `decide`, `ken decide`, or a tap in an
-   app. Only the owner's token can answer. Yes applies the write. A card for a task edit (done,
+   app. Only the owner's token can answer. Yes applies the write. A card for a commitment edit (done,
    drop, move, assign, link) is applied by the gate itself; any other action closes as failed,
    because nothing in Ken performs it. A `hydrate` batch skips the judge and raises one card for
    all its items. Every answer is kept as a `card_outcome` audit row; `events(answers=true)`
    reads them, and an agent sees only the answers to its own cards.
 
-## Tasks
+## Commitments
 
-A task has two times: `deadline` (by when; only a deadline can be overdue) and a slot (when the
-owner works on it; `schedule_task`). A slot the owner set by hand is held from agents. A task has
-an `owner` (empty = the owner of the world) and may wait on other tasks (`link_tasks`; cycles are
+A commitment has two times: `deadline` (by when; only a deadline can be overdue) and a slot (when the
+owner works on it; `schedule_task`). A slot the owner set by hand is held from agents. A commitment has
+an `owner` (empty = the owner of the world) and may wait on other commitments (`link_tasks`; cycles are
 refused). Every direct write takes an optional `at`; a write older than the record's last change
 returns `stale` and changes nothing.
 
-Reads put each open task in a **deadline lane**: `overdue` (past), `today`, `this week` (within
+Reads put each open commitment in a **deadline lane**: `overdue` (past), `today`, `this week` (within
 7 days), `someday` (later, or no deadline). A date-only deadline is due for its whole day.
-`tasks()` returns the lane with each task; `GET /today` returns the lanes as plain text:
+`tasks()` returns the lane with each commitment; `GET /today` returns the lanes as plain text:
 
 ```
 overdue:
@@ -83,8 +83,8 @@ someday:
 
 Once a minute the engine checks two jobs. Both only propose, through the gate:
 
-- **The maintainer** (`maintain.py`), once a day: a "done?" card for a task that was reported on
-  but is still open, a "drop it?" card for a task a week overdue with no report. A No is remembered.
+- **The maintainer** (`maintain.py`), once a day: a "done?" card for a commitment that was reported on
+  but is still open, a "drop it?" card for a commitment a week overdue with no report. A No is remembered.
 - **The Dreamer** (`dream.py`), once a night when `dreamer.enabled` is set: it reads the whole
   world with a reasoning model and leaves Inbox items (`inbox`): a question only the owner can
   answer, something worth a look, or a small fix that the owner applies or skips.

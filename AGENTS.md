@@ -6,7 +6,7 @@ If you are an agent that *uses* Ken, go to [the last section](#if-you-are-an-age
 ## What Ken is
 
 Ken is a context engine behind an MCP server. It keeps one owner's (a person's or a company's)
-tasks, people, projects, preferences and events in one SQLite file. AI apps and agents read that
+commitments, people, projects, preferences and events in one SQLite file. AI apps and agents read that
 context and propose writes through typed MCP tools. Every write goes through a consent gate: a
 judge checks it, and a write the judge is not sure of becomes a card that the owner answers.
 

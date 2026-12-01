@@ -997,7 +997,7 @@ TOOL_NAMES = frozenset({"tasks", "get_context", "who_is", "find", "add_task", "c
                         "inbox", "inbox_close", "inbox_apply", "inbox_chat"})
 
 
-_AT = "`at` = when this change HAPPENED (local ISO date or datetime), for a late report; a change older than the task's last change is refused as `stale` and nothing changes. Empty = now."
+_AT = "`at` = when this change HAPPENED (local ISO date or datetime), for a late report; a change older than the commitment's last change is refused as `stale` and nothing changes. Empty = now."
 
 
 def _version() -> str:
@@ -1056,15 +1056,15 @@ def build_server():
             open_world_hint=False))                         # Ken reads and writes its own store only
 
     @tool(name="tasks", description=(
-        "The place to look for anything due or open: the user's open tasks with their CURRENT "
+        "The place to look for anything due or open: the user's open commitments with their CURRENT "
         "deadlines (a finished task: find). Each row: (id, text, lane, deadline, slot {start, minutes, by: 'user' when the user set it by hand} when set, missed: true "
-        "inside a slot from today that ended with the task open, missed_slot = the start of such a slot "
+        "inside a slot from today that ended with the commitment open, missed_slot = the start of such a slot "
         "from an earlier day, age, project, evidence [{ref, source}] "
         "= where each came from), today_slots = ids slotted today by start, done_slots = today's slotted "
-        "tasks already done (full rows), and how many questions wait "
+        "commitments already done (full rows), and how many questions wait "
         "for them. Lanes follow the deadline. "
         "`filter` narrows by lane (overdue, today, this week, someday) or a substring of the text or the project. "
-        "Each row has `owner` (null = the user) and, when it waits on other tasks, `depends_on` [{id, text, status}] "
+        "Each row has `owner` (null = the user) and, when it waits on other commitments, `depends_on` [{id, text, status}] "
         "and `blocked` (true while one is open). `status`: open (default) | done | dropped | all — closed rows "
         "carry status, completed, drop_reason. `since`: a local ISO date; closed rows only from then on "
         "(status=done since=<two weeks ago> = what got done lately)."))
@@ -1100,31 +1100,31 @@ def build_server():
     @tool(name="world", description=(
         "The whole map of what Ken knows, as one list: every person, project and asset with its current "
         "notes, its links and its open "
-        "tasks (counts: open, late): the tasks on a project, and the tasks that name a person; plus "
+        "commitments (counts: open, late): the commitments on a project, and the commitments that name a person; plus "
         "`preferences` (name, note): the user's standing rules, to respect when you plan. "
         "Read-only. Use who_is(name) for one entity in full."))
     async def world_tool() -> str:
         return await world()
 
     @tool(name="find", description=(
-        "A word search for something specific in tasks (open and done), events, people, projects, "
+        "A word search for something specific in commitments (open and done), events, people, projects, "
         "preferences: a hit holds at least one query word, best matches first. `beliefs` and open "
-        "tasks are the CURRENT state; `events` are dated history, newest first — when they disagree, "
+        "commitments are the CURRENT state; `events` are dated history, newest first — when they disagree, "
         "the belief is current. If it finds nothing, look in tasks() or world() before concluding "
         "Ken does not know."))
     async def find_tool(query: str) -> str:
         return await find(query)
 
     @tool(name="add_task", description=(
-        "Add a task. `deadline` = by when it must be done, a local ISO 8601 date or datetime, ONLY "
+        "Add a commitment. `deadline` = by when it must be done, a local ISO 8601 date or datetime, ONLY "
         "when one is known; a date alone means by that day. It is not a working time: set when the "
         "user works on it with schedule_task. `project` = the name of the user's project it belongs to "
-        "(see world()), when you know it; an unknown name leaves the task on no project. `ref` = a "
-        "permalink to the message or page this comes from; it becomes the task's evidence. "
+        "(see world()), when you know it; an unknown name leaves the commitment on no project. `ref` = a "
+        "permalink to the message or page this comes from; it becomes the commitment's evidence. "
         "`provenance`: 'user' when you relay the user's own instruction, else 'agent'. `owner` = who does it: "
         "a person's name, empty = the user (an unknown name is kept as given). Only a commitment the user "
         "made or accepted — not a wish or idea, small talk, a suggestion they declined, or advice and "
-        "how-to steps from a chat. When unsure, it is not a task. `when` is the old name of `deadline`: leave it empty. " + _AT))
+        "how-to steps from a chat. When unsure, it is not a commitment. `when` is the old name of `deadline`: leave it empty. " + _AT))
     async def add_task_tool(text: str, deadline: str = "", source: str = "", provenance: str = "agent", ref: str = "",
                             project: str = "", when: str = "", owner: str = "", at: str = "") -> str:
         # ponytail: `when` = deprecated alias of `deadline`; drop it once live agents send `deadline`
@@ -1133,7 +1133,7 @@ def build_server():
                            source=source, provenance=provenance, ref=ref)
 
     @tool(name="complete_task", description=(
-        "Mark an open task done. Pass `task_id` (the id from `tasks`) when you have it: it is exact. "
+        "Mark an open commitment done. Pass `task_id` (the id from `tasks`) when you have it: it is exact. "
         "Else `task` = its text (or a distinctive part). " + _AT))
     async def complete_task_tool(task: str = "", source: str = "", provenance: str = "agent", ref: str = "",
                                  task_id: str = "", at: str = "") -> str:
@@ -1141,7 +1141,7 @@ def build_server():
                            provenance=provenance, ref=ref)
 
     @tool(name="discard_task", description=(
-        "Close an open task that was NOT done: cancelled, no longer needed, a duplicate, a mistake. It "
+        "Close an open commitment that was NOT done: cancelled, no longer needed, a duplicate, a mistake. It "
         "closes as `dropped` with the reason, so history and done counts stay true. Never use "
         "complete_task for this. Pass `task_id` (the id from `tasks`) when you have it, else `task` = its text. " + _AT))
     async def discard_task_tool(task: str = "", reason: str = "", source: str = "", provenance: str = "agent",
@@ -1150,7 +1150,7 @@ def build_server():
                            provenance=provenance, ref=ref)
 
     @tool(name="reschedule_task", description=(
-        "Move an open task's deadline (by when) to a new local ISO 8601 date or datetime; a date alone "
+        "Move an open commitment's deadline (by when) to a new local ISO 8601 date or datetime; a date alone "
         "means by that day. Pass `task_id` (the id from `tasks`) when you have it, else `task` = its "
         "text. To set when the user works on it, use schedule_task. " + _AT))
     async def reschedule_task_tool(task: str = "", deadline: str = "", source: str = "", provenance: str = "agent",
@@ -1168,7 +1168,7 @@ def build_server():
                            source=source, provenance=provenance, ref=ref)
 
     @tool(name="link_tasks", description=(
-        "Say an open task waits on another: `task` (or `task_id`) waits on `depends_on` (an id or a text). "
+        "Say an open commitment waits on another: `task` (or `task_id`) waits on `depends_on` (an id or a text). "
         "It reads as blocked until that one is closed. `remove`: true drops the dependency. A cycle is "
         "refused (outcome `cycle`). " + _AT))
     async def link_tasks_tool(task: str = "", depends_on: str = "", task_id: str = "", remove: bool = False,
@@ -1180,7 +1180,7 @@ def build_server():
         "Set when the user works on an open task: `start` = a local ISO 8601 datetime, `minutes` = how "
         "long (required, a whole number 1..1440; there is no default). An empty `start` clears the slot. "
         "Slots may overlap. A slot is planning, not world knowledge: it is applied at once for any "
-        "caller, no card. It never changes the deadline; a slot that ends with the task open is "
+        "caller, no card. It never changes the deadline; a slot that ends with the commitment open is "
         "reported as missed (today) or missed_slot (an earlier day). A slot the user set by hand (slot.by = "
         "\"user\") is held until it ends: only provenance \"user\" moves or clears it; any other write gets "
         "outcome slot_held and changes nothing. Pass `task_id` when you have it, else `task` = its text. " + _AT))
@@ -1270,8 +1270,8 @@ def build_server():
     @tool(name="inbox", description=(
         "The Dreamer's Inbox: what its nightly read of Ken found. kind ask = needs the user's decision "
         "(quick = answers it suggests, the first its recommendation); kind look = worth knowing, no decision. "
-        "Each item cites its evidence, with task ids you can act on. `status`: open (default) | closed (with the outcome) | all. "
-        "`readable`: true puts task names in place of ids and dates in plain words, and gives each fix (tidy) its "
+        "Each item cites its evidence, with commitment ids you can act on. `status`: open (default) | closed (with the outcome) | all. "
+        "`readable`: true puts commitment names in place of ids and dates in plain words, and gives each fix (tidy) its "
         "`show` (question, button labels, receipt), for a page that shows the items as they are. Show an open "
         "item to the user, then record their answer with inbox_close."))
     async def inbox_tool(status: str = "open", readable: bool = False) -> str:
@@ -1281,7 +1281,7 @@ def build_server():
 
     @tool(name="inbox_chat", description=(
         "Talk with the Dreamer about one open Inbox item: a quick answer the user tapped, or their own words. "
-        "The Dreamer answers and carries out what the user asks (move, close, drop, add or book tasks), then "
+        "The Dreamer answers and carries out what the user asks (move, close, drop, add or book commitments), then "
         "closes the item when the talk reaches a decision. Returns the reply, whether the item closed, what was "
         "done, and the item with its whole thread. The user's token only."))
     async def inbox_chat_tool(item_id: str, text: str) -> str:
@@ -1299,7 +1299,7 @@ def build_server():
     @tool(name="inbox_close", description=(
         "Close one Inbox item with the user's answer: a quick answer they picked, or their own words. The "
         "Dreamer reads it the next night and never asks the same again. Carry out the answer with the other "
-        "tools first (move, close or add tasks), then close the item. The user's token only."))
+        "tools first (move, close or add commitments), then close the item. The user's token only."))
     async def inbox_close_tool(item_id: str, outcome: str) -> str:
         from . import dream
         if _caller().startswith("mcp:agent"):

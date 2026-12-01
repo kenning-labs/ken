@@ -6,7 +6,7 @@
 <p align="center">
   <b>A memory card for your AI.</b> Plug it into Claude once, and ChatGPT knows it too.<br><br>
   Under the hood, Ken is an open-source MCP server that keeps the current state of your life: one linked record of
-  your tasks, people, projects and preferences, shared by every AI app you use. Not what was said,
+  your commitments, people, projects and preferences, shared by every AI app you use. Not what was said,
   but what is true now. We call that record "your world".
   One SQLite file, Python, alpha. Run it yourself, or let us run it for you.
 </p>
@@ -52,7 +52,7 @@ month, full refund for 30 days.<br><br>
 ## What your agent receives
 
 Over a few chats you told Claude about the kitchen renovation; on Monday, that the plumber sent a quote. On Tuesday, you ask any agent, in any app, to
-work on *"approve the quote from Tomas for the kitchen renovation"*. The task names only Tomas and
+work on *"approve the quote from Tomas for the kitchen renovation"*. The commitment names only Tomas and
 the renovation. Ken adds the rest through the links (trimmed):
 
 ```json
@@ -86,7 +86,7 @@ that happened. You typed none of it into this chat. Each item also carries the e
 |---|---|---|
 | **What it keeps** | notes from past chats | the current state: open, done, who owns what, what waits on what |
 | **Old facts** | can sit next to new ones | replaced; a judge catches duplicates and contradictions |
-| **Structure** | flat notes | people, projects, documents (`asset` records) and tasks, linked |
+| **Structure** | flat notes | people, projects, documents (`asset` records) and commitments, linked |
 | **Who decides** | the app saves what it wants | a judge checks every write; you decide the unsure ones |
 | **Which apps** | that one app | every MCP app reads and writes the same world |
 | **Where** | the vendor's cloud | one SQLite file on your machine; write text goes to the model you choose |
@@ -107,7 +107,7 @@ saves its own guess rather than your words, or when the write comes from an agen
   changes your world in Ken, nothing outside it. (`ken push`, if you turn it on, sends you your
   own open cards.)
 
-Tasks show in four deadline lanes: overdue, today, this week, someday.
+Commitments show in four deadline lanes: overdue, today, this week, someday.
 
 ## Get started
 
@@ -252,7 +252,7 @@ An app that cannot send a header can use `https://<your-host>/t/<token>/mcp`. Th
 only lock, so treat the URL like a password. Ken refuses to listen beyond localhost without a token.
 
 A client with no MCP (a phone Shortcut, a script) can use plain HTTP with the same token:
-`POST /` sends text and returns Ken's reply, `GET /today` returns your open tasks in their deadline
+`POST /` sends text and returns Ken's reply, `GET /today` returns your open commitments in their deadline
 lanes, and `GET /pending` returns the open cards.
 
 </details>
@@ -297,10 +297,10 @@ cron or launchd. Nothing waiting means nothing sent. Try it with `ken push --dry
 
 | Tool | What it does |
 |---|---|
-| `tasks`, `get_context` | open (or closed) tasks, each in a deadline lane (overdue, today, this week, someday); everything that matters for one task, with the evidence for each item |
+| `tasks`, `get_context` | open (or closed) commitments, each in a deadline lane (overdue, today, this week, someday); everything that matters for one commitment, with the evidence for each item |
 | `who_is`, `find`, `world`, `events` | one person or project, a search, your whole world, what happened in a date range (with `answers=true`, also your yes/no on cards; an agent sees only the answers to its own cards) |
-| `add_task`, `complete_task`, `discard_task`, `reschedule_task`, `schedule_task` | task writes |
-| `assign_task`, `link_tasks` | who does a task; which task waits on which |
+| `add_task`, `complete_task`, `discard_task`, `reschedule_task`, `schedule_task` | commitment writes |
+| `assign_task`, `link_tasks` | who does a commitment; which commitment waits on which |
 | `log_event`, `remember`, `forget` | events, people, projects, preferences, facts |
 | `tell`, `chat_history` | a free-text report, which Ken turns into the right writes; one client's earlier `tell` messages and Ken's replies |
 | `hydrate` | day zero: build your world in batches you confirm |
@@ -375,10 +375,10 @@ https://api.kenninglabs.com/mcp
 </details>
 
 <details>
-<summary><b>Tasks, if you want them.</b> Ken is not a to-do app, and you keep your calendar</summary>
+<summary><b>Commitments, if you want them.</b> Ken is not a to-do app, and you keep your calendar</summary>
 
 When you tell an AI app "I need to review Nina's mockups by Thursday", Ken keeps that too, so the
-next app knows what is open. Ken Cloud lists those tasks by deadline: overdue, today, this week,
+next app knows what is open. Ken Cloud lists those commitments by deadline: overdue, today, this week,
 someday. Use it, or ignore it: nothing in Ken depends on it, and Ken does not replace your calendar
 or your to-do list.
 
@@ -493,7 +493,7 @@ holds.
 
 mem0 (OpenMemory) and Zep (Graphiti) also serve memory over MCP. mem0 updates and deletes facts as
 they change; Graphiti keeps typed, time-aware facts in a graph. Ken differs in three ways: it tracks
-task state (owner, status, deadline, what a task waits on), it holds uncertain and agent-token writes
+commitment state (owner, status, deadline, what a commitment waits on), it holds uncertain and agent-token writes
 for your approval, and it is one SQLite file with no vector store.
 
 </details>
@@ -501,7 +501,7 @@ for your approval, and it is one SQLite file with no vector store.
 <details>
 <summary><b>Why no embeddings or vector database?</b></summary>
 
-Ken looks things up by the names and links you confirmed: the task names Tomas, Tomas works on the
+Ken looks things up by the names and links you confirmed: the commitment names Tomas, Tomas works on the
 kitchen renovation, the floor plan belongs to it. That is exact and explainable, and it fits in one
 SQLite file. The trade-off: a lookup by name misses a synonym ("the plumber" does not find Tomas
 unless a note says so). The agent that calls Ken usually knows the name.

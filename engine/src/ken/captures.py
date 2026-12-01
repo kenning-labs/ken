@@ -122,6 +122,15 @@ class Captures:
         self.provenance = provenance
         self._parse_when = parse_when
 
+    def _may(self, kind: str | None) -> CaptureResult | None:
+        """None when the caller may propose this kind (None = every kind, a batch); else the refusal.
+        Ken's own passes (no principal) may propose anything."""
+        from .principals import allowed
+        p = getattr(self.ctx, "principal", None)
+        if p is None or allowed(p, f"propose:{kind}" if kind else "propose"):
+            return None
+        return CaptureResult(f"this caller may not propose {kind or 'every kind'}", "forbidden")
+
     def _prov(self, default: Provenance) -> Provenance:
         return self.provenance or default
 
@@ -228,6 +237,8 @@ class Captures:
     # client sends `deadline` (kip's own tool schema and older clients).
     async def add_task(self, text: str, deadline: str = "", project: str = "", when: str = "",
                        owner: str = "", at: str = "") -> CaptureResult:
+        if no := self._may("tasks"):
+            return no
         # the text carries no deadline phrase: the date lives in the field. An explicit deadline
         # wins; a phrase in the text fills an empty one, resolved from when the message was said.
         at_ms, bad = _parse_at(at)
@@ -319,6 +330,8 @@ class Captures:
         return (None, bad) if bad else (at_ms, await self._stale(task, at_ms))
 
     async def complete_task(self, task: str, at: str = "") -> CaptureResult:
+        if no := self._may("tasks"):
+            return no
         at_ms, stop = await self._guard(task, at)
         if stop:
             return stop
@@ -333,6 +346,8 @@ class Captures:
         return CaptureResult("marked done" if out == "completed" else "already gone", out)
 
     async def discard_task(self, task: str, reason: str = "", at: str = "") -> CaptureResult:
+        if no := self._may("tasks"):
+            return no
         at_ms, stop = await self._guard(task, at)
         if stop:
             return stop
@@ -347,6 +362,8 @@ class Captures:
         return CaptureResult("discarded, not counted as done" if out == "discarded" else "already gone", out)
 
     async def reschedule_task(self, task: str, deadline: str = "", when: str = "", at: str = "") -> CaptureResult:
+        if no := self._may("tasks"):
+            return no
         at_ms, stop = await self._guard(task, at)
         if stop:
             return stop
@@ -372,6 +389,8 @@ class Captures:
         empty start clears it. A planning act: applied at once, no card. No default duration:
         minutes is always given. A slot the user set by hand is held: until it ends, only the
         user moves or clears it (an agent's write is refused with slot_held)."""
+        if no := self._may("tasks"):
+            return no
         _, stop = await self._guard(task, at)
         if stop:
             return stop
@@ -402,6 +421,8 @@ class Captures:
 
     async def assign_task(self, task: str, owner: str = "", at: str = "") -> CaptureResult:
         """Hand an open task to a person (or back to the user: empty or 'me')."""
+        if no := self._may("tasks"):
+            return no
         at_ms, stop = await self._guard(task, at)
         if stop:
             return stop
@@ -434,6 +455,8 @@ class Captures:
 
     async def link_tasks(self, task: str, depends_on: str = "", remove: bool = False, at: str = "") -> CaptureResult:
         """`task` waits on `depends_on` (both an id or a text); `remove` drops that dependency."""
+        if no := self._may("tasks"):
+            return no
         _, stop = await self._guard(task, at)
         if stop:
             return stop
@@ -472,6 +495,8 @@ class Captures:
         """`until` = when this stops mattering (local ISO 8601): after it the event is hidden
         from context and search, never deleted. A date-only `until` means the END of that
         day. An unreadable or already-past `until` is dropped and said, never silently."""
+        if no := self._may("events"):
+            return no
         said, bad = _parse_at(at)                           # `at` = when it was reported; `when` = when it happened
         if bad:
             return bad
@@ -537,6 +562,8 @@ class Captures:
         ns = _NS.get(str(kind).lower().strip())
         if ns is None:
             return CaptureResult(f"unknown kind {kind!r}: use {_KINDS}", "invalid")
+        if no := self._may(ns):
+            return no
         kind_id = f"{ns}.{slug(name)}"
         had = next((e for e in await store.get_structured(ns + ".") if e.kind == kind_id), None)
         at_ms, bad = _parse_at(at)
@@ -571,6 +598,8 @@ class Captures:
         ns = _NS.get(str(kind).lower().strip())
         if ns is None:
             return CaptureResult(f"unknown kind {kind!r}: use preference, fact, person or project", "invalid")
+        if no := self._may(ns):
+            return no
         at_ms, bad = _parse_at(at)
         if bad:
             return bad
@@ -590,6 +619,8 @@ class Captures:
         namespace has nothing to collapse onto, so it skips the judge and joins ONE batch
         card (keep, edit or drop per item on decide). An item bound for a namespace that
         already holds records is judged one by one, exactly like `remember`."""
+        if no := self._may(None):                  # a batch of every kind
+            return no
         if not isinstance(items, list) or not items:
             return CaptureResult("hydrate needs a list of {kind, name, note} items", "invalid")
         if len(items) > BATCH:

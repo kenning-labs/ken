@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Read and write scopes by kind: `read:<kind>` and `propose:<kind>` for tasks, events, people,
+  projects, assets, preferences and facts (`ken token add coder --rights read:tasks,propose:tasks`).
+  Reads filter row by row (`tasks`, `get_context`, `who_is`, `world`, `find`, `events`, `GET /today`);
+  `chat_history`, `inbox` and `hydrate` need every kind (`read`). The engine checks `propose:<kind>`
+  for each write, typed or from `tell`. A caller that cannot read every kind gets only the outcome
+  and the card ids from a write, never Ken's text. Reads by callers other than the owner are logged
+  in `read_log` for 90 days. The owner and the agent tokens in config keep every kind.
+  **Breaking:** an action from a caller Ken does not know (no config token, no principal) can no
+  longer write; before, it wrote as `world`.
 - Callers are principals with rights: `read`, `propose`, `decide`, `inbox`, `as-owner`. Every MCP
   tool and plain-HTTP route needs one right, and one check (`principals.allowed()`) denies by
   default. `ken token add NAME --rights …`, `ken token list` and `ken token revoke NAME` make and

@@ -141,6 +141,7 @@ class Engine:
         ctx.propose = Proposer(conversation_id=cid, author="kip", action_id=action.id)   # "kip": the engine's author tag
         ctx.task_id = str((action.meta or {}).get("task_id") or "")
         ctx.provenance = _provenance_of(action, p)
+        ctx.principal = p or principals.NOBODY
         cap = Captures(ctx, judge=self.judge, message=ctx.message,
                        evidence=[Evidence(ref=str((action.meta or {}).get("ref") or action.id), source=source)],
                        provenance=ctx.provenance, parse_when=parse_when)
@@ -191,6 +192,7 @@ class Engine:
         cid, meta = action.conversation_id, action.meta or {}
         p = await principals.of_action(action)
         ctx = await kip_context(cid, action.text or "", action.id)
+        ctx.principal = p or principals.NOBODY
         ctx.task_id, ctx.provenance, ctx.action_id = str(meta.get("task_id") or ""), _provenance_of(action, p), action.id
         ctx.source = str(meta.get("source") or action.channel or "")
         ctx.ref, ctx.said_at = str(meta.get("ref") or ""), _said_at(action)

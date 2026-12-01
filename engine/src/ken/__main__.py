@@ -10,6 +10,7 @@
   ken cards           the open consent cards
   ken push            send the open cards to push.url (run it from a 09:00 scheduler)
   ken decide ID yes|no [--edited …]   answer one card (the same tap any client makes)
+  ken token add NAME --rights read,propose | list | revoke NAME [--token ID]   callers and their tokens
   ken maintain        run the maintainer pass now
   ken dream           run the Dreamer's night now (needs a model)
   ken eval            the card scoreboard: approve rate per author + card type, and ignored cards
@@ -188,6 +189,39 @@ def _cmd_decide(card_id: str, answer: str, edited: str) -> None:
         out = json.loads(await decide(card_id, answer == "yes", edited=edited or ""))
         print(f"{out['outcome']}" + (f" — {out['text']}" if out.get("text") else ""))
     asyncio.run(_go())
+
+
+def _cmd_token(action: str, name: str, rights: str, token_id: str) -> int:
+    """`ken token` — the callers made here and their tokens (principals.py). A token is shown once and
+    stored as its sha256. The owner token and the agent tokens in config.yaml are not listed here."""
+    from . import principals
+
+    async def _go() -> int:
+        await db.init_db()
+        if action == "list":
+            rows = await principals.listing()
+            for r in rows:
+                live = [t["id"] for t in r["tokens"] if not t["revoked"]]
+                print(f"{r['id']:<20} {','.join(r['rights']):<36} "
+                      + ("revoked" if r["revoked"] else f"tokens: {', '.join(live) or 'none'}"))
+            if not rows:
+                print("no principals yet: ken token add NAME --rights read,propose")
+            return 0
+        if not name:
+            print("ken token: give a NAME")
+            return 2
+        if action == "add":
+            try:
+                token, tid = await principals.add(name, [r.strip() for r in rights.split(",") if r.strip()] or None)
+            except ValueError as exc:
+                print(f"ken token: {exc}")
+                return 2
+            print(f"token for {name} (id {tid}), shown once — store it now:\n{token}")
+            return 0
+        ok = await principals.revoke(name, token_id)
+        print(f"revoked {name}" + (f" token {token_id}" if token_id else "") if ok else "nothing to revoke")
+        return 0 if ok else 1
+    return asyncio.run(_go())
 
 
 def _cmd_activity() -> None:
@@ -643,6 +677,13 @@ def build_parser() -> argparse.ArgumentParser:
     oncep = sub.add_parser("tick-once", help="run exactly one tick, then exit")
     oncep.add_argument("--db", help="database path (default ~/.ken/ken.db)")
 
+    tokenp = sub.add_parser("token", help="callers and their tokens: add, list, revoke")
+    tokenp.add_argument("action", choices=["add", "list", "revoke"])
+    tokenp.add_argument("name", nargs="?", default="")
+    tokenp.add_argument("--rights", default="", help="for add: read,propose,decide,inbox,as-owner")
+    tokenp.add_argument("--token", default="", help="for revoke: one token's short id (else the whole principal)")
+    tokenp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
+
     cardsp = sub.add_parser("cards", help="the open consent cards")
     cardsp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
 
@@ -680,6 +721,9 @@ def main() -> None:
 
     if getattr(args, "db", None):
         db.configure(args.db)
+
+    if args.cmd == "token":
+        raise SystemExit(_cmd_token(args.action, args.name, args.rights, args.token))
 
     if args.cmd == "cards":
         _cmd_cards()

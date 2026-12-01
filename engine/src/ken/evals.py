@@ -108,6 +108,7 @@ async def run_reconcile(path: Path | None = None, *, llm=None, judge=None, verbo
         llm, judge = eng.llm, eng.judge
     from .agents.assistant import reconcile
     from .engine import _provenance_of, kip_context
+    from .principals import OWNER
     results: list[CaseResult] = []
     for case in cases:
         with tempfile.TemporaryDirectory() as tmp:
@@ -122,7 +123,7 @@ async def run_reconcile(path: Path | None = None, *, llm=None, judge=None, verbo
             # default = the user's own machine (stdio), asking as an agent → AGENT_INFERRED
             fake = type("A", (), {"meta": {"provenance": case.get("provenance", "agent")},
                                   "channel": "mcp:agent:eval" if case.get("channel") == "agent" else "mcp:user"})()
-            ctx.provenance = _provenance_of(fake)
+            ctx.provenance = _provenance_of(fake, None if case.get("channel") == "agent" else OWNER)
             try:
                 adv = await reconcile(ctx, llm=llm, judge=judge)
                 result = list((getattr(adv, "body", None) or {}).get("result") or [])

@@ -184,8 +184,9 @@ until you say yes.
 </p>
 
 **Connecting an agent.** Any MCP client works: Claude Code, Codex, a script on a schedule. Give each
-agent its own token under `http.agent_tokens`, and every write from it becomes a card for you. Only
-your own token can answer a card.
+agent its own token, with only the rights it needs: `ken token add coder --rights read,propose`
+(or an entry under `http.agent_tokens`). Every write from it becomes a card for you. Only a token
+with the `decide` right (yours) can answer a card.
 
 <details>
 <summary><b>When Ken calls a model,</b> and what changes without an OpenAI key</summary>

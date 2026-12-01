@@ -89,9 +89,12 @@ def plain_dates(text: str, year: int | None = None) -> str:
 
 
 def owner_label(owner: str | None) -> str | None:
-    """A task's owner as shown: None = the user; a person record by its title; else the name as given."""
+    """A task's owner as shown: None = the user; a person record by its title; a principal (a caller
+    that executes it) by its id; else the name as given."""
     if not owner:
         return None
+    if owner.startswith("principal:"):
+        return owner[len("principal:"):]
     return title_of(owner) if owner.startswith("people.") else owner
 
 

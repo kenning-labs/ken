@@ -92,7 +92,10 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
 ## The front doors
 
 - **MCP:** `ken-mcp` over stdio, or `ken-mcp --http` at `/mcp`. HTTP needs a Bearer token:
-  `http.token` is the owner, each `http.agent_tokens` entry is one agent. A client that cannot
+  `http.token` is the owner, each `http.agent_tokens` entry is one agent, and `ken token add` makes
+  a caller (a principal) with its own token and rights (`read`, `propose`, `decide`, `inbox`,
+  `as-owner`). Every tool and route needs one right; `principals.allowed()` checks it and denies by
+  default. A client that cannot
   send a header puts the owner's token in the path (`/t/<token>/mcp`).
 - **Plain HTTP,** for a client with no MCP (a phone Shortcut, a script), with the same tokens:
   `POST /` (text in, Ken's reply out), `GET /today` (the deadline lanes), `GET /pending` (the open
@@ -110,6 +113,7 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
 | `agents/base.py` | The `Context` a turn reads and the `Advice` it returns. |
 | `captures.py` | The typed writes and `hydrate`. Each proposes through the gate and returns the true outcome. |
 | `consent/` | The gate (the only applier, and the cards) and the judge. |
+| `principals.py` | The callers (principals), their rights and stored tokens (sha256 only), and `allowed()`, the one authority check. |
 | `capabilities.py` | The live read and write handles (`ctx.memory`, `ctx.propose`), so `reconcile()` never imports the store or the gate. |
 | `memory/store.py`, `db.py` | The store and the schema. Records link in one `links` table with a closed set of relations; `get_context` follows one hop in both directions. |
 | `conversation/bus.py` | The `inbox` and `outbox` tables between the MCP server and the engine. |

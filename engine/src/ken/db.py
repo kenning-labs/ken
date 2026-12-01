@@ -148,6 +148,21 @@ CREATE TABLE IF NOT EXISTS pending (
 -- at most one open ask per (conversation, target): the dedup / supersede lookup
 CREATE INDEX IF NOT EXISTS idx_pending_target ON pending(conversation_id, kind);
 
+-- the callers made with `ken token add` (principals.py) and their tokens, as sha256 only. The
+-- owner and the agent tokens in config are never stored here.
+CREATE TABLE IF NOT EXISTS principals (
+  id          TEXT PRIMARY KEY,
+  rights      TEXT NOT NULL,                   -- json: ["read", "propose", ...]
+  created_at  INTEGER NOT NULL,
+  revoked_at  INTEGER
+);
+CREATE TABLE IF NOT EXISTS tokens (
+  hash        TEXT PRIMARY KEY,                -- sha256 of the token
+  principal   TEXT NOT NULL,
+  created_at  INTEGER NOT NULL,
+  revoked_at  INTEGER
+);
+
 -- key/value: connector cursors, migration flags
 CREATE TABLE IF NOT EXISTS kv (
   key         TEXT PRIMARY KEY,
@@ -329,6 +344,7 @@ async def init_db() -> None:
         # carried to a re-asked card, never moved by a second caller. The privacy key of events(answers).
         await _add_column(conn, "pending", "raised_by", "TEXT")
         await _add_column(conn, "inbox", "meta", "TEXT")          # json: task_id / provenance / source
+        await _add_column(conn, "inbox", "principal", "TEXT")     # who sent it (principals.py); NULL on old rows
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_inbox_id ON inbox(id)")            # raise-time channel lookup
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_kind_at ON audit(kind, at)")  # card answers in a window
         # cards open across the upgrade: their raiser from the action that raised them (best effort,

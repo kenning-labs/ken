@@ -33,7 +33,7 @@ async def test_stale_task_gets_one_drop_card_and_kip_drops_it(tmp_path):
     assert card.body["subject"] == "start the birdhouse build" and "14 days overdue" in card.body["note"]
     # a Yes: kip drops it — closed as dropped, not counted as done
     eng = Engine()
-    await eng._dispatch_token(type("A", (), {"token": f"approve:{card.id}", "text": "", "channel": "tui",
+    await eng._dispatch_token(type("A", (), {"token": f"approve:{card.id}", "text": "", "channel": "cli:local",
                                             "conversation_id": bus.MAIN, "id": "a"})())
     assert old_id not in {t.id for t in await store.open_tasks()}
     assert (await store.task_by_id(old_id)).status == "dropped"
@@ -83,7 +83,7 @@ async def test_engine_tick_runs_the_maintainer_and_survives_its_failure(tmp_path
 
 
 def _tap(eng, card_id):
-    return eng._dispatch_token(type("A", (), {"token": f"approve:{card_id}", "text": "", "channel": "tui",
+    return eng._dispatch_token(type("A", (), {"token": f"approve:{card_id}", "text": "", "channel": "cli:local",
                                              "conversation_id": bus.MAIN, "id": "a"})())
 
 

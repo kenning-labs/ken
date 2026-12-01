@@ -1,0 +1,161 @@
+"""Principals and the one authority check: every tool and every plain-HTTP route needs one right,
+`allowed()` denies by default, old config tokens keep their rights, and a card answer records who
+decided."""
+import json
+
+import httpx
+import pytest
+
+from ken import db, mcp_server, principals
+from ken.consent import gate
+from ken.contracts import Action, ActionKind, Proposal, Provenance
+from ken.conversation import bus
+from ken.engine import Engine
+from ken.memory import store
+from ken.util import new_id, now_ms
+
+
+async def _setup(tmp_path, config: str = ""):
+    db.configure(str(tmp_path / "ken.db"))
+    await db.init_db()
+    if config:
+        (tmp_path / "config.yaml").write_text(config)
+
+
+def _value(spec: dict):
+    return {"string": "x", "boolean": True, "integer": 1, "number": 1, "array": [], "object": {}}.get(spec.get("type"), "x")
+
+
+async def _call(srv, tool, args, rights):
+    p = principals.Principal("t", frozenset(rights))
+    tok, ptok = mcp_server._CALLER.set(p.channel), mcp_server._PRINCIPAL.set(p)
+    try:
+        return json.dumps(await srv.call_tool(tool, args), default=str)
+    finally:
+        mcp_server._PRINCIPAL.reset(ptok)
+        mcp_server._CALLER.reset(tok)
+
+
+@pytest.fixture
+def no_engine(monkeypatch):
+    async def answered(kind, text, **kw):                 # a write is answered at once: no engine to wait for
+        return {"text": "ok", "outcome": "ok", "cards": [], "result": []}
+    monkeypatch.setattr(mcp_server, "_post", answered)
+
+
+def test_every_tool_and_route_names_one_known_right():
+    assert set(mcp_server.REQUIRES) == set(mcp_server.TOOL_NAMES)
+    assert set(mcp_server.ROUTE_REQUIRES) == {"POST /", "GET /today", "GET /pending"}
+    assert set(mcp_server.REQUIRES.values()) | set(mcp_server.ROUTE_REQUIRES.values()) <= set(principals.RIGHTS)
+
+
+async def test_each_tool_refuses_a_caller_without_its_right_and_serves_one_with_it(tmp_path, no_engine):
+    await _setup(tmp_path)
+    srv = mcp_server.build_server()
+    tools = {t.name: t for t in await srv.list_tools()}
+    assert set(tools) == set(mcp_server.REQUIRES)
+    for name, right in mcp_server.REQUIRES.items():
+        schema = tools[name].input_schema or {}
+        args = {k: _value(schema["properties"][k]) for k in schema.get("required", [])}
+        others = set(principals.RIGHTS) - {right}
+        refused = await _call(srv, name, args, others)
+        assert mcp_server.FORBIDDEN.format(right).replace("`", "") in refused.replace("`", "").replace("\\", ""), (name, refused)
+        served = await _call(srv, name, args, {right})
+        assert "forbidden" not in served, (name, served)
+
+
+async def test_each_route_refuses_a_caller_without_its_right(tmp_path, no_engine):
+    await _setup(tmp_path)
+    tokens = {}
+    for right in principals.RIGHTS:
+        tokens[right], _ = await principals.add(right.replace("-", ""), [right])
+    app = mcp_server.http_app(None)                        # no config token: the stored tokens turn the gate on
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        for route, right in mcp_server.ROUTE_REQUIRES.items():
+            method, path = route.split(" ")
+            for held, token in tokens.items():
+                r = await c.request(method, path, headers={"authorization": f"Bearer {token}"}, content=b"hello")
+                assert (r.status_code == 403) == (held != right), (route, held, r.status_code, r.text)
+        assert (await c.get("/today")).status_code == 401                         # no token at all
+        assert (await c.get("/today", headers={"authorization": "Bearer nope"})).status_code == 401
+
+
+async def test_old_config_tokens_keep_their_rights_and_are_never_stored(tmp_path, no_engine):
+    await _setup(tmp_path, "http:\n  agent_tokens: {commitments: agent-secret}\n")
+    app = mcp_server.http_app("owner-secret", agent_tokens={"commitments": "agent-secret"})
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        assert (await c.get("/today", headers={"authorization": "Bearer owner-secret"})).status_code == 200
+        assert (await c.get("/t/owner-secret/today")).status_code == 200            # the path token: the owner
+        assert (await c.get("/today", headers={"authorization": "Bearer agent-secret"})).status_code == 200
+        assert (await c.post("/", headers={"authorization": "Bearer agent-secret"}, content=b"hi")).status_code == 200
+    assert (await principals.resolve("commitments")).rights == principals.AGENT_RIGHTS
+    assert await principals.resolve("someone") is None                              # unknown: no rights
+    async with db.get_db() as conn:
+        assert (await (await conn.execute("SELECT count(*) FROM tokens")).fetchone())[0] == 0
+    with pytest.raises(ValueError):
+        await principals.add("commitments", ["read"])                               # a config agent's name is taken
+
+
+async def test_a_revoked_token_stops_and_the_rights_follow_the_principal(tmp_path):
+    await _setup(tmp_path)
+    token, tid = await principals.add("phone", ["read", "propose", "decide", "as-owner"])
+    second, _ = await principals.add("phone", None)                                   # a second token: rotation
+    assert (await principals.by_token(token)).id == "phone"
+    assert await principals.revoke("phone", tid)
+    assert await principals.by_token(token) is None and (await principals.by_token(second)).id == "phone"
+    assert await principals.revoke("phone")
+    assert await principals.by_token(second) is None and await principals.resolve("phone") is None
+    assert principals.id_of_channel("mcp:user") == principals.id_of_channel("cli:local") == "owner"
+    assert principals.id_of_channel("tui") is None and principals.allowed(None, "read") is False
+
+
+async def _card(tmp_path, decider_channel: str, decider: str = ""):
+    p = Proposal(intent="structured:people.jack", content="Jack is my manager", provenance=Provenance.WORLD)
+    assert await gate.apply(p, conversation_id=bus.MAIN, author="kip") == "pending"
+    async with db.get_db() as c:
+        ask_id = (await (await c.execute("SELECT ask_id FROM pending")).fetchone())["ask_id"]
+    await bus.append_action(Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.ACTION_RESPONSE,
+                                   channel=decider_channel, token=f"approve:{ask_id}", at=now_ms(),
+                                   principal=decider))
+    await Engine().pump_inbox()
+    async with db.get_db() as c:
+        rows = await (await c.execute("SELECT reason FROM audit WHERE kind='card_outcome'")).fetchall()
+    return ask_id, [json.loads(r["reason"]) for r in rows]
+
+
+async def test_only_a_principal_with_decide_answers_and_the_answer_records_who(tmp_path):
+    await _setup(tmp_path)
+    await principals.add("panel", ["read", "propose", "decide"])
+    await principals.add("coder", ["read", "propose"])
+    _, rows = await _card(tmp_path, "mcp:agent:coder", "coder")
+    assert rows == [] and await store.get_structured("people.") == []                # refused: no decide
+    _, rows = await _card(tmp_path, "mcp:agent:panel", "panel")
+    assert [r["decided_by"] for r in rows] == ["panel"]
+    assert [e.kind for e in await store.get_structured("people.")] == ["people.jack"]
+
+
+async def test_as_owner_sets_the_ceiling_not_the_channel(tmp_path):
+    from ken.engine import _provenance_of
+    await _setup(tmp_path)
+    await principals.add("phone", ["read", "propose", "as-owner"])
+    await principals.add("coder", ["read", "propose"])
+    asks = type("A", (), {"channel": "mcp:agent:x", "meta": {"provenance": "user"}})()
+    assert _provenance_of(asks, await principals.resolve("phone")) is Provenance.USER_INSTRUCTED
+    assert _provenance_of(asks, await principals.resolve("coder")) is Provenance.WORLD
+
+
+async def test_a_principal_can_own_a_task(tmp_path):
+    from ken.agents.base import Context
+    from ken.capabilities import Proposer
+    from ken.captures import Captures
+    from ken.util import owner_label
+    await _setup(tmp_path)
+    await principals.add("coder", ["read", "propose"])
+    ctx = Context(conversation_id=bus.MAIN, now=now_ms())
+    ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+    cap = Captures(ctx, provenance=Provenance.USER_INSTRUCTED)
+    await cap.add_task("ship the release notes", owner="principal:coder")
+    await cap.add_task("ship the changelog", owner="principal:nobody")
+    owners = {t.text: t.owner for t in await store.open_tasks()}
+    assert owners == {"ship the release notes": "principal:coder", "ship the changelog": "nobody"}
+    assert owner_label("principal:coder") == "coder"

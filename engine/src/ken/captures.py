@@ -171,6 +171,14 @@ class Captures:
         name = " ".join(str(name or "").split())[:80]
         if name.lower() in _ME:
             return None, ""
+        if name.startswith("principal:"):          # a caller that executes it (an agent): by its principal id
+            from .principals import OWNER_ID, resolve
+            pid = name[len("principal:"):]
+            if pid == OWNER_ID:
+                return None, ""
+            if await resolve(pid) is not None:
+                return name, ""
+            return pid, f" — Ken has no principal '{pid}', so the owner is the name as given"
         people = await store.get_structured("people" + ".")
         kind = f"people.{slug(name)}"
         if any(e.kind == kind for e in people):

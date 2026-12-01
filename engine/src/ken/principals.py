@@ -19,7 +19,7 @@ import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 
-from . import config
+from . import config, filters
 from . import db as _db
 from .util import now_ms, slug
 
@@ -194,10 +194,13 @@ async def revoke(name: str, token_id: str = "") -> bool:
 
 async def log_read(pid: str, what: str, args: dict | None = None) -> None:
     """One row per read by a caller other than the owner: who, which tool or route, its arguments,
-    when. Rows older than READ_LOG_DAYS go."""
+    when. Rows older than READ_LOG_DAYS go. Arguments that hold a secret are kept as its kind only."""
     now = now_ms()
+    text = json.dumps(args or {}, sort_keys=True, default=str)
+    if kind := filters.secret(text):
+        text = json.dumps({"secret": kind})
     async with _db.get_db() as c:
         await c.execute("INSERT INTO read_log (principal, what, args, at) VALUES (?,?,?,?)",
-                        (pid, what, json.dumps(args or {}, sort_keys=True, default=str)[:500], now))
+                        (pid, what, text[:500], now))
         await c.execute("DELETE FROM read_log WHERE at < ?", (now - READ_LOG_DAYS * 86_400_000,))
         await c.commit()

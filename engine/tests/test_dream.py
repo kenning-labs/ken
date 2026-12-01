@@ -383,6 +383,8 @@ async def test_a_secret_in_the_users_words_is_never_stored_on_an_inbox_item(tmp_
     out = json.loads(await mcp_server.inbox_apply(fix["id"], "Visa fee paid with 4111 1111 1111 1111."))
     assert (out["outcome"], out["secret"]) == ("secret_blocked", "card_number") and "4111" not in out["text"]
     assert (await dream.get(fix["id"]))["add"] == "The consulate requires a round-trip ticket."
+    out = json.loads(await mcp_server.inbox_chat(fix["id"], "use my card:\n4111 1111 1111 1111", timeout=1))
+    assert (out["outcome"], out["secret"]) == ("secret_blocked", "card_number") and "4111" not in out["reply"]
     out = await mcp_server.build_server().call_tool("inbox_close", {"item_id": fix["id"], "outcome": "pwd=bluebird"})
     assert "secret_blocked" in json.dumps(out, default=str)
     assert (await dream.items())[0]["status"] == "open"

@@ -935,7 +935,8 @@ async def inbox_chat(item_id: str, text: str, timeout: float = 150.0) -> str:
                        meta={"source": "Dreamer Inbox", "provenance": "user"}, timeout=timeout)
     # this turn's own actions and cards come in the engine's answer to THIS action, never from the thread
     return json.dumps({"reply": body.get("text"), "outcome": body.get("outcome"), "actions": body.get("actions") or [],
-                       "cards": body.get("cards") or [], "item": await dream.get(item_id)}, ensure_ascii=False)
+                       "cards": body.get("cards") or [], "item": await dream.get(item_id),
+                       **({"secret": body["secret"]} if "secret" in body else {})}, ensure_ascii=False)
 
 
 _RECORD_CARDS = ("SELECT ask_id, evidence FROM pending WHERE kind=?1 OR kind LIKE '%:' || ?1 "

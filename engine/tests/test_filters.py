@@ -5,7 +5,7 @@ import uuid
 
 import pytest
 
-from ken import db, evals, filters, mcp_server
+from ken import db, evals, filters, mcp_server, principals
 from ken.consent import gate
 from ken.contracts import Evidence, Proposal
 from ken.conversation import bus
@@ -19,9 +19,12 @@ SECRETS = {
     "private_key": ["-----BEGIN " + "RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA", "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
                     "-----BEGIN " + "PRIVATE KEY----- MIIEvQ", "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----"],
     "jwt": ["token " + "eyJ" + "hbGciOiJIUzI1NiJ9." + "eyJ" + "zdWIiOiJzYW0ifQ." + R],
-    "password": ["db password=hunter2", "passwd: Tr0ub4dor&3", "PWD=bluebird", "the Password: correct-horse-9."],
+    "password": ["db password=hunter2", "passwd: Tr0ub4dor&3", "PWD=bluebird", "the Password: correct-horse-9.",
+                 "DB_PASSWORD=hunter2", "POSTGRES_PASSWORD=bluebird", "MYSQL_ROOT_PASSWORD: Tr0ub4dor&3",
+                 "dbPassword: hunter2", '{"password": "bluebird"}', "{'passwd': 'bluebird'}"],
     "card_number": ["4111111111111111", "card 4111 1111 1111 1111 exp 12/29", "5500-0000-0000-0004",
-                    "Amex 3782 822463 10005", "6011000990139424", "4222222222222"],
+                    "Amex 3782 822463 10005", "6011000990139424", "4222222222222", "2221000000000009",
+                    "Diners 30569309025904", "JCB 3530111333300000"],
     "iban": ["GB82WEST12345698765432", "pay DE89 3704 0044 0532 0130 00 today", "NO93 8601 1117 947",
              "IBAN: FR14 2004 1010 0505 0001 3M02 606"],
     "ssn": ["SSN 123-45-6789", "ssn: 078-05-1121"],
@@ -37,6 +40,12 @@ CLEAN = [
     "ISBN 978-3-16-148410-0", "GB82WEST12345698765433", "000-12-3456", "666-12-3456", "912-34-5678",
     "4111111111111112", "1234567890123456", "eyJ alone. eyJ. twice", "sk-learn", "AKIA is a prefix",
     "-----BEGIN PUBLIC KEY-----", "-----BEGIN CERTIFICATE-----",
+    # placeholders, not passwords
+    "PWD=/Users/sam/dev/ken", "pwd: ~/dev", "password=None", "password=null", '{"password": null}',
+    "password=${DB_PASS}", "password: ********", "password: <redacted>", "DB_PASSWORD=<your password here>",
+    # long numbers that pass Luhn but are no card brand's prefix and length: IMEI, e-ticket, ids
+    "IMEI 356938035643809", "e-ticket 2201234567008", "ref 6012345678000003", "id 412345678900003",
+    "order 5123456789000000002",
 ]
 
 
@@ -44,6 +53,8 @@ CLEAN = [
 def test_each_kind_of_secret_is_named_raw_and_json_encoded(kind, text):
     assert filters.secret(text) == kind
     assert filters.secret(json.dumps({"tool": "remember", "args": {"note": text}})) == kind   # a typed write
+    # JSON writes a newline as `\n`: its `n` must not hide the secret behind it
+    assert filters.secret(json.dumps({"tool": "remember", "args": {"note": "Sam's note:\n" + text}})) == kind
 
 
 @pytest.mark.parametrize("text", CLEAN)
@@ -73,6 +84,8 @@ async def test_a_secret_never_reaches_the_inbox_from_any_write(tmp_path):
     assert out["outcome"] == "secret_blocked" and out["secret"] == "api_key" and key not in json.dumps(out)
     out = json.loads(await mcp_server.typed("add_task", {"text": "pay card 4111 1111 1111 1111"}, timeout=1))
     assert (out["outcome"], out["secret"]) == ("secret_blocked", "card_number")
+    out = json.loads(await mcp_server.typed("remember", {"note": "Sam's card:\n4111 1111 1111 1111"}, timeout=1))
+    assert (out["outcome"], out["secret"]) == ("secret_blocked", "card_number")
     out = json.loads(await mcp_server.typed("log_event", {"text": "met Sam"}, ref="https://x.example/?t=" + key, timeout=1))
     assert out["outcome"] == "secret_blocked"                                # a meta value is read too
     assert "blocked" in await mcp_server.reply_to("my SSN is 123-45-6789", "mcp:user", timeout=1)   # POST /
@@ -85,3 +98,13 @@ async def test_a_secret_never_reaches_the_inbox_from_any_write(tmp_path):
     assert await bus.take_unhandled_actions() == []
     out = json.loads(await mcp_server.tell("finished the LICENSE task", "codex", timeout=0.1))
     assert out["outcome"] == "queued"                                        # a clean text still posts
+
+
+async def test_the_read_log_keeps_only_the_kind_of_a_secret(tmp_path):
+    db.configure(str(tmp_path / "ken.db"))
+    await db.init_db()
+    await principals.log_read("coder", "find", {"query": "Sam's card:\n4111 1111 1111 1111"})
+    await principals.log_read("coder", "find", {"query": "launch notes"})
+    async with db.get_db() as c:
+        rows = [r["args"] for r in await (await c.execute("SELECT args FROM read_log ORDER BY rowid")).fetchall()]
+    assert [json.loads(a) for a in rows] == [{"secret": "card_number"}, {"query": "launch notes"}]

@@ -1,10 +1,11 @@
 """The secret filter: Ken never stores a text that holds a secret and never sends one to a model.
 `secret()` names the first kind of secret it finds, never the value. The list is short and strict
 on purpose, because a false positive blocks a real write. Emails and phone numbers pass: contacts
-are core data. Texts arrive raw or JSON-encoded (a typed write), so no pattern relies on newlines
-or on quotes."""
+are core data. Texts arrive raw or JSON-encoded (a typed write). A JSON text is read raw and as
+its decoded string values, because an escape such as `\\n` hides a word boundary."""
 from __future__ import annotations
 
+import json
 import re
 
 _API_KEY = re.compile(
@@ -13,7 +14,10 @@ _API_KEY = re.compile(
     r"|(?:AKIA|ASIA)[0-9A-Z]{16}\b|xox[abposr]-[A-Za-z0-9-]{10,}|[rs]k_live_[A-Za-z0-9]{20,}|AIza[\w-]{35})")
 _PRIVATE_KEY = re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----")
 _JWT = re.compile(r"\beyJ[\w-]+\.eyJ[\w-]+\.[\w-]+")
-_PASSWORD = re.compile(r"\b(?:password|passwd|pwd)[ \t]*([:=])[ \t]*([^\s\"'\\]+)", re.IGNORECASE)
+# `DB_PASSWORD=`, `dbPassword:` and JSON `"password": "…"` count, so no word boundary on the left
+_PASSWORD = re.compile(r"(?:password|passwd|pwd)([\\\"']*)[ \t]*([:=])[ \t]*[\\\"']*(<[^<>\n]*>|[^\s\"'\\]+)",
+                       re.IGNORECASE)
+_PLACEHOLDER = re.compile(r"\*+|<[^>]*>|\$\{[^}]*\}?|none|null|[/~].*", re.IGNORECASE)
 # 13-19 digits: in one run, in groups of 4 (4-4-4-4, 4-4-4-4-3) or the 4-6-5 of Amex; never after a
 # `+` (a phone number) or inside a decimal
 _CARD = re.compile(r"(?<![\w+])(?<!\d\.)(?:\d{13,19}|\d{4}([ -])\d{4}\1\d{4}\1\d{4}(?:\1\d{3})?"
@@ -33,11 +37,14 @@ _IBAN_LEN = {
 
 
 def _password(text: str) -> bool:
-    """`password=x`, `passwd: x`, `pwd=x`. After `:` (prose: "Wi-Fi password: ask Sam") only a
-    value of 4+ characters that is not one plain word blocks."""
+    """`password=x`, `passwd: x`, `pwd=x`, `"password": "x"`. After a bare `:` (prose: "Wi-Fi password:
+    ask Sam") only a value of 4+ characters that is not one plain word blocks. A placeholder (`****`,
+    `<redacted>`, `${DB_PASS}`, None, null, a path such as PWD=/Users/sam) never blocks."""
     for m in _PASSWORD.finditer(text):
-        value = m[2].rstrip(".,;:!?)")
-        if value and (m[1] == "=" or (len(value) >= 4 and not value.isalpha())):
+        value = m[3].rstrip(".,;:!?)]}")
+        if not value or _PLACEHOLDER.fullmatch(value):
+            continue
+        if m[1] or m[2] == "=" or (len(value) >= 4 and not value.isalpha()):
             return True
     return False
 
@@ -46,12 +53,22 @@ def _luhn(digits: str) -> bool:
     return sum(sum(divmod(int(d) * (1 + i % 2), 10)) for i, d in enumerate(reversed(digits))) % 10 == 0
 
 
+def _brand(d: str) -> bool:
+    """A card brand's prefix and length: Visa, Mastercard, Amex, Discover, JCB, Diners. Other long
+    numbers (e-tickets, IMEIs, ids) never block, even when they pass Luhn."""
+    n = len(d)
+    return ((d[0] == "4" and n in (13, 16, 19))
+            or (n == 16 and ("51" <= d[:2] <= "55" or "2221" <= d[:4] <= "2720"))
+            or (n == 15 and d[:2] in ("34", "37"))
+            or (16 <= n <= 19 and d.startswith(("6011", "65", "35")))
+            or (n == 14 and d[:2] in ("30", "36", "38")))
+
+
 def _card(text: str) -> bool:
-    """A card number passes Luhn and starts with 2-6 (Mastercard, Amex, Diners, JCB, Visa, Discover,
-    UnionPay); ids and timestamps that start with 1 never block."""
+    """A card brand's prefix and length, and Luhn."""
     for m in _CARD.finditer(text):
         digits = re.sub(r"\D", "", m[0])
-        if digits[0] in "23456" and _luhn(digits):
+        if _brand(digits) and _luhn(digits):
             return True
     return False
 
@@ -72,7 +89,26 @@ _CHECKS = (("api_key", _API_KEY.search), ("private_key", _PRIVATE_KEY.search), (
            ("password", _password), ("card_number", _card), ("iban", _iban), ("ssn", _SSN.search))
 
 
+def _strings(v: object):
+    """Every string value inside a decoded JSON value."""
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, dict | list):
+        for x in v.values() if isinstance(v, dict) else v:
+            yield from _strings(x)
+
+
+def _decoded(t: str):
+    """The text itself, then its string values when it is JSON."""
+    yield t
+    try:
+        yield from _strings(json.loads(t))
+    except ValueError:
+        pass
+
+
 def secret(*texts: object) -> str | None:
     """The first kind of secret in any of `texts` (api_key, private_key, jwt, password, card_number,
     iban, ssn), or None. Values that are not strings are skipped."""
-    return next((kind for t in texts if isinstance(t, str) for kind, found in _CHECKS if found(t)), None)
+    return next((kind for t in texts if isinstance(t, str) for s in _decoded(t)
+                 for kind, found in _CHECKS if found(s)), None)

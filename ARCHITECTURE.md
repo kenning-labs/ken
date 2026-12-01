@@ -37,6 +37,10 @@ flowchart LR
 
 ## How a write lands
 
+Before any write reaches the inbox, the secret filter (`filters.py`) reads its text. A text that
+holds a secret (an API key, a private key, a JWT, a password line, a card number, an IBAN or a US
+SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
+
 1. **A typed write** (`add_task`, `remember`, `log_event`, …): the MCP server posts it to the
    inbox, and the engine runs one capture (`captures.py`) as "kip".
 2. **Free text** (`tell`, or `POST /`): the engine runs one `reconcile()` turn
@@ -111,6 +115,7 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
 | `engine.py` | The tick loop: a heartbeat, the inbox pump (a message is one `reconcile()` turn, a typed write one capture, a tap answers a card), then the maintainer and the Dreamer once a minute. |
 | `agents/assistant.py` | `reconcile()` (kip): the reader of free text, its prompt and its tools. |
 | `agents/base.py` | The `Context` a turn reads and the `Advice` it returns. |
+| `filters.py` | The secret filter: the first kind of secret in a text, or None. `mcp_server.py` calls it before every write. |
 | `captures.py` | The typed writes and `hydrate`. Each proposes through the gate and returns the true outcome. |
 | `consent/` | The gate (the only applier, and the cards) and the judge. |
 | `principals.py` | The callers (principals), their rights and stored tokens (sha256 only), and `allowed()`, the one authority check. |

@@ -373,3 +373,16 @@ async def test_an_edit_survives_a_block_and_replaces_an_earlier_applys_waiting_c
     rec = next(e for e in await store.get_structured("projects.") if e.kind == "projects.emigration")
     assert "A one-way ticket is enough." in rec.content and "round-trip" not in rec.content
     assert await mcp_server.pending_cards() == []
+
+
+async def test_a_secret_in_the_users_words_is_never_stored_on_an_inbox_item(tmp_path):
+    _, when = await _setup(tmp_path)
+    await dream.run_once(llm=FakeLLM({"tidy": [{"kind": "project", "name": "emigration",
+                                               "add": "The consulate requires a round-trip ticket.", "source": {"event": when}}]}))
+    (fix,) = await dream.items()
+    out = json.loads(await mcp_server.inbox_apply(fix["id"], "Visa fee paid with 4111 1111 1111 1111."))
+    assert (out["outcome"], out["secret"]) == ("secret_blocked", "card_number") and "4111" not in out["text"]
+    assert (await dream.get(fix["id"]))["add"] == "The consulate requires a round-trip ticket."
+    out = await mcp_server.build_server().call_tool("inbox_close", {"item_id": fix["id"], "outcome": "pwd=bluebird"})
+    assert "secret_blocked" in json.dumps(out, default=str)
+    assert (await dream.items())[0]["status"] == "open"

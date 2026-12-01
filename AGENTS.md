@@ -5,13 +5,13 @@ If you are an agent that *uses* Ken, go to [the last section](#if-you-are-an-age
 
 ## What Ken is
 
-Ken is a context engine behind an MCP server. It keeps one person's tasks, people, projects,
-preferences and events in one SQLite file. AI apps and agents read that context and write back
-through typed MCP tools. Every write goes through a consent gate: a judge checks it, and a write
-the judge is not sure of becomes a card that the person answers.
+Ken is a context engine behind an MCP server. It keeps one owner's (a person's or a company's)
+tasks, people, projects, preferences and events in one SQLite file. AI apps and agents read that
+context and propose writes through typed MCP tools. Every write goes through a consent gate: a
+judge checks it, and a write the judge is not sure of becomes a card that the owner answers.
 
 Agents run **outside** Ken, as MCP clients. Ken itself runs three model jobs: the judge, the
-reader of free-text `tell` reports, and the nightly Dreamer.
+reader of free-text `tell` reports (`reconcile()`, author tag "kip"), and the nightly Dreamer.
 
 ## Where things are
 
@@ -69,7 +69,7 @@ contract. In short:
   `log_event`, `complete_task`). Use `tell(text, source)` for a free-text report.
 - **Trust the outcome.** Every write returns what happened and the ids of the cards it raised.
   Never say that something is saved unless the outcome says so.
-- **Cards belong to the person.** Only the person's own token can answer a card with `decide`.
+- **Cards belong to the owner.** Only the owner's token can answer a card with `decide`.
   An agent with its own token (`http.agent_tokens`) gets a card for each write.
 - **Learn the answers.** At the start of a run, call `events(since=<your last run>, answers=true)`
-  to see how the person answered your cards.
+  to see how the owner answered your cards.

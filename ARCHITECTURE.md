@@ -2,96 +2,125 @@
 
 How Ken is put together, for someone about to change it. If you want to *use* Ken, read the
 [README](README.md); a coding agent that works on this repo reads [AGENTS.md](AGENTS.md) first.
-This is the map of the machine itself.
 
 ## One idea
 
-The engine is one process looping over one **SQLite bus** (`~/.ken/ken.db`). Everything comes in
-through the MCP server (`ken-mcp`, stdio or HTTP), the only front door: a typed write is one
-capture, a free-text `tell` is one `reconcile()` turn by kip. Both propose through the consent
-gate, the single applier. Agents run outside, as MCP clients. There is no queue and no second
-store — the file *is* the system.
+Ken is a gated store for one owner's world: tasks, people, projects, assets, preferences, facts
+and events, in one SQLite file (`~/.ken/ken.db`). The owner is a person or a company. Agents live
+outside Ken (Claude Code, Codex, Paperclip agents, a script on a schedule) and reach it only
+through MCP or HTTP. They read freely and propose writes. The gate and its judge decide what
+lands; what the judge is unsure of, and what an agent sends with its own token, waits as a card
+that the owner answers.
 
 ```mermaid
 flowchart LR
-  you([you]) <--> iface["the MCP server · ken-mcp"]
-  host["agents · Claude Code, Codex, scripts"] <-->|MCP| iface
-  iface <-->|inbox / outbox| engine["engine · the tick loop"]
+  agents["agents · Claude Code, Codex, Paperclip, scripts"] <-->|MCP / HTTP| mcp["ken-mcp"]
+  owner([owner]) <-->|cards| mcp
+  mcp -->|reads| db
+  mcp <-->|inbox / outbox| engine["engine · the tick loop"]
   engine --> kip["reconcile() · kip"]
   engine --> caps["typed writes · captures"]
-  kip -->|Proposal| gate["consent gate"]
-  caps -->|Proposal| gate
-  gate --> bus[("SQLite bus · ~/.ken/ken.db")]
+  kip --> gate["gate + judge"]
+  caps --> gate
+  gate --> db[("ken.db")]
 ```
+
+## The invariants
+
+- **Agents propose; they never write.** The gate (`consent/gate.py`) is the only applier.
+- **Every record keeps its provenance:** who said it (`user_stated`, `user_instructed`,
+  `agent_inferred`, `world`) and the evidence behind it (`[{ref, source}]`).
+- **MCP and HTTP are the only front doors.**
+- **No built-in connectors.** Ken reads no mail, chat or calendar; agents bring what they read.
+- **Ken never acts on the outside world.** An approved action card edits a task in Ken, nothing
+  more. Only the model calls and, if you turn it on, `ken push` of your open cards leave the machine.
+
+## How a write lands
+
+1. **A typed write** (`add_task`, `remember`, `log_event`, …): the MCP server posts it to the
+   inbox, and the engine runs one capture (`captures.py`) as "kip".
+2. **Free text** (`tell`, or `POST /`): the engine runs one `reconcile()` turn
+   (`agents/assistant.py`). A reasoning-tier model reads the text against what Ken holds and
+   calls the same captures. Every write it proposes carries the author tag "kip".
+3. **The gate** asks the judge (`consent/judge.py`: OpenAI Decisions first when it is on, the
+   fast-tier model when Decisions cannot answer): keep, collapse onto an existing record, or
+   conflict. The calling token sets the ceiling. From the owner's token a write is saved once the
+   judge has checked it, unless it changes an existing record, the judge is unsure, or it is the
+   app's own guess rather than the owner's words. An agent token (`http.agent_tokens`) writes as
+   `world`, and a `world` write never lands without the owner's Yes.
+4. **The reply** goes to the outbox with the action's id, the true outcome and the ids of the
+   cards it raised. The MCP server waits for it. With the engine stopped, a write answers
+   `queued` and applies when the engine starts.
+5. **A card** waits in `pending` until the owner answers it: `decide`, `ken decide`, or a tap in an
+   app. Only the owner's token can answer. Yes applies the write. A card for a task edit (done,
+   drop, move, assign, link) is applied by the gate itself; any other action closes as failed,
+   because nothing in Ken performs it. A `hydrate` batch skips the judge and raises one card for
+   all its items. Every answer is kept as a `card_outcome` audit row; `events(answers=true)`
+   reads them, and an agent sees only the answers to its own cards.
+
+## Tasks
+
+A task has two times: `deadline` (by when; only a deadline can be overdue) and a slot (when the
+owner works on it; `schedule_task`). A slot the owner set by hand is held from agents. A task has
+an `owner` (empty = the owner of the world) and may wait on other tasks (`link_tasks`; cycles are
+refused). Every direct write takes an optional `at`; a write older than the record's last change
+returns `stale` and changes nothing.
+
+Reads put each open task in a **deadline lane**: `overdue` (past), `today`, `this week` (within
+7 days), `someday` (later, or no deadline). A date-only deadline is due for its whole day.
+`tasks()` returns the lane with each task; `GET /today` returns the lanes as plain text:
+
+```
+overdue:
+  - pay the parking fine
+today:
+  - send Nina the mockup notes
+someday:
+  - read that paper
+```
+
+## What runs on its own
+
+Once a minute the engine checks two jobs. Both only propose, through the gate:
+
+- **The maintainer** (`maintain.py`), once a day: a "done?" card for a task that was reported on
+  but is still open, a "drop it?" card for a task a week overdue with no report. A No is remembered.
+- **The Dreamer** (`dream.py`), once a night when `dreamer.enabled` is set: it reads the whole
+  world with a reasoning model and leaves Inbox items (`inbox`): a question only the owner can
+  answer, something worth a look, or a small fix that the owner applies or skips.
+
+## The front doors
+
+- **MCP:** `ken-mcp` over stdio, or `ken-mcp --http` at `/mcp`. HTTP needs a Bearer token:
+  `http.token` is the owner, each `http.agent_tokens` entry is one agent. A client that cannot
+  send a header puts the owner's token in the path (`/t/<token>/mcp`).
+- **Plain HTTP,** for a client with no MCP (a phone Shortcut, a script), with the same tokens:
+  `POST /` (text in, Ken's reply out), `GET /today` (the deadline lanes), `GET /pending` (the open
+  cards).
+- **Terminal:** `ken cards`, `ken decide`, `ken push` (the open cards to `push.url`),
+  `ken status`, `ken activity`.
 
 ## The pieces
 
 | Module | Role |
 |---|---|
-| `engine.py` | The tick loop. Each tick: pump the inbox (a message is one `reconcile()` turn by kip, a typed write one capture, a tap answers a card) → once a minute, the maintainer and the Dreamer. |
-| `db.py` | The bus: schema + access. `configure()` sets the home (`~/.ken`, or `KEN_HOME`). |
-| `contracts.py` | The shared vocabulary: `Task`, `Event`, `StructuredEntry`, `Provenance`, and the interface seam (`Renderable`, `Action`). |
-| `agents/` | Kip (`assistant.py`): `reconcile()`, a plain function that reads a `tell` report or a `POST /` message and proposes its writes, authored "kip". `base.py`: the `Context` a turn reads and the `Advice` it returns. |
-| `consent/` | The write path. An agent's `Proposal` is judged by the gate (`gate.py`) — keep / collapse / conflict — before it becomes a task, event, or belief. An `act:` proposal always cards and never writes; on Yes the gate performs a task verb itself (any other verb has nothing to perform it and closes undone). A `batch:` proposal (hydrate) skips the judge and cards once; on Yes the gate applies keep / edit / drop per item in one transaction. |
-| `captures.py` | The typed writes (add/complete/discard/reschedule/schedule/assign/link task, log event, remember, forget) plus `hydrate` — one module, two callers (kip's tool loop and the MCP tools). Each proposes through the gate and returns the TRUE outcome. A hydrate batch into an empty namespace skips the judge and raises one card. |
-| `maintain.py` | The maintainer: what the engine does while nobody is talking to it. Two daily passes, each a card: "done?" on a task reported on but still open, "still real?" on a task a week overdue. A No is remembered. One audit row per pass. Events carry an `until`: past it they leave reads, never the table. |
-| `evals.py` | `ken eval reconcile` (real tiers) and `ken eval context` (deterministic); cases in `engine/evals/*.jsonl`. |
-| `mcp_server.py` | The MCP server: reads hit the store; every write posts to the inbox and waits for the engine's reply, with the ids of the cards it raised. Task lanes come from the deadline alone: overdue, today, this week, someday. |
-| `tools/` | Tools an agent calls mid-reasoning (deterministic reads of our own memory). |
-| `capabilities.py` | Builds the live read and write handles (`ctx.memory`, `ctx.propose`), so `reconcile()` never imports the store or gate. |
-| `memory/` | Read models over the bus — the slice preload and the live reader. Records link to each other in one table (`links`: src, dst, a closed `rel` list); `get_context` follows exactly one hop, both directions. Not a graph. |
-| `llm.py` | The model client + tier→model mapping (`fast` / `reasoning`), OpenAI-compatible. |
-| `conversation/` | The message bus seam (`inbox`/`outbox`) between an interface and the engine. |
-| `app.py` | Wiring: builds the engine with its own `llm` (for `reconcile()`) and `judge`, and runs the loop. |
-| `config.py`, `util.py` | The `~/.ken/config.yaml` reader; time/id helpers. |
-
-**Task state.** A task has an `owner` (empty = the user, else a `people.<slug>` record or the
-name as given; `assign_task` moves it) and may wait on other tasks (`link_tasks`, table
-`task_deps`; rows carry `depends_on` and `blocked` while one is open; cycles are refused).
-`tasks(status=open|done|dropped|all)` and `events(since, until)` read history without a word
-search. `events(answers=true)` adds the user's answers to cards in the window, read from the gate's
-`card_outcome` audit rows. A card keeps `raised_by`, the channel of the call that first raised it:
-set once, carried to a card asked again, never moved by a second caller repeating it. So an agent
-token sees only the answers to its own cards (`pending` still lists every open card to every token). The answer is `yes`, `no`, or `not_same` (No on a "same record?"
-card, which asks again as new); a batch answer adds its kept/dropped/held counts, and an action
-is answered once, when it is done. It is the resume step of an always-on agent: on its next run it
-asks what the user decided since its last run, instead of guessing from what disappeared. Every direct write takes an optional `at` = when the change happened; a task keeps
-`changed_at` (a record its `updated_at`), and a write whose `at` is older returns `stale` and
-changes nothing, so a late, old update never wins.
-
-## The two invariants
-
-- **Agents advise; they never write.** The only write path is a `Proposal` through the consent
-  gate. This is what keeps a bad or hostile agent from silently corrupting memory.
-- **Nothing is believed without provenance.** Content another person wrote (a Slack message)
-  is `WORLD` and always cards; the user's own words fast-track. The one execution Ken does,
-  an `act:`, happens only after a tap, in the proposing agent's own code.
-
-## The interface seam
-
-The engine is interface-agnostic. It talks to a front end only through the `inbox`/`outbox`
-tables on the bus:
-
-- **MCP** (`mcp_server.py`) — `ken-mcp`, stdio or HTTP. Reads hit the store; every write posts to the
-  inbox and waits for the engine's reply. Consent cards ride back to the calling agent.
-- **Terminal** — `ken cards` / `ken decide` answer a card without any client.
-- **Push** — `ken push` (from a 09:00 scheduler) or `GET /pending` delivers the open cards as one short message; a Claude routine can call `pending()` the same way. The engine itself never pushes.
-- **Headless HTTP** — the engine runs with no terminal; any host can drive it over a generic HTTP
-  interface (`ken-mcp --http`, `POST /`) that writes to the inbox and reads the reply from the outbox.
-  Same engine, different front.
-
-This is why the codebase never names a specific deployment: a new interface is just another
-reader of the outbox and writer of the inbox. The MCP server (`ken/mcp_server.py`) is the worked example: it posts text to the inbox and
-waits for the reply, running no engine of its own.
-
-## Outside agents
-
-No agent runs inside the engine. Any MCP client is an agent: Claude Code, Codex,
-Hermes, a script on a schedule. It reads and writes Ken through the MCP server. An agent that
-uses its own agent token (`http.agent_tokens`) raises a card for every write, so the user decides.
+| `mcp_server.py` | The MCP tools and the HTTP routes. Reads hit the store; writes go to the inbox and wait for the reply. Computes the deadline lanes. |
+| `engine.py` | The tick loop: a heartbeat, the inbox pump (a message is one `reconcile()` turn, a typed write one capture, a tap answers a card), then the maintainer and the Dreamer once a minute. |
+| `agents/assistant.py` | `reconcile()` (kip): the reader of free text, its prompt and its tools. |
+| `agents/base.py` | The `Context` a turn reads and the `Advice` it returns. |
+| `captures.py` | The typed writes and `hydrate`. Each proposes through the gate and returns the true outcome. |
+| `consent/` | The gate (the only applier, and the cards) and the judge. |
+| `capabilities.py` | The live read and write handles (`ctx.memory`, `ctx.propose`), so `reconcile()` never imports the store or the gate. |
+| `memory/store.py`, `db.py` | The store and the schema. Records link in one `links` table with a closed set of relations; `get_context` follows one hop in both directions. |
+| `conversation/bus.py` | The `inbox` and `outbox` tables between the MCP server and the engine. |
+| `maintain.py`, `dream.py` | The maintainer and the Dreamer. |
+| `llm.py`, `decisions.py` | The model clients (OpenAI-compatible, or `claude -p`), the tiers (`fast`, `reasoning`), and OpenAI Decisions or TypeSafe Jev for the judge. |
+| `app.py` | Builds the engine with its model and judge from config, and runs the loop. |
+| `evals.py` | `ken eval reconcile` (the real model) and `ken eval context` (no model); cases in `engine/evals/`. |
+| `__main__.py`, `service.py` | The `ken` command, and the background service (launchd or systemd). |
+| `config.py`, `util.py`, `contracts.py`, `tools/` | The config reader, time and id helpers, the shared types, and the tool type a model calls. |
 
 ## Where state lives
 
-Everything is under `~/.ken/` (override with `KEN_HOME`): `ken.db` (the bus), `config.yaml`
-(keys, model tiers, HTTP tokens). Nothing
-else, nowhere else. Delete the directory and Ken is gone without a trace.
+Everything is under `~/.ken/` (or `KEN_HOME`): `ken.db` and `config.yaml` (keys, model tiers,
+tokens). Nothing else, nowhere else. Delete the folder and Ken is gone.

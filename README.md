@@ -96,6 +96,19 @@ after the judge checks it for duplicates and conflicts. Ken asks you with a **ca
 are already in, when a write would change an existing record, when the judge is unsure, when an app
 saves its own guess rather than your words, or when the write comes from an agent with its own token.
 
+### The rules Ken keeps
+
+- **Agents propose; Ken decides.** No app or agent writes to your world directly. Every write goes
+  through Ken's gate: a judge checks it, and what it cannot settle waits for your yes.
+- **Every record says where it came from:** who said it (you, your app's guess, or someone else)
+  and the evidence behind it.
+- **MCP and HTTP are the only ways in.** Ken has no connectors of its own.
+- **Ken never acts for you.** It sends no email, message or post on your behalf. A yes on a card
+  changes your world in Ken, nothing outside it. (`ken push`, if you turn it on, sends you your
+  own open cards.)
+
+Tasks show in four deadline lanes: overdue, today, this week, someday.
+
 ## Get started
 
 Rather not install anything? See [Ken Cloud](#ken-cloud).
@@ -238,6 +251,10 @@ claude mcp add --transport http ken https://<your-host>/mcp --header "Authorizat
 An app that cannot send a header can use `https://<your-host>/t/<token>/mcp`. The token is the
 only lock, so treat the URL like a password. Ken refuses to listen beyond localhost without a token.
 
+A client with no MCP (a phone Shortcut, a script) can use plain HTTP with the same token:
+`POST /` sends text and returns Ken's reply, `GET /today` returns your open tasks in their deadline
+lanes, and `GET /pending` returns the open cards.
+
 </details>
 
 <details>
@@ -280,12 +297,12 @@ cron or launchd. Nothing waiting means nothing sent. Try it with `ken push --dry
 
 | Tool | What it does |
 |---|---|
-| `tasks`, `get_context` | open (or closed) tasks; everything that matters for one task, with the evidence for each item |
+| `tasks`, `get_context` | open (or closed) tasks, each in a deadline lane (overdue, today, this week, someday); everything that matters for one task, with the evidence for each item |
 | `who_is`, `find`, `world`, `events` | one person or project, a search, your whole world, what happened in a date range (with `answers=true`, also your yes/no on cards; an agent sees only the answers to its own cards) |
 | `add_task`, `complete_task`, `discard_task`, `reschedule_task`, `schedule_task` | task writes |
 | `assign_task`, `link_tasks` | who does a task; which task waits on which |
 | `log_event`, `remember`, `forget` | events, people, projects, preferences, facts |
-| `tell` | a free-text report; Ken turns it into the right writes |
+| `tell`, `chat_history` | a free-text report, which Ken turns into the right writes; one client's earlier `tell` messages and Ken's replies |
 | `hydrate` | day zero: build your world in batches you confirm |
 | `pending`, `decide` | the open cards, and your answer to one |
 | `inbox`, `inbox_chat`, `inbox_apply`, `inbox_close` | what the Dreamer found overnight, and your answer |

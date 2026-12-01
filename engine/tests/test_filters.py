@@ -33,6 +33,7 @@ SECRETS = {
     "iban": ["GB82WEST12345698765432", "pay DE89 3704 0044 0532 0130 00 today", "NO93 8601 1117 947",
              "IBAN: FR14 2004 1010 0505 0001 3M02 606"],
     "ssn": ["SSN 123-45-6789", "ssn: 078-05-1121"],
+    "national_id": ["РНОКПП 3012345678"],
 }
 CLEAN = [
     "https://github.com/acme/crumbly/pull/314?tab=files#diff-3f2a9c",
@@ -92,6 +93,68 @@ def test_unicode_spaces_full_width_digits_and_zero_width_characters_hide_nothing
                        ("\ufeffcard 4111 11\u200c11 1111 11\u200d11", "card_number")]:
         assert filters.secret(text) == kind, text
         assert filters.secret(json.dumps({"tool": "remember", "args": {"note": text}})) == kind, text   # `\u00a0`
+
+
+def _both(text):
+    """The kind for a text raw and as a typed write (JSON-encoded, after a newline)."""
+    return filters.secret(text), filters.secret(json.dumps({"tool": "remember", "args": {"note": "x:\n" + text}}))
+
+
+def _blocks(kind, texts):
+    for t in texts:
+        assert _both(t) == (kind, kind), t
+
+
+def _passes(texts):
+    for t in texts:
+        assert _both(t) == (None, None), t
+
+
+def test_code_and_a_zoom_link_are_no_password_but_a_literal_in_code_is():
+    _passes(["login(user, password=pw)", 'password=os.getenv("DB_PASSWORD")', "password=settings.DB_PASSWORD",
+             "if password == confirm:", "password = getpass()", "https://zoom.us/j/81234567890?pwd=V2xYabc123",
+             "connect(host, password=pw, timeout=3)"])
+    _blocks("password", ['password = "hunter2"', "password=hunter2!", "login(user, password='hunter2')",
+                         "creds (prod): user=sam, password=hunter2, host=db"])
+
+
+def test_a_ukrainian_or_russian_password_line_blocks():
+    _blocks("password", ["Пароль від вайфаю: Kx7#mQ2!", "ПАРОЛЬ=Kx7mQ2", "пароль от почты: Kx7#mQ2!"])
+    _passes(["пароль змінено: так", "Новий пароль: потім"])
+
+
+def test_an_ssn_or_a_ukrainian_id_named_within_100_characters_blocks():
+    _blocks("ssn", ['{"social_security_number": "123-45-6789"}', "SSN: 123456789", "SSN 123 45 6789",
+                    "soc. sec. 123-45-6789", "user_ssn=123-45-6789", "SSN" + " on file" * 11 + ": 123-45-6789"])
+    _blocks("national_id", ["РНОКПП 3012345678", "ІПН: 3012345678", "ИНН 3012345678", "tax id 3012345678",
+                            "ідентифікаційний код 3012345678", '{"tax_id": "3012345678"}'])
+    _passes(["SSN" + " on file" * 15 + ": 123-45-6789", "order 123456789", "invoice 202-11-0001", "classnotes 123-45-6789",
+             "order 3012345678", "ІПН" + " ще не маю" * 12 + " 3012345678", "ІПН: +3801234567"])
+
+
+@pytest.mark.parametrize("ch", ["\u00ad", "\u200e", "\u200f", "\u202a", "\u202e", "\u2061", "\u2064", "\ufe0f",
+                                "\u180e", "\ufe00"])
+def test_format_characters_and_variation_selectors_hide_nothing(ch):
+    _blocks("card_number", [ch.join(["4111", "1111", "1111", "1111"])])
+    _blocks("password", [f"pass{ch}word=hunter2"])
+
+
+def test_brackets_mask_only_mask_words():
+    _blocks("password", ["password: [hunter2]", "password=[s3cr3t]"])
+    _passes(["password: [REDACTED]", "password=[hidden]", "password: [removed]", "password=[masked]", "password=[***]",
+             "password: [xxx]", "PGPASSWORD=$DB_PASS"])
+
+
+def test_a_json_schema_or_hidden_after_a_quoted_key_is_no_password():
+    _passes(['{"password": {"type": "string"}}', '{"password": ["required", "min:8"]}',
+             'the field "password": hidden by default'])
+    _blocks("password", ['{"password": "bluebird"}', '"password": hunter2'])
+
+
+def test_card_groups_split_by_space_runs_tabs_dots_or_mixed_block():
+    _blocks("card_number", ["4111 1111  1111 1111", "4111.1111.1111.1111", "4111\t1111\t1111\t1111",
+                            "4111 1111-1111.1111", "Amex 3782  822463  10005"])
+    _passes(["4111.1111.1111.1112", "v1.2.3.4", "2026.11.03", "1234.4111.1111.1111.1111"])
 
 
 def test_json_keys_are_read():

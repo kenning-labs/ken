@@ -12,7 +12,7 @@
   **Breaking:** an action from a caller Ken does not know (no config token, no principal) can no
   longer write; before, it wrote as `world`.
 - **New refusal:** a write whose text holds a secret answers outcome `secret_blocked` with the
-  kind of secret (`api_key`, `private_key`, `jwt`, `password`, `card_number`, `iban`, `ssn`) and
+  kind of secret (`api_key`, `private_key`, `jwt`, `password`, `card_number`, `iban`, `ssn`, `national_id`) and
   never the value. Ken stores nothing and sends nothing to a model. The check (`filters.py`) runs
   in the MCP server before the inbox, so it covers `tell`, the typed writes, `POST /`, `decide`
   edits, `inbox_chat`, and the user's words in `inbox_apply` and `inbox_close`. A read's arguments

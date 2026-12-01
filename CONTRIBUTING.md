@@ -1,8 +1,8 @@
 # Contributing to Ken
 
-Thanks for your interest in Ken — a local context engine behind an MCP server
-that you run on your own machine and extend. Contributions are welcome: bug
-reports, fixes and docs.
+Thanks for your interest in Ken — a gated context engine behind an MCP server
+that you run on your own machine. Contributions are welcome: bug reports, fixes
+and docs.
 
 ## License
 
@@ -44,7 +44,7 @@ python3.12 -m venv .venv    # any python3.11+ works
 - **An agent that uses Ken** is any MCP client. It fetches its own data and needs only the MCP
   tools. The short contract is at the end of [AGENTS.md](AGENTS.md).
 - **A coding agent that works on this repo** reads [AGENTS.md](AGENTS.md) first.
-- **There are no agents inside the engine.** Ken no longer reads `~/.ken/agents/`.
+- **There are no agents inside the engine.** A new job that needs outside data is an MCP client.
 
 ## Reporting bugs
 

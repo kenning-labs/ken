@@ -4,9 +4,11 @@
 
 - HTTP limits. A request body over `http.max_body_bytes` (default 256 KB) answers 413 for every
   caller, with or without a Content-Length; no route sees it. Each principal but the owner gets
-  `http.rate_per_minute` calls a minute (default 60), then 429 with `Retry-After`. The owner token,
-  the path token and the no-token loopback server are never limited. The limit is in memory, for
-  each process.
+  `http.rate_per_minute` HTTP requests a minute (default 60), then 429 with `Retry-After`. An MCP
+  session with 3 tool calls is about 6 requests. The owner token, the path token and the no-token
+  loopback server are never limited. The limit is in memory, for each process. On Ken Cloud all of
+  a user's agents share one principal, `agents`, and so one budget, until KC2. Both keys must be a
+  whole number of 1 or more, and a config agent token named `owner` is refused at start.
 - Read and write scopes by kind: `read:<kind>` and `propose:<kind>` for tasks, events, people,
   projects, assets, preferences and facts (`ken token add coder --rights read:tasks,propose:tasks`).
   Reads filter row by row (`tasks`, `get_context`, `who_is`, `world`, `find`, `events`, `GET /today`);

@@ -1,5 +1,7 @@
 """The HTTP front door's two limits: a body size cap for every caller, and a rate limit for each
 principal other than the owner. Neither lets a refused request reach a route."""
+import asyncio
+
 import httpx
 import pytest
 
@@ -26,7 +28,9 @@ async def world(tmp_path, monkeypatch):
 
 
 def _client(app) -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t")
+    async def bounded(scope, receive, send):          # a request that hangs fails, never stalls the run
+        await asyncio.wait_for(app(scope, receive, send), 5)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=bounded), base_url="http://t")
 
 
 def _app(tmp_path, config: str = ""):
@@ -40,7 +44,7 @@ async def test_a_body_over_the_cap_is_refused_with_or_without_a_content_length(w
     cap = 256 * 1024                                                       # the default
     pulled = []
 
-    async def chunks():                                                    # no Content-Length: chunked
+    async def chunks():
         for _ in range(100):
             pulled.append(1)
             yield b"x" * 64 * 1024
@@ -48,7 +52,9 @@ async def test_a_body_over_the_cap_is_refused_with_or_without_a_content_length(w
     async with _client(_app(tmp_path)) as c:
         r = await c.post("/", headers=OWNER, content=b"x" * (cap + 1))
         assert r.status_code == 413 and str(cap) in r.text, r.text
-        r = await c.post("/", headers=OWNER, content=chunks())
+        r = await c.post("/", headers={**OWNER, "content-length": str(cap + 1)}, content=chunks())
+        assert r.status_code == 413 and pulled == []                       # refused unread
+        r = await c.post("/", headers=OWNER, content=chunks())             # no Content-Length: chunked
         assert r.status_code == 413 and str(cap) in r.text, r.text
         assert len(pulled) < 10                                            # it stopped at the cap
         r = await c.post("/mcp", headers=AGENT_A, content=b"{}" * cap)    # every route, every caller
@@ -58,16 +64,37 @@ async def test_a_body_over_the_cap_is_refused_with_or_without_a_content_length(w
         assert r.status_code == 200 and posted == ["x" * mcp_server._MAX_TEXT]
 
 
+async def test_a_client_that_leaves_mid_body_reaches_no_route(world):
+    tmp_path, _, posted = world
+    msgs = [{"type": "http.request", "body": b"half a mess", "more_body": True}, {"type": "http.disconnect"}]
+    sent = []
+
+    async def receive():
+        return msgs.pop(0)
+
+    async def send(message):
+        sent.append(message)
+    scope = {"type": "http", "method": "POST", "path": "/", "raw_path": b"/", "query_string": b"",
+             "headers": [(b"authorization", b"Bearer owner-secret")]}
+    await asyncio.wait_for(_app(tmp_path)(scope, receive, send), 5)
+    assert sent == [] and posted == []
+
+
 async def test_an_agent_is_limited_per_minute_and_passes_again_after_the_window(world):
     tmp_path, clock, _ = world
     async with _client(_app(tmp_path)) as c:
         for _ in range(60):                                                # the default: 60 a minute
             assert (await c.get("/today", headers=AGENT_A)).status_code == 200
-        clock[0] += 20_000
+        clock[0] += 20_500
         r = await c.get("/today", headers=AGENT_A)
-        assert r.status_code == 429 and r.headers["retry-after"] == "40" and "60 a minute" in r.text
-        clock[0] += 40_000                                                 # the window is over
-        assert (await c.get("/today", headers=AGENT_A)).status_code == 200
+        assert r.status_code == 429 and r.headers["retry-after"] == "40"  # rounded up, never 0
+        assert "60 HTTP requests a minute" in r.text
+        clock[0] += 39_500                                                 # the window is over
+        for _ in range(60):                                                # a whole new budget
+            assert (await c.get("/today", headers=AGENT_A)).status_code == 200
+            clock[0] += 500
+        r = await c.get("/today", headers=AGENT_A)
+        assert r.status_code == 429 and r.headers["retry-after"] == "30"
 
 
 async def test_the_owner_is_never_limited_and_two_agents_have_separate_budgets(world):
@@ -93,3 +120,17 @@ async def test_the_config_keys_set_the_limits(world):
         assert (await c.get("/today", headers=AGENT_A)).status_code == 200
         assert (await c.get("/today", headers=AGENT_A)).status_code == 429
     assert posted == ["x" * 100]
+
+
+@pytest.mark.parametrize("value", ["-1", "0", "1.9", "true", "''", "256KB", ""])
+@pytest.mark.parametrize("key", ["max_body_bytes", "rate_per_minute"])
+async def test_a_limit_that_is_not_a_whole_number_of_1_or_more_stops_the_server(world, key, value):
+    tmp_path, _, _ = world
+    with pytest.raises(SystemExit, match=f"http.{key}"):
+        _app(tmp_path, f"http:\n  {key}: {value}\n")
+
+
+@pytest.mark.parametrize("name", ["owner", "Owner", "Owner!"])
+async def test_a_config_agent_token_cannot_take_the_owners_name(world, name):
+    with pytest.raises(SystemExit, match="owner"):
+        mcp_server.http_app("owner-secret", agent_tokens={name: "a-secret"})

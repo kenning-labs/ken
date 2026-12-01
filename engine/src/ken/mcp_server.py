@@ -1425,8 +1425,20 @@ def _tokens(cfg: dict) -> dict[bytes, principals.Principal]:
         out[f"Bearer {cfg['token']}".encode()] = principals.OWNER
     for name, tok in (cfg.get("agent_tokens") or {}).items():
         if tok:
+            if slug(str(name)) == principals.OWNER_ID:      # the rule `ken token add` keeps
+                raise SystemExit(f"ken mcp: http.agent_tokens: the name {name!r} is the owner's; "
+                                 "rename that agent token")
             out[f"Bearer {tok}".encode()] = principals.Principal(slug(str(name)), principals.AGENT_RIGHTS)
     return out
+
+
+def _limit(cfg: dict, key: str, default: int) -> int:
+    """`http.<key>` as a whole number of 1 or more; anything else (a bool, a float, a string, an
+    empty value) stops the server at start, never a silent guess."""
+    value = cfg.get(key, default)
+    if type(value) is not int or value < 1:
+        raise SystemExit(f"ken mcp: http.{key} must be a whole number of 1 or more, not {value!r}")
+    return value
 
 
 def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | None = None):
@@ -1489,13 +1501,14 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         return None
 
     cfg = config.section("http")
-    max_body, rate = int(cfg.get("max_body_bytes", 256 * 1024)), int(cfg.get("rate_per_minute", 60))
+    max_body, rate = _limit(cfg, "max_body_bytes", 256 * 1024), _limit(cfg, "rate_per_minute", 60)
     # ponytail: in memory, per process, a fixed one-minute window (up to 2x the rate across a window
     # edge). Ken Cloud runs one engine process per user; a shared store if one engine ever runs several.
-    hits: dict[str, list[int]] = {}             # principal id -> [window start ms, calls in it]
+    hits: dict[str, list[int]] = {}             # principal id -> [window start ms, HTTP requests in it]
 
     def wait_for(pid: str) -> int:
-        """0 when `pid` may call now (the call counts); else the seconds until its window ends."""
+        """0 when `pid` may send an HTTP request now (it counts; an MCP tool call is one, a session
+        adds about 3); else the seconds until its window ends."""
         now = real_ms()
         start, n = hits.get(pid, (now, 0))
         if not 0 <= now - start < 60_000:       # a new window, or the clock jumped
@@ -1505,9 +1518,10 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         hits[pid] = [start, n + 1]
         return 0
 
-    async def capped(scope, receive):
-        """The body read in full before any route sees it, as a `receive` that replays it; None
-        past `max_body`: a Content-Length over it is refused unread, any other body stops at the cap."""
+    async def capped(scope, receive) -> list | None:
+        """The body's messages, read in full before any route sees them; None past `max_body`: a
+        Content-Length over it is refused unread, any other body once it passes the cap (it holds
+        at most the cap plus one chunk from the server)."""
         length = dict(scope["headers"]).get(b"content-length", b"")
         if length.isdigit() and int(length) > max_body:
             return None
@@ -1518,11 +1532,11 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
             if size > max_body:
                 return None
             if not msg.get("more_body"):         # the last chunk, or the client went away
-                break
+                return msgs
 
-        async def replay():
-            return msgs.pop(0) if msgs else await receive()
-        return replay
+    async def replay(msgs: list, receive):
+        """An ASGI `receive` that hands out the messages `capped` read, then the server's own."""
+        return msgs.pop(0) if msgs else await receive()
 
     async def gated(scope, receive, send):
         p = principals.OWNER                     # no token anywhere: the loopback-only owner, as before
@@ -1540,16 +1554,18 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         if scope["type"] == "http":
             # the owner (every OAuth app, the web app, the chat) is never limited; each other principal is
             if p.id != principals.OWNER_ID and (wait := wait_for(p.id)):
-                resp = PlainTextResponse(f"too many requests: the limit is {rate} a minute for this token "
-                                         f"(http.rate_per_minute); retry in {wait}s", 429,
+                resp = PlainTextResponse(f"too many requests: the limit is {rate} HTTP requests a minute "
+                                         f"for this token (http.rate_per_minute); retry in {wait}s", 429,
                                          headers={"Retry-After": str(wait)})
                 return await resp(scope, receive, send)
-            body = await capped(scope, receive)
-            if body is None:
+            msgs = await capped(scope, receive)
+            if msgs is None:
                 resp = PlainTextResponse(f"request body too large: the limit is {max_body} bytes "
                                          "(http.max_body_bytes)", 413)
                 return await resp(scope, receive, send)
-            receive = body
+            if msgs[-1]["type"] == "http.disconnect":    # the client left mid-body: no one to answer
+                return
+            receive = functools.partial(replay, msgs, receive)
         tok, ptok, rtok = _CALLER.set(p.channel), _PRINCIPAL.set(p), _READABLE.set(None)
         try:
             await app(scope, receive, send)

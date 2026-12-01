@@ -78,7 +78,8 @@ llm:
 #   agent_tokens:
 #     codex: "ANOTHER_SECRET"
 #   max_body_bytes: 262144   # a larger request body answers 413, for every caller (256 KB)
-#   rate_per_minute: 60      # calls a minute for each token but yours; more answer 429 (you: no limit)
+#   rate_per_minute: 60      # HTTP requests a minute for each token but yours; more answer 429
+#                            # (you: no limit). One MCP tool call is one request; a session adds ~3.
 
 # You. get_context never reports your own name as an unknown person.
 # user:

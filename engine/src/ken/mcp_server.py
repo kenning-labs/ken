@@ -34,7 +34,7 @@ from collections import Counter
 from contextvars import ContextVar
 from datetime import datetime
 
-from . import __version__, config, db, principals
+from . import __version__, config, db, filters, principals
 from .captures import BATCH
 from .consent import gate
 from .contracts import Action, ActionKind, RenderableKind, link_sentence
@@ -63,6 +63,14 @@ QUEUED_NO_ENGINE = ("queued: the engine is not running, so this applies when the
                     "do not retry it")
 QUEUED = "queued: the engine is busy and applies this when it gets to it — do not retry it"
 CARD_RAISED = "the built-in assistant raised a consent card — relay it to the user and decide(card_id, approved)"
+
+
+def _blocked(kind: str) -> dict:
+    """The answer to a text that holds a secret: its kind only, never the value."""
+    return {"text": f"blocked: this holds a secret ({kind}). Ken stored nothing and sent nothing to a model. "
+                    "Remove the secret and send it again.",
+            "outcome": "secret_blocked", "secret": kind, "cards": [], "result": []}
+
 
 # who is calling: the credential that authenticated sets the caller's channel (`mcp:user` = the
 # owner's token, or stdio on their own machine; `mcp:agent:<id>` = any other principal) and its
@@ -155,7 +163,10 @@ async def _post(kind: ActionKind, text: str, *, meta: dict | None = None,
     (matched on the action id the engine echoes back), so a nudge or a turn typed elsewhere
     is never handed back as the answer. The body carries `text`, `outcome`, `result` and the
     ids of the cards this action raised. A card raised with no reply (kip went silent because
-    the card IS the answer) is reported by id, never as a timeout."""
+    the card IS the answer) is reported by id, never as a timeout. A text (or a meta value) that
+    holds a secret is answered `secret_blocked` here: it is never stored and never reaches a model."""
+    if found := filters.secret(text, *(meta or {}).values()):
+        return _blocked(found)
     action_id = new_id()
     start = await bus.last_seq(bus.MAIN)
     p = await _principal()
@@ -215,7 +226,7 @@ async def tell(text: str, source: str = "a coding session", timeout: float = 90.
     if ref:
         meta["ref"] = str(ref)[:2000]
     body = await _post(ActionKind.MESSAGE, f"(via {_tag(source)}) {text}", meta=meta, timeout=timeout)
-    return json.dumps(await _scoped(body, ("text", "outcome", "cards", "result", "summary")))
+    return json.dumps(await _scoped(body, ("text", "outcome", "cards", "result", "summary", "secret")))
 
 
 async def typed(tool: str, args: dict, *, source: str = "", provenance: str = "agent",
@@ -226,7 +237,7 @@ async def typed(tool: str, args: dict, *, source: str = "", provenance: str = "a
     if ref:
         meta["ref"] = str(ref)[:2000]
     body = await _post(ActionKind.TOOL, json.dumps({"tool": tool, "args": args}), meta=meta, timeout=timeout)
-    return json.dumps(await _scoped(body, ("text", "outcome", "cards", "result")))
+    return json.dumps(await _scoped(body, ("text", "outcome", "cards", "result", "secret")))
 
 
 # ── reads: straight from the store, no model, no engine ───────────────────────────────
@@ -926,7 +937,8 @@ async def inbox_chat(item_id: str, text: str, timeout: float = 150.0) -> str:
                        meta={"source": "Dreamer Inbox", "provenance": "user"}, timeout=timeout)
     # this turn's own actions and cards come in the engine's answer to THIS action, never from the thread
     return json.dumps({"reply": body.get("text"), "outcome": body.get("outcome"), "actions": body.get("actions") or [],
-                       "cards": body.get("cards") or [], "item": await dream.get(item_id)}, ensure_ascii=False)
+                       "cards": body.get("cards") or [], "item": await dream.get(item_id),
+                       **({"secret": body["secret"]} if "secret" in body else {})}, ensure_ascii=False)
 
 
 _RECORD_CARDS = ("SELECT ask_id, evidence FROM pending WHERE kind=?1 OR kind LIKE '%:' || ?1 "
@@ -966,6 +978,8 @@ async def inbox_apply(item_id: str, add: str | None = None) -> str:
             return json.dumps({"outcome": "error", "text": "add is empty: to drop this fix, close it with inbox_close"})
         if len(edited) > 1000:
             return json.dumps({"outcome": "error", "text": "add is too long: keep a fix under 1000 characters"})
+        if found := filters.secret(edited):             # stored on the item below, so checked here, not in _post
+            return json.dumps(_blocked(found))
         item = await dream.set_fix(item_id, edited) or item
         for card_id in mine:                            # an earlier Apply's card holds the old words
             await decide(card_id, False)
@@ -990,6 +1004,8 @@ async def inbox_apply(item_id: str, add: str | None = None) -> str:
         out = json.loads(await typed("remember", args, source="Dreamer", provenance="user", ref=ref[:2000]))
         if out.get("outcome") == "queued":
             return json.dumps({"outcome": "queued", "text": "Ken is busy. Press Apply again in a minute."})
+        if out.get("outcome") == "secret_blocked":     # the note as it is now holds a secret
+            return json.dumps(out)
         cards = out.get("cards") or []
     for card_id in cards:                                 # the tap was the consent
         await decide(card_id, True)
@@ -1029,6 +1045,8 @@ async def decide(card_id: str, approved: bool, edited: str = "", timeout: float 
         res["text"] = "not the same one — a fresh card asks to save it as new; call pending() and relay it"
     elif out == "queued":
         res["text"] = body.get("text") or QUEUED
+    elif out == "secret_blocked":
+        res.update(text=body["text"], secret=body["secret"])
     return json.dumps(res)
 
 
@@ -1102,7 +1120,9 @@ def build_server():
                       "tell(text, source, task_id) or the typed writes. Every write returns the true "
                       "outcome and the ids of the cards it raised: relay each card's question to the "
                       "user in your own chat and answer it with decide(card_id, approved). Never claim "
-                      "something was saved unless the outcome says so. On a fresh world, or when the "
+                      "something was saved unless the outcome says so. A text that holds a secret (an "
+                      "API key, a password, a card number) is refused as secret_blocked: remove the "
+                      "secret, then send again. On a fresh world, or when the "
                       "user says 'set up my world', call hydrate() and follow its plan. A task has two "
                       "times: `deadline` = by when (only a deadline can be overdue) and `slot` = when the "
                       "user works on it (schedule_task, start + minutes). A task is a commitment the user "
@@ -1381,6 +1401,8 @@ def build_server():
         from . import dream
         if not principals.allowed(await _principal(), "inbox"):
             return json.dumps({"outcome": "forbidden", "text": "the Inbox is the owner's: this token cannot close it"})
+        if found := filters.secret(outcome):           # stored on the item and read by the Dreamer's model
+            return json.dumps(_blocked(found))
         ok = await dream.close(item_id, outcome)
         return json.dumps({"outcome": "closed" if ok else "no_item",
                            "text": "closed" if ok else f"no open Inbox item {item_id!r}"})

@@ -18,6 +18,12 @@
   in `read_log` for 90 days. The owner and the agent tokens in config keep every kind.
   **Breaking:** an action from a caller Ken does not know (no config token, no principal) can no
   longer write; before, it wrote as `world`.
+- **New refusal:** a write whose text holds a secret answers outcome `secret_blocked` with the
+  kind of secret (`api_key`, `private_key`, `jwt`, `password`, `card_number`, `iban`, `ssn`, `national_id`) and
+  never the value. Ken stores nothing and sends nothing to a model. The check (`filters.py`) runs
+  in the MCP server before the inbox, so it covers `tell`, the typed writes, `POST /`, `decide`
+  edits, `inbox_chat`, and the user's words in `inbox_apply` and `inbox_close`. A read's arguments
+  that hold a secret go to `read_log` as the kind only. Emails and phone numbers pass.
 - Callers are principals with rights: `read`, `propose`, `decide`, `inbox`, `as-owner`. Every MCP
   tool and plain-HTTP route needs one right, and one check (`principals.allowed()`) denies by
   default. `ken token add NAME --rights …`, `ken token list` and `ken token revoke NAME` make and

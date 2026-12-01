@@ -172,7 +172,8 @@ Code's own settings, `ken init` prints the `claude mcp add` command for you to r
   `ken service uninstall`, or `ken service install`. `ken status` shows whether the engine is live;
   `ken --version` shows the version.
 - Apps talk to the engine through `ken-mcp`. Writes wait for the engine: with the engine stopped, a
-  write returns outcome `queued` and applies when it starts, so do not send it again.
+  write returns outcome `queued` and applies when it starts, so do not send it again. A write that
+  holds a secret (an API key, a password, a card number) returns `secret_blocked`, and Ken keeps nothing.
 </details>
 
 Then, in Claude (Code or Desktop), say **"set up my world"**. Claude reads what it can reach (connected mail,

@@ -22,7 +22,6 @@ from .memory import store
 from .util import new_id, now_ms, real_ms
 
 _HEARTBEAT_MS = 15_000            # write the liveness heartbeat at most this often
-_TODAY_EVERY_MS = 15 * 60_000     # republish the Today panel this often
 
 
 def _said_at(action) -> int | None:
@@ -65,8 +64,6 @@ class Engine:
     def __init__(self) -> None:
         self.llm = None                            # the model reconcile() reads messages with (app sets it)
         self.judge = None                          # the judge for every write (app sets it)
-        self.rank = None                           # the Today panel's ranker (app sets it)
-        self._today_at = 0                         # when the Today panel was last published
         self._last_heartbeat = 0                   # throttles the liveness write
         self._last_sched_min = -1                  # the time-driven work runs once a minute
         self._chatting: set[str] = set()   # Inbox items with a Dreamer turn running
@@ -236,7 +233,7 @@ class Engine:
 
     async def tick(self) -> None:
         """One turn: hear the user (pump the inbox), then the once-a-minute time-driven
-        work (the Today panel, the maintainer, the Dreamer)."""
+        work (the maintainer, the Dreamer)."""
         # heartbeat FIRST (throttled), so the header goes live the moment the loop is
         # running. A truly dead engine is still caught by the process supervisor.
         hb = real_ms()        # liveness stays on the wall clock, even under KEN_NOW
@@ -249,29 +246,8 @@ class Engine:
         now_min = now // 60_000
         if now_min != self._last_sched_min:
             self._last_sched_min = now_min
-            if now - self._today_at >= _TODAY_EVERY_MS:
-                self._today_at = now
-                await self._run_today(now)
             await self._run_maintainer(now)
             await self._run_dreamer(now)
-
-    async def _run_today(self, now: int) -> None:
-        """Republish the Today panel: the lanes `tasks` and `/today` read. Decisions (when on)
-        ranks the untimed tasks into today / this week; one failure never aborts the tick."""
-        from .agents import assistant_view as view
-        try:
-            tasks = await store.open_tasks()
-            untimed = [t.text for t in tasks if not t.deadline]
-            scores = None
-            if self.rank and untimed:
-                scores = await self.rank(untimed, instructions=view.RUBRIC_ASK, rubric=view.RUBRIC)
-                if scores is not None and len(scores) != len(untimed):
-                    scores = None                 # a short or odd answer: the deterministic lanes
-            await store.set_view(bus.MAIN, view.build_view(
-                tasks, now, events=await store.recent_events(200), done=await store.done_since(now - 7 * 86_400_000),
-                scores=scores, ranked_at=now if scores is not None else None))
-        except Exception as exc:  # noqa: BLE001 — audited, never fatal
-            await self._audit("today_error", "today", repr(exc))
 
     async def _run_maintainer(self, now: int) -> None:
         """The daily maintenance pass (stale-task cards); one failure never aborts the tick."""

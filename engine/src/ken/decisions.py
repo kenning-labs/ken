@@ -7,7 +7,7 @@ keeps it on whatever the main model is (the main model on DeepSeek, the judge on
 a malformed reply is LOGGED and returns None, so each caller picks its own fallback.
 
 `decisions.provider: jev` answers the same questions with TypeSafe's Jev (`POST /v1/systemone`): the
-same `decide`, the same answer shapes, so the judge and the ranker do not know which one they talk to.
+same `decide`, the same answer shapes, so the judge does not know which one it talks to.
 """
 from __future__ import annotations
 
@@ -70,8 +70,8 @@ class Jev(Decisions):
     choice -> choice (criteria {value: description}; no description = the value alone), predicate -> noul
     (the probability of yes), score -> score (criteria = the levels in order; the answer is the expected
     level, from 0). `state` takes the evidence as it is (Jev reads a string, an object or a list).
-    The answers come back in the shapes the callers already read. The callers' limits (241 choices, 400
-    score questions a call) are inside Jev's (255 criteria; no stated cap on questions)."""
+    The answers come back in the shapes the callers already read. The callers' limits (241 choices a call)
+    are inside Jev's (255 criteria; no stated cap on questions)."""
     label = "jev"
     _path = "/systemone"
 

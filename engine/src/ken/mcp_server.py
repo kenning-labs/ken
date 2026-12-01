@@ -32,7 +32,6 @@ from contextvars import ContextVar
 from datetime import datetime
 
 from . import __version__, config, db
-from .agents import assistant_view
 from .captures import BATCH
 from .consent import gate
 from .contracts import Action, ActionKind, RenderableKind, link_sentence
@@ -50,6 +49,7 @@ from .util import (
     owner_label,
     slug,
     title_of,
+    when_label,
 )
 
 _MAX_TEXT = 2000
@@ -196,23 +196,58 @@ def _iso(ms: int | None) -> str | None:
     return datetime.fromtimestamp(ms / 1000).strftime("%Y-%m-%dT%H:%M") if ms else None  # noqa: DTZ006
 
 
-async def _lanes(tasks, now: int) -> dict:
-    # the published panel holds kip's Decisions ranking of the untimed backlog (by task id); an
-    # untimed task it has not seen yet lands in someday, as it would on the panel.
-    view = await store.get_view(bus.MAIN) or {}
-    lane_of = {tid: item.get("label") for b in view.get("blocks", []) or [] if b.get("type") == "lanes"
-               for item in b.get("items", []) or [] for tid in item.get("ids", []) or []}
-    step = {"today": 2, "this week": 1}
-    scores = [step.get(lane_of.get(t.id), 0) for t in tasks if not t.deadline]
-    return assistant_view.lanes_for(tasks, now, scores)
+LANES = ("overdue", "today", "this week", "someday")
+
+
+def _date_only(ms: int) -> bool:
+    """A task due at local midnight carries a DAY, not a time (the date-only convention): it is
+    due for that whole day, not overdue from 00:00."""
+    d = datetime.fromtimestamp(ms / 1000)  # noqa: DTZ006 — local wall clock, by design
+    return d.hour == 0 and d.minute == 0
+
+
+def _lanes(tasks, now: int) -> dict[str, list]:
+    """The open tasks in deadline lanes: past → overdue, the rest of today → today, within 7 days
+    → this week, later or no deadline → someday. A date-only task is due for its whole day."""
+    day_end = int(datetime.fromtimestamp(now / 1000).replace(hour=23, minute=59, second=59).timestamp() * 1000)  # noqa: DTZ006
+    out: dict[str, list] = {label: [] for label in LANES}
+    for t in tasks:
+        due = t.deadline
+        if due and _date_only(due):
+            due = min(due + 86_400_000 - 1, int(datetime.fromtimestamp(due / 1000)  # noqa: DTZ006
+                                               .replace(hour=23, minute=59, second=59).timestamp() * 1000))
+        lane = ("someday" if not due else "overdue" if due < now else "today" if due <= day_end
+                else "this week" if due - now <= 7 * 86_400_000 else "someday")
+        out[lane].append(t)
+    return out
+
+
+def _due_label(t, now: int, *, overdue: bool) -> str:
+    """A task's due label: '⏰ Sat 6pm · 12d overdue', 'due Fri' for a date-only task, '' for none."""
+    if not t.deadline:
+        return ""
+    if _date_only(t.deadline):
+        d = datetime.fromtimestamp(t.deadline / 1000)  # noqa: DTZ006 — local, by design
+        label = f"due {d:%a}" if now - t.deadline < 6 * 86_400_000 else f"due {d:%a %b} {d.day}"
+        return f"{label} · {_age(t.deadline + 86_400_000, now)}" if overdue else label
+    label = f"⏰ {when_label(t.deadline, now)}"
+    return f"{label} · {_age(t.deadline, now)}" if overdue else label
+
+
+def _age(ms: int, now: int) -> str:
+    d = (now - ms) // 86_400_000
+    if d >= 1:
+        return f"{d}d overdue"
+    h = (now - ms) // 3_600_000
+    return f"{h}h overdue" if h >= 1 else "just now"
 
 
 async def today(now: int | None = None) -> str:
-    """The task lanes as kip last ranked them, as plain text (the phone Shortcut's view)."""
+    """The open tasks in deadline lanes, as plain text (the phone Shortcut's view)."""
     now = now or now_ms()
     out: list[str] = []
-    lanes = await _lanes(await store.open_tasks(), now)
-    for label in ("overdue", "today", "this week", "someday"):
+    lanes = _lanes(await store.open_tasks(), now)
+    for label in LANES:
         if lanes[label]:
             out.append(f"{label}:")
             out += [f"  - {t.text}" for t in lanes[label]]
@@ -396,7 +431,7 @@ TASK_STATUSES = ("open", "done", "dropped", "all")
 
 
 async def tasks(filter: str = "", now: int | None = None, status: str = "open", since: str = "") -> str:
-    """Open tasks with id, due, age, project, evidence and the lane kip last published; plus how many
+    """Open tasks with id, due, age, project, evidence and their deadline lane; plus how many
     questions wait for the user. `filter`: a lane name, or a substring of the text or the project.
     `status`: open (default) | done | dropped | all — closed rows carry status, completed, drop_reason.
     `since`: a local ISO date; closed rows only when closed (else created) at or after it."""
@@ -410,7 +445,7 @@ async def tasks(filter: str = "", now: int | None = None, status: str = "open", 
         return json.dumps({"error": f"since must be a local ISO date, not {str(since)[:20]!r}"})
     deps = await store.deps_map()
     all_open = await store.open_tasks() if status in ("open", "all") else []
-    lanes = await _lanes(all_open, now)
+    lanes = _lanes(all_open, now)
     f = (filter or "").strip().lower()
     notes = {e.kind: f"{title_of(e.kind)} {e.content}".lower() for e in await store.get_structured("projects.")}
     words = find_words(f)
@@ -425,14 +460,14 @@ async def tasks(filter: str = "", now: int | None = None, status: str = "open", 
         return bool(words) and all(w in hay for w in words)
 
     rows = []
-    lanes_all = [(label, t) for label in ("overdue", "today", "this week", "someday") for t in lanes[label]]
-    missed = bool(f) and f not in ("overdue", "today", "this week", "someday") and status == "open" \
+    lanes_all = [(label, t) for label in LANES for t in lanes[label]]
+    missed = bool(f) and f not in LANES and status == "open" \
         and lanes_all and not any(hit(t) for _, t in lanes_all)
     for label, t in lanes_all:
         if f and not missed and f != label and not hit(t):
             continue
         rows.append(_task_row(t, now, deps, lane=label,
-                              age=assistant_view._due_label(t, now, overdue=(label == "overdue")) or None,
+                              age=_due_label(t, now, overdue=(label == "overdue")) or None,
                               created=_iso(t.created_at), **({"status": "open"} if status == "all" else {})))
     if status != "open":
         for t in await store.tasks_by_status(("done", "dropped") if status == "all" else (status,)):
@@ -690,7 +725,7 @@ async def world(now: int | None = None, budget_chars: int = 60_000) -> str:
             of.setdefault(lk["dst"], []).append(lk)
     open_now = await store.open_tasks()
     deps = await store.deps_map()
-    late_ids = {t.id for t in (await _lanes(open_now, now))["overdue"]}   # the same rule as tasks(): a date-only task is due all day
+    late_ids = {t.id for t in _lanes(open_now, now)["overdue"]}   # the same rule as tasks(): a date-only task is due all day
     # a task text, once: punctuation as spaces (so 'Node.js' meets the title 'node js'), and its names
     seen = [(t, re.sub(r"[\W_]+", " ", t.text.lower()), {n.lower() for n in _names_in(t.text)}) for t in open_now]
     family = frozenset(family_words([_title(e).lower() for e in ents if ns_of(e.kind) == "projects"]))

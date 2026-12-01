@@ -4,8 +4,7 @@ import json
 import time
 
 from ken import db, mcp_server
-from ken.agents import assistant_view
-from ken.contracts import Provenance, Renderable, RenderableKind
+from ken.contracts import Provenance, Renderable, RenderableKind, Task
 from ken.conversation import bus
 from ken.memory import store
 from ken.util import new_id, now_ms
@@ -102,16 +101,23 @@ async def test_today_is_the_lanes(tmp_path):
                                                           "someday:", "  - read that paper"]
 
 
-async def test_today_uses_the_lanes_kip_published(tmp_path):
-    """An untimed task kip ranked 'today' on the panel is 'today' here too, not someday."""
-    await _setup(tmp_path)
-    now = now_ms()
-    ship, _ = await store.add_task("ship the release notes", Provenance.USER_STATED)
-    await store.add_task("read that paper", Provenance.USER_STATED)
-    await store.set_view(bus.MAIN, assistant_view.build_view(await store.open_tasks(), now, scores=[2, 0]))
-    assert (await mcp_server.today(now)).splitlines() == ["today:", "  - ship the release notes",
-                                                          "someday:", "  - read that paper"]
-    assert ship in (await store.get_view(bus.MAIN))["blocks"][2]["items"][1]["ids"]
+def test_lanes_come_from_the_deadline_only():
+    from datetime import datetime
+    now = int(datetime(2026, 8, 14, 9, 0).timestamp() * 1000)             # noqa: DTZ001 — a Friday, local
+    midnight = int(datetime(2026, 8, 14).timestamp() * 1000)              # noqa: DTZ001 — a date-only deadline
+    hour = 3_600_000
+    tasks = [Task(id="p", text="pay the invoice", deadline=now - 50 * hour),
+             Task(id="q", text="file taxes", deadline=midnight - 86_400_000),   # date-only, yesterday
+             Task(id="m", text="call mom", deadline=now + 2 * hour),
+             Task(id="r", text="renew passport", deadline=midnight),           # date-only: due all of today
+             Task(id="w", text="dentist", deadline=now + 3 * 24 * hour),
+             Task(id="s", text="book flights", deadline=now + 30 * 24 * hour),
+             Task(id="u", text="read that paper")]                               # no deadline
+    lanes = mcp_server._lanes(tasks, now)
+    assert {k: [t.id for t in v] for k, v in lanes.items()} == {
+        "overdue": ["p", "q"], "today": ["m", "r"], "this week": ["w"], "someday": ["s", "u"]}
+    assert "2d overdue" in mcp_server._due_label(tasks[0], now, overdue=True)
+    assert mcp_server._due_label(tasks[3], now, overdue=False) == "due Fri"
 
 
 def test_server_builds_with_every_tool():

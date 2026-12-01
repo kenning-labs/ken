@@ -16,7 +16,6 @@ from .consent.judge import DecisionsJudge, FallbackJudge, LlmJudge
 from .decisions import build_decisions
 from .engine import Engine
 from .llm import build_llm, resolve_model
-from .rank import DecisionsRanker
 
 
 def build_engine() -> Engine:
@@ -25,15 +24,13 @@ def build_engine() -> Engine:
     The judge runs on the FAST tier; with no key its LLM is None, so the gate applies directly
     (a self-hoster with no key still runs). OpenAI Decisions is on by default with an OpenAI key
     (`decisions.enabled: false` turns it off; `decisions.provider: jev` = TypeSafe Jev): it is
-    then the PRIMARY judge and the Today panel's ranker, and the LLM judge answers only when it
-    fails. reconcile() reads on the REASONING tier (override key ``Assistant``)."""
+    then the PRIMARY judge, and the LLM judge answers only when it fails. reconcile() reads on the REASONING tier (override key ``Assistant``)."""
     llm_cfg = config.section("llm")
     eng = Engine()
     judge_llm = build_llm(llm_cfg, model=resolve_model(llm_cfg, tier="fast", agent="Judge"))
     judge = LlmJudge(judge_llm) if judge_llm is not None else None
     decisions = build_decisions(config.section("decisions"), llm_cfg)
     if decisions is not None:
-        eng.rank = DecisionsRanker(decisions)
         dj = DecisionsJudge(decisions)
         judge = FallbackJudge(dj, judge) if judge is not None else dj
     eng.judge = judge

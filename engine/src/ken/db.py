@@ -155,20 +155,11 @@ CREATE TABLE IF NOT EXISTS kv (
   updated_at  INTEGER NOT NULL
 );
 
--- counters for observability: ticks, agent runs, connector polls (read by the CLI)
+-- counters for observability: the tick heartbeat (read by `ken status`)
 CREATE TABLE IF NOT EXISTS stats (
   name        TEXT PRIMARY KEY,
   count       INTEGER NOT NULL DEFAULT 0,
   last_at     INTEGER
-);
-
--- current view per conversation: an agent's rendered panel spec (opaque json the
--- engine never parses). One row per conversation — the latest, not a log. An
--- interface reads it and draws the primitives; the engine stays agent-agnostic.
-CREATE TABLE IF NOT EXISTS views (
-  conversation_id TEXT PRIMARY KEY,
-  body            TEXT NOT NULL,          -- json: {title, blocks:[...]}
-  at              INTEGER NOT NULL
 );
 
 -- the Dreamer's Inbox: what one night found that needs the user (ask) or is worth a look
@@ -347,8 +338,9 @@ async def init_db() -> None:
         await _add_column(conn, "events", "until", "INTEGER")     # when it stops mattering: hides, never deletes
         await _add_column(conn, "structured", "url", "TEXT")      # an asset's link (a sheet, a repo, a doc)
         # the connector layer is gone (agents fetch through their own tools), and so are the
-        # chat-client tables nothing read; drop them on a DB that still has them. Idempotent.
-        for t in ("raw_events", "metrics", "notes", "conversations", "channel_cursors", "agent_log"):
+        # chat-client tables nothing read and the Today panel's `views`; drop them on a DB that
+        # still has them. Idempotent.
+        for t in ("raw_events", "metrics", "notes", "conversations", "channel_cursors", "agent_log", "views"):
             await conn.execute(f"DROP TABLE IF EXISTS {t}")
         await conn.commit()
 

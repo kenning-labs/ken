@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Owner-only HTTP routes, for Ken Cloud's Settings page and chat: `GET /tokens` (the principals made
+  with `ken token add`, their rights and their tokens' short ids; no secret, no hash), `POST /tokens`
+  `{name, rights: [...]}` (201 `{name, id, token}`: the token is in this answer only, Ken stores its
+  sha256), `DELETE /tokens/<name>` (the principal and all its tokens; `?token=<id>` for one token;
+  404 when nothing was live), and `POST /secret-check` `{text}` → `{secret: <kind> | null}` (the
+  filter of `filters.py`; the answer never holds the text). Only the owner principal may call them:
+  any other principal gets 403, even one with every right. With no token at all (the gate is off) they
+  answer 403 to every caller: the first token comes from `ken token add`. One more token for a name
+  keeps that name's rights: other rights answer 409. They are not MCP tools, because every OAuth app
+  acts as the owner. The body cap and the rate limit apply as on every route.
 - HTTP limits. A request body over `http.max_body_bytes` (default 256 KB) answers 413 for every
   caller, with or without a Content-Length; no route sees it. Each principal but the owner gets
   `http.rate_per_minute` HTTP requests a minute (default 60), then 429 with `Retry-After`. An MCP

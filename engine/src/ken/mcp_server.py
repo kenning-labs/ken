@@ -17,7 +17,8 @@ prefix instead: https://<your-host>/t/<token>/mcp — the secret is then in a UR
 propose; their writes are world input); `ken token add` makes a caller with its own token and
 rights (principals.py). Every tool and route needs one right, checked by `principals.allowed()`.
 The same server answers `POST /` (text in, kip's reply out — the iPhone Shortcut) and
-`GET /today`. The Bearer token is the only gate: set one before you expose it.
+`GET /today`, and for the owner's token only `/tokens` and `/secret-check` (Ken Cloud's Settings
+and chat). The Bearer token is the only gate: set one before you expose it.
 """
 from __future__ import annotations
 
@@ -1072,6 +1073,8 @@ REQUIRES = {
     **{t: "inbox" for t in ("inbox_chat", "inbox_apply", "inbox_close")},
 }
 ROUTE_REQUIRES = {"POST /": "propose:any", "GET /today": "read:tasks", "GET /pending": "read:any"}
+# the routes only the owner principal may call (http_app's not_owner); every HTTP route is here or above
+OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "DELETE /tokens/{name}", "POST /secret-check"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
 
 
@@ -1471,7 +1474,7 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
     its loopback-only Host check. The token that matched sets the caller's principal."""
     from mcp.server.transport_security import TransportSecuritySettings
     from starlette.requests import Request
-    from starlette.responses import PlainTextResponse
+    from starlette.responses import JSONResponse, PlainTextResponse
 
     srv = build_server()
 
@@ -1507,6 +1510,71 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
             return no
         mine = None if principals.allowed(await _principal(), "decide") else _caller()   # else only its own cards
         return PlainTextResponse(await pending_digest(channel=mine) or "No open questions.")
+
+    # The owner's routes (OWNER_ROUTES): the callers and their tokens, and the secret check (Ken Cloud's
+    # chat). Not MCP tools: every OAuth app acts as the owner, so a tool would let any app make tokens.
+    # Owner = the owner principal only; a principal with every right is still not the owner.
+    async def not_owner() -> JSONResponse | None:
+        if not (accepted or await principals.any_token()):
+            # no token anywhere: the gate is off and every caller (a web page's form post too) is the
+            # owner. The first token comes from `ken token add` or `http.token`, never from here.
+            return JSONResponse({"error": "forbidden: no token is set; make one with `ken token add`"}, 403)
+        p = await _principal()
+        return None if p is not None and p.id == principals.OWNER_ID else JSONResponse(
+            {"error": "forbidden: only the owner's token"}, 403)
+
+    async def json_body(request: Request) -> dict | None:
+        try:
+            body = json.loads(await request.body())
+        except (ValueError, RecursionError):
+            return None
+        return body if isinstance(body, dict) else None
+
+    @srv.custom_route("/tokens", methods=["GET"])
+    async def tokens_list(_: Request) -> JSONResponse:
+        """Every principal made with `ken token add`, its rights and its tokens' short ids (no secret)."""
+        return await not_owner() or JSONResponse({"principals": await principals.listing()})
+
+    @srv.custom_route("/tokens", methods=["POST"])
+    async def tokens_add(request: Request) -> JSONResponse:
+        """{name, rights: [...]} -> 201 {name, id, token}: the token is in this answer only (Ken keeps its sha256)."""
+        if no := await not_owner():
+            return no
+        body = await json_body(request)
+        rights = (body or {}).get("rights") or []
+        if body is None or not isinstance(rights, list) or not all(isinstance(r, str) for r in rights):
+            return JSONResponse({"error": 'send JSON: {"name": "...", "rights": ["read:tasks", ...]}'}, 400)
+        name = str(body.get("name") or "")
+        # one more token for a name keeps its rights: a different set here would change the rights of the
+        # tokens it has already (changing rights is not this route's job)
+        have = next((p for p in await principals.listing() if p["id"] == name and not p["revoked"]), None)
+        if have is None and not rights:
+            return JSONResponse({"error": "a new name needs rights"}, 400)
+        if have is not None and rights and sorted(set(rights)) != have["rights"]:
+            return JSONResponse({"error": f"'{name}' exists with other rights; revoke it or use a new name"}, 409)
+        try:
+            token, tid = await principals.add(name, rights or None)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, 400)
+        return JSONResponse({"name": name, "id": tid, "token": token}, 201)
+
+    @srv.custom_route("/tokens/{name}", methods=["DELETE"])
+    async def tokens_revoke(request: Request) -> JSONResponse:
+        """Revoke the principal `name` and all its tokens, or with `?token=<id>` that one token."""
+        if no := await not_owner():
+            return no
+        ok = await principals.revoke(request.path_params["name"], request.query_params.get("token", ""))
+        return JSONResponse({"revoked": ok}, 200 if ok else 404)
+
+    @srv.custom_route("/secret-check", methods=["POST"])
+    async def secret_check(request: Request) -> JSONResponse:
+        """{text} -> {secret: the kind or null}. Never the text: the answer and the errors hold no part of it."""
+        if no := await not_owner():
+            return no
+        body = await json_body(request)
+        if body is None or not isinstance(body.get("text"), str):
+            return JSONResponse({"error": 'send JSON: {"text": "..."}'}, 400)
+        return JSONResponse({"secret": filters.secret(body["text"])})
 
     gate_on = bool(token) or principals.any_token_sync()
     security = TransportSecuritySettings(enable_dns_rebinding_protection=False) if gate_on else None

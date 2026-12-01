@@ -56,9 +56,16 @@ def no_engine(monkeypatch):
     monkeypatch.setattr(mcp_server, "_post", answered)
 
 
-def test_every_tool_and_route_names_one_known_right():
+async def test_every_tool_and_route_names_one_known_right(tmp_path, monkeypatch):
+    await _setup(tmp_path)
     assert set(mcp_server.REQUIRES) == set(mcp_server.TOOL_NAMES)
-    assert set(mcp_server.ROUTE_REQUIRES) == {"POST /", "GET /today", "GET /pending"}
+    built, real = [], mcp_server.build_server
+    monkeypatch.setattr(mcp_server, "build_server", lambda: built.append(real()) or built[-1])
+    mcp_server.http_app("owner-secret")
+    routes = {f"{m} {r.path}" for r in built[0]._custom_starlette_routes for m in r.methods - {"HEAD"}}
+    # every plain-HTTP route needs one right, or is the owner's alone: a new route in neither fails here
+    assert routes == set(mcp_server.ROUTE_REQUIRES) | mcp_server.OWNER_ROUTES
+    assert not set(mcp_server.ROUTE_REQUIRES) & mcp_server.OWNER_ROUTES
     for right in set(mcp_server.REQUIRES.values()) | set(mcp_server.ROUTE_REQUIRES.values()):
         assert principals.valid_right(right) or right in ("read:any", "propose:any"), right
 

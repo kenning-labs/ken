@@ -98,8 +98,11 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
 - **MCP:** `ken-mcp` over stdio, or `ken-mcp --http` at `/mcp`. HTTP needs a Bearer token:
   `http.token` is the owner, each `http.agent_tokens` entry is one agent, and `ken token add` makes
   a caller (a principal) with its own token and rights (`read`, `propose`, `decide`, `inbox`,
-  `as-owner`). Every tool and route needs one right; `principals.allowed()` checks it and denies by
-  default. A client that cannot
+  `as-owner`, or one kind: `read:tasks`, `propose:people`, …). Every tool and route needs one right;
+  `principals.allowed()` checks it and denies by default. A caller with `read:<kind>` sees only those
+  kinds, row by row, in every read; `propose:<kind>` is checked in the engine for each write,
+  typed or from `tell`. A caller that cannot read every kind gets only the outcome and the card ids
+  of its writes. Reads by any caller but the owner go to `read_log` (kept 90 days). A client that cannot
   send a header puts the owner's token in the path (`/t/<token>/mcp`).
 - **Plain HTTP,** for a client with no MCP (a phone Shortcut, a script), with the same tokens:
   `POST /` (text in, Ken's reply out), `GET /today` (the deadline lanes), `GET /pending` (the open

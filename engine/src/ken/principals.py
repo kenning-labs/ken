@@ -24,8 +24,12 @@ from . import db as _db
 from .util import now_ms, slug
 
 RIGHTS = ("read", "propose", "decide", "inbox", "as-owner")
+# the kinds a right can name: `read:<kind>` reads one kind, `propose:<kind>` proposes one kind;
+# plain `read` / `propose` cover every kind (and any namespace outside this list)
+KINDS = ("tasks", "events", "people", "projects", "assets", "preferences", "facts")
 OWNER_ID = "owner"
 AGENT_RIGHTS = frozenset({"read", "propose"})     # an agent token from config: read all, propose (as `world`)
+READ_LOG_DAYS = 90
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
 
@@ -40,11 +44,33 @@ class Principal:
 
 
 OWNER = Principal(OWNER_ID, frozenset(RIGHTS))
+NOBODY = Principal("nobody", frozenset())         # an outside caller Ken does not know: no right at all
+
+
+def valid_right(right: str) -> bool:
+    verb, _, kind = right.partition(":")
+    return right in RIGHTS or (verb in ("read", "propose") and kind in KINDS)
 
 
 def allowed(p: Principal | None, right: str) -> bool:
-    """The one authority check. No principal, or a right it does not hold: no."""
-    return p is not None and right in p.rights
+    """The one authority check. No principal, or a right it does not hold: no. `read` covers every
+    `read:<kind>` and `propose` every `propose:<kind>`; `read:any` / `propose:any` ask for at least
+    one kind (the rows are then filtered by kind)."""
+    if p is None:
+        return False
+    if right in p.rights:
+        return True
+    verb, _, kind = right.partition(":")
+    if verb not in ("read", "propose") or not kind:
+        return False
+    return verb in p.rights or (kind == "any" and any(r.startswith(verb + ":") for r in p.rights))
+
+
+def readable(p: Principal | None) -> frozenset | None:
+    """The kinds a caller may read: None = every kind; else the kinds its `read:<kind>` rights name."""
+    if allowed(p, "read"):
+        return None
+    return frozenset(r.split(":", 1)[1] for r in (p.rights if p else ()) if r.startswith("read:"))
 
 
 def id_of_channel(channel: str | None) -> str | None:
@@ -120,9 +146,10 @@ async def add(name: str, rights: list[str] | None) -> tuple[str, str]:
         raise ValueError("a name is 1-40 characters: a-z, 0-9 and '-', starting with a letter or digit")
     if name == OWNER_ID or name in config_agents():
         raise ValueError(f"'{name}' is taken (the owner, or an agent token in config)")
-    bad = [r for r in rights or [] if r not in RIGHTS]
+    bad = [r for r in rights or [] if not valid_right(r)]
     if bad:
-        raise ValueError(f"unknown right(s) {', '.join(bad)}; rights are {', '.join(RIGHTS)}")
+        raise ValueError(f"unknown right(s) {', '.join(bad)}; rights are {', '.join(RIGHTS)}, "
+                         f"or read:<kind> / propose:<kind> for a kind in {', '.join(KINDS)}")
     token = secrets.token_urlsafe(32)
     now = now_ms()
     async with _db.get_db() as c:
@@ -163,3 +190,14 @@ async def revoke(name: str, token_id: str = "") -> bool:
             await c.execute("UPDATE tokens SET revoked_at=? WHERE principal=? AND revoked_at IS NULL", (now, name))
         await c.commit()
     return cur.rowcount > 0
+
+
+async def log_read(pid: str, what: str, args: dict | None = None) -> None:
+    """One row per read by a caller other than the owner: who, which tool or route, its arguments,
+    when. Rows older than READ_LOG_DAYS go."""
+    now = now_ms()
+    async with _db.get_db() as c:
+        await c.execute("INSERT INTO read_log (principal, what, args, at) VALUES (?,?,?,?)",
+                        (pid, what, json.dumps(args or {}, sort_keys=True, default=str)[:500], now))
+        await c.execute("DELETE FROM read_log WHERE at < ?", (now - READ_LOG_DAYS * 86_400_000,))
+        await c.commit()

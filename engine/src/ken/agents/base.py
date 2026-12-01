@@ -28,6 +28,7 @@ class Context:
     said_at: int | None = None   # ms epoch the message was SAID (tell(at=...)); None = now
     provenance: Any = None       # the provenance this turn's writes carry (clamped by the caller's
                                  # token ceiling); None = each capture's default
+    principal: Any = None        # the caller (principals.py): what it may propose. None = Ken itself
     # ── injected capabilities (built by the engine) ──
     # The preloaded structured/tasks/events above are the default-prompt SNAPSHOT —
     # the reliability floor. These capabilities are the LIVE + WRITE paths tools use.

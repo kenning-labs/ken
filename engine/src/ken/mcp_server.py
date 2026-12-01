@@ -81,6 +81,29 @@ def _caller() -> str:
     return _CALLER.get()
 
 
+# the kinds this call may read (principals.readable): None = every kind. The tool guard and the routes set
+# it; the reads below filter row by row with _can. A direct call from Ken's own code reads everything.
+_READABLE: ContextVar[frozenset | None] = ContextVar("ken_readable", default=None)
+
+
+def _can(kind: str) -> bool:
+    r = _READABLE.get()
+    return r is None or kind in r
+
+
+def _can_record(kind: str) -> bool:
+    """A structured record by its kind ("people.ruth"): its namespace must be readable."""
+    return _can(kind.split(".", 1)[0])
+
+
+async def _scoped(body: dict, keys: tuple) -> dict:
+    """A write's answer. A caller that cannot read every kind gets only the outcome and the card ids:
+    Ken's text can repeat any record."""
+    if principals.allowed(await _principal(), "read"):
+        return {k: body.get(k) for k in keys if k in body}
+    return {"outcome": body.get("outcome"), "cards": body.get("cards") or []}
+
+
 async def _principal() -> principals.Principal | None:
     """The caller's principal: the one the HTTP gate resolved, else the one behind the channel
     (stdio on the owner's machine is the owner). None = no rights."""
@@ -171,6 +194,9 @@ async def reply_to(text: str, channel: str, timeout: float = 120.0) -> str:
     # a caller that may write as the owner (a phone Shortcut, a device) speaks as the owner: it may move a slot they set by hand
     meta = {"provenance": "user"} if principals.allowed(await _principal(), "as-owner") else None
     body = await _post(ActionKind.MESSAGE, text, channel=channel, meta=meta, timeout=timeout)
+    if not principals.allowed(await _principal(), "read"):        # a scoped caller: the outcome only
+        cards = body.get("cards") or []
+        return f"outcome: {body.get('outcome')}" + (f"; cards: {', '.join(cards)}" if cards else "")
     return str(body.get("text") or (CARD_RAISED if body.get("cards") else NO_REPLY))
 
 
@@ -198,7 +224,7 @@ async def tell(text: str, source: str = "a coding session", timeout: float = 90.
     if ref:
         meta["ref"] = str(ref)[:2000]
     body = await _post(ActionKind.MESSAGE, f"(via {_tag(source)}) {text}", meta=meta, timeout=timeout)
-    return json.dumps({k: body.get(k) for k in ("text", "outcome", "cards", "result", "summary", "secret") if k in body})
+    return json.dumps(await _scoped(body, ("text", "outcome", "cards", "result", "summary", "secret")))
 
 
 async def typed(tool: str, args: dict, *, source: str = "", provenance: str = "agent",
@@ -209,7 +235,7 @@ async def typed(tool: str, args: dict, *, source: str = "", provenance: str = "a
     if ref:
         meta["ref"] = str(ref)[:2000]
     body = await _post(ActionKind.TOOL, json.dumps({"tool": tool, "args": args}), meta=meta, timeout=timeout)
-    return json.dumps({k: body.get(k) for k in ("text", "outcome", "cards", "result", "secret") if k in body})
+    return json.dumps(await _scoped(body, ("text", "outcome", "cards", "result", "secret")))
 
 
 # ── reads: straight from the store, no model, no engine ───────────────────────────────
@@ -600,7 +626,7 @@ async def get_context(task_id: str, now: int | None = None, budget_chars: int = 
     task_refs = {ev.ref for ev in task.evidence}
     related: list[dict] = []
     known_titles: list[str] = []
-    entries = await store.get_structured()
+    entries = [e for e in await store.get_structured() if _can_record(e.kind)]
     family = frozenset(family_words([_title(e).lower() for e in entries]))
     for e in sorted(entries, key=lambda e: -(e.updated_at or 0)):
         title = _title(e)
@@ -646,9 +672,9 @@ async def get_context(task_id: str, now: int | None = None, budget_chars: int = 
     names = [r["name"].lower() for r in related]
     words = [w for w in text_l.split() if len(w) > 3]
     # by ref, any age; newest LAST — two reports logged in the same second keep insert order
-    reports = list(reversed(await store.events_citing(task.id)))
+    reports = list(reversed(await store.events_citing(task.id))) if _can("events") else []
     events = []
-    for ev in await store.recent_events(200, now=now):
+    for ev in await store.recent_events(200, now=now) if _can("events") else []:
         s_l = ev.summary.lower()
         if task.id in {x.ref for x in ev.evidence}:
             continue
@@ -659,7 +685,8 @@ async def get_context(task_id: str, now: int | None = None, budget_chars: int = 
     mine = {w.lower() for w in (me if isinstance(me, list) else str(me).split())}
     gaps = [n for n in _names_in(task.text) if n.lower() not in mine and n.lower() not in family
             and not any(n.lower() in t for t in known_titles)]
-    cards = [c for c in await pending_cards()
+    mine = None if principals.allowed(await _principal(), "decide") else _caller()   # else only its own cards
+    cards = [c for c in await pending_cards(channel=mine)
              if c.get("task_id") == task.id or text_l in (c["question"] or "").lower()]
     out = {
         "task": {"id": task.id, "text": task.text, "status": task.status, "deadline": _iso(task.deadline),
@@ -692,7 +719,7 @@ async def who_is(name: str) -> str:
     """One person or project by name, with its note, evidence and the recent events that
     mention it — or 'unknown; find out' with what to check."""
     key = slug(name)
-    everything = await store.get_structured()
+    everything = [e for e in await store.get_structured() if _can_record(e.kind)]
     entities = [e for e in everything if e.kind.split(".", 1)[0] in ("people", "projects")]
     hits = [e for e in entities if e.kind.split(".", 1)[-1] == key or _title(e).lower() == name.strip().lower()]
     if not hits:
@@ -708,7 +735,7 @@ async def who_is(name: str) -> str:
                            "then": "tell('<who they are, one or two sentences>', source='<where you looked>')"})
     e = hits[0]
     mentions = [{"what": ev.summary, "when": _iso(ev.at)} for ev in await store.recent_events(200)
-                if _title(e).lower() in ev.summary.lower()][:5]
+                if _can("events") and _title(e).lower() in ev.summary.lower()][:5]
     by_kind = {x.kind: x for x in everything}
     links = []
     for lk in await store.links_of([e.kind]):
@@ -737,7 +764,7 @@ async def world(now: int | None = None, budget_chars: int = 60_000) -> str:
     and the tasks that name a person. Straight from the store: no model, no engine. The list a surface
     draws from; who_is(name) has one entity's full note, evidence and mentions."""
     now = now or now_ms()
-    everything = await store.get_structured()
+    everything = [e for e in await store.get_structured() if _can_record(e.kind)]
     by_kind = {e.kind: e for e in everything}
     ns_of = lambda kind: kind.split(".", 1)[0]
     ents = [e for e in everything if ns_of(e.kind) in ("projects", "people", "assets")]
@@ -746,7 +773,7 @@ async def world(now: int | None = None, budget_chars: int = 60_000) -> str:
         if lk["src"] in by_kind and lk["dst"] in by_kind:
             of.setdefault(lk["src"], []).append(lk)
             of.setdefault(lk["dst"], []).append(lk)
-    open_now = await store.open_tasks()
+    open_now = await store.open_tasks() if _can("tasks") else []
     deps = await store.deps_map()
     late_ids = {t.id for t in _lanes(open_now, now)["overdue"]}   # the same rule as tasks(): a date-only task is due all day
     # a task text, once: punctuation as spaces (so 'Node.js' meets the title 'node js'), and its names
@@ -839,13 +866,13 @@ async def find(query: str) -> str:
 
     tasks, events = {}, {}
     for w in words:                                    # the store matches one substring at a time
-        for t in await store.find_tasks(w, include_done=True, limit=200):
+        for t in await store.find_tasks(w, include_done=True, limit=200) if _can("tasks") else []:
             tasks[t.id] = t
-        for e in await store.find_events(w, limit=200):
+        for e in await store.find_events(w, limit=200) if _can("events") else []:
             events[e.id] = e
     ranked_t = sorted(tasks.values(), key=lambda t: -score(t.text, t.project or ""))[:20]
     ranked_e = sorted(events.values(), key=lambda e: -score(e.summary))[:20]
-    beliefs = [(score(_title(e), e.content), e) for e in await store.get_structured()]
+    beliefs = [(score(_title(e), e.content), e) for e in await store.get_structured() if _can_record(e.kind)]
     ranked_b = [e for n, e in sorted((x for x in beliefs if x[0]), key=lambda x: -x[0])][:20]
     deps = await store.deps_map()
     ts = [_task_row(t, None, deps, status=t.status, **({"drop_reason": t.drop_reason} if t.status == "dropped" else {}))
@@ -1025,15 +1052,21 @@ TOOL_NAMES = frozenset({"tasks", "get_context", "who_is", "find", "add_task", "c
 
 # The right each tool and each plain-HTTP route needs (principals.RIGHTS). `allowed()` checks it on
 # every call; a tool or route missing here fails at build time and in the table test.
+# `read:any` / `propose:any` = at least one kind: the rows (reads) or the capture (writes, in the engine)
+# are then checked kind by kind. Plain `read` = every kind: a view that mixes kinds or holds Ken's text.
 REQUIRES = {
-    **{t: "read" for t in ("tasks", "get_context", "who_is", "find", "world", "events", "chat_history",
-                           "pending", "inbox")},
-    **{t: "propose" for t in ("add_task", "complete_task", "discard_task", "reschedule_task", "schedule_task",
-                              "assign_task", "link_tasks", "log_event", "remember", "forget", "tell", "hydrate")},
+    **{t: "read:tasks" for t in ("tasks", "get_context")},
+    "events": "read:events",
+    **{t: "read:any" for t in ("who_is", "find", "world", "pending")},
+    **{t: "read" for t in ("chat_history", "inbox", "hydrate")},
+    **{t: "propose:tasks" for t in ("add_task", "complete_task", "discard_task", "reschedule_task", "schedule_task",
+                                    "assign_task", "link_tasks")},
+    "log_event": "propose:events",
+    **{t: "propose:any" for t in ("remember", "forget", "tell")},
     "decide": "decide",
     **{t: "inbox" for t in ("inbox_chat", "inbox_apply", "inbox_close")},
 }
-ROUTE_REQUIRES = {"POST /": "propose", "GET /today": "read", "GET /pending": "read"}
+ROUTE_REQUIRES = {"POST /": "propose:any", "GET /today": "read:tasks", "GET /pending": "read:any"}
 FORBIDDEN = "forbidden: this token has no `{}` right"
 
 
@@ -1101,9 +1134,16 @@ def build_server():
         def guard(fn):
             @functools.wraps(fn)
             async def checked(*args, **kwargs):
-                if not principals.allowed(await _principal(), right):
+                p = await _principal()
+                if not principals.allowed(p, right):
                     return json.dumps({"outcome": "forbidden", "text": FORBIDDEN.format(right)})
-                return await fn(*args, **kwargs)
+                if right.startswith("read") and p.id != principals.OWNER_ID:
+                    await principals.log_read(p.id, name, kwargs)
+                tok = _READABLE.set(principals.readable(p))
+                try:
+                    return await fn(*args, **kwargs)
+                finally:
+                    _READABLE.reset(tok)
             return register(checked)
         return guard
 
@@ -1419,8 +1459,15 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
     srv = build_server()
 
     async def refused(route: str) -> PlainTextResponse | None:
-        right = ROUTE_REQUIRES[route]
-        return None if principals.allowed(await _principal(), right) else PlainTextResponse(FORBIDDEN.format(right), 403)
+        """None when the caller may use the route (its readable kinds and its read-log row are set);
+        else the 403."""
+        right, p = ROUTE_REQUIRES[route], await _principal()
+        if not principals.allowed(p, right):
+            return PlainTextResponse(FORBIDDEN.format(right), 403)
+        if right.startswith("read") and p.id != principals.OWNER_ID:
+            await principals.log_read(p.id, route)
+        _READABLE.set(principals.readable(p))         # this request only: the gate resets it after
+        return None
 
     @srv.custom_route("/", methods=["POST"])
     async def inbox(request: Request) -> PlainTextResponse:
@@ -1471,10 +1518,11 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
                 if p is None:
                     resp = PlainTextResponse("unauthorized: the Bearer token does not match", 401)
                     return await resp(scope, receive, send)
-        tok, ptok = _CALLER.set(p.channel), _PRINCIPAL.set(p)
+        tok, ptok, rtok = _CALLER.set(p.channel), _PRINCIPAL.set(p), _READABLE.set(None)
         try:
             await app(scope, receive, send)
         finally:
+            _READABLE.reset(rtok)
             _PRINCIPAL.reset(ptok)
             _CALLER.reset(tok)
     return gated

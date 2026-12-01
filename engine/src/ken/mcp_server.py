@@ -8,7 +8,8 @@ Register once (stdio, same machine, same ~/.ken):
   claude mcp add ken -- ken-mcp
 
 Or serve it over HTTP (`ken-mcp --http`, the `http:` section of config.yaml: host, port,
-token, agent_tokens) and register from ANY machine, nothing to install there:
+token, agent_tokens, max_body_bytes, rate_per_minute) and register from ANY machine, nothing
+to install there:
   claude mcp add --transport http ken https://<your-host>/mcp --header "Authorization: Bearer <token>"
 A client that cannot send a header (a claude.ai custom connector) uses the token as a path
 prefix instead: https://<your-host>/t/<token>/mcp — the secret is then in a URL, so rotate it after.
@@ -49,6 +50,7 @@ from .util import (
     norm,
     now_ms,
     owner_label,
+    real_ms,
     slug,
     title_of,
     when_label,
@@ -1486,6 +1488,42 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
                 return p
         return None
 
+    cfg = config.section("http")
+    max_body, rate = int(cfg.get("max_body_bytes", 256 * 1024)), int(cfg.get("rate_per_minute", 60))
+    # ponytail: in memory, per process, a fixed one-minute window (up to 2x the rate across a window
+    # edge). Ken Cloud runs one engine process per user; a shared store if one engine ever runs several.
+    hits: dict[str, list[int]] = {}             # principal id -> [window start ms, calls in it]
+
+    def wait_for(pid: str) -> int:
+        """0 when `pid` may call now (the call counts); else the seconds until its window ends."""
+        now = real_ms()
+        start, n = hits.get(pid, (now, 0))
+        if not 0 <= now - start < 60_000:       # a new window, or the clock jumped
+            start, n = now, 0
+        if n >= rate:
+            return -(-(start + 60_000 - now) // 1000)
+        hits[pid] = [start, n + 1]
+        return 0
+
+    async def capped(scope, receive):
+        """The body read in full before any route sees it, as a `receive` that replays it; None
+        past `max_body`: a Content-Length over it is refused unread, any other body stops at the cap."""
+        length = dict(scope["headers"]).get(b"content-length", b"")
+        if length.isdigit() and int(length) > max_body:
+            return None
+        msgs, size = [], 0
+        while True:
+            msgs.append(msg := await receive())
+            size += len(msg.get("body", b""))
+            if size > max_body:
+                return None
+            if not msg.get("more_body"):         # the last chunk, or the client went away
+                break
+
+        async def replay():
+            return msgs.pop(0) if msgs else await receive()
+        return replay
+
     async def gated(scope, receive, send):
         p = principals.OWNER                     # no token anywhere: the loopback-only owner, as before
         if scope["type"] == "http" and (accepted or await principals.any_token()):
@@ -1499,6 +1537,19 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
                 if p is None:
                     resp = PlainTextResponse("unauthorized: the Bearer token does not match", 401)
                     return await resp(scope, receive, send)
+        if scope["type"] == "http":
+            # the owner (every OAuth app, the web app, the chat) is never limited; each other principal is
+            if p.id != principals.OWNER_ID and (wait := wait_for(p.id)):
+                resp = PlainTextResponse(f"too many requests: the limit is {rate} a minute for this token "
+                                         f"(http.rate_per_minute); retry in {wait}s", 429,
+                                         headers={"Retry-After": str(wait)})
+                return await resp(scope, receive, send)
+            body = await capped(scope, receive)
+            if body is None:
+                resp = PlainTextResponse(f"request body too large: the limit is {max_body} bytes "
+                                         "(http.max_body_bytes)", 413)
+                return await resp(scope, receive, send)
+            receive = body
         tok, ptok, rtok = _CALLER.set(p.channel), _PRINCIPAL.set(p), _READABLE.set(None)
         try:
             await app(scope, receive, send)

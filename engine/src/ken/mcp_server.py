@@ -1002,6 +1002,8 @@ async def inbox_apply(item_id: str, add: str | None = None) -> str:
         out = json.loads(await typed("remember", args, source="Dreamer", provenance="user", ref=ref[:2000]))
         if out.get("outcome") == "queued":
             return json.dumps({"outcome": "queued", "text": "Ken is busy. Press Apply again in a minute."})
+        if out.get("outcome") == "secret_blocked":     # the note as it is now holds a secret
+            return json.dumps(out)
         cards = out.get("cards") or []
     for card_id in cards:                                 # the tap was the consent
         await decide(card_id, True)

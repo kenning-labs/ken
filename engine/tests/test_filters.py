@@ -1,6 +1,7 @@
 """The secret filter: each kind of secret blocks, ordinary data never does, and a blocked write
 never reaches the inbox (so never the store, never a model)."""
 import json
+import time
 import uuid
 
 import pytest
@@ -15,15 +16,19 @@ R = "Q7mZ2kLp9XvB4nWc8TdR1yHs6JfG3aEu"
 SECRETS = {
     "api_key": ["sk-" + "proj-" + R + R, "sk-" + "ant-api03-" + R + R, "xai-" + R + R, "gh" + "p_" + R + "Ab12",
                 "github_" + "pat_" + R + "_" + R, "AK" + "IAZ3QX7MLP2VWB4NTC", "xo" + "xb-123456789012-" + R,
-                "AI" + "za" + R + "abc"],
+                "AI" + "za" + R + "abc", "1234567890" + ":AA" + R + "Ab1",
+                "https://api.telegram.org/bot" + "1234567890" + ":AA" + R + "Ab1/sendMessage",
+                "Authorization: FlyV1 " + "fm2_" + R + "+/" + R],
     "private_key": ["-----BEGIN " + "RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA", "-----BEGIN " + "OPENSSH PRIVATE KEY-----",
                     "-----BEGIN " + "PRIVATE KEY----- MIIEvQ", "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----"],
     "jwt": ["token " + "eyJ" + "hbGciOiJIUzI1NiJ9." + "eyJ" + "zdWIiOiJzYW0ifQ." + R],
     "password": ["db password=hunter2", "passwd: Tr0ub4dor&3", "PWD=bluebird", "the Password: correct-horse-9.",
                  "DB_PASSWORD=hunter2", "POSTGRES_PASSWORD=bluebird", "MYSQL_ROOT_PASSWORD: Tr0ub4dor&3",
-                 "dbPassword: hunter2", '{"password": "bluebird"}', "{'passwd': 'bluebird'}"],
+                 "dbPassword: hunter2", '{"password": "bluebird"}', "{'passwd': 'bluebird'}",
+                 "DATABASE_URL=postgres://app:" + "Xk9vQ2mLp7" + "@db.example.com/app", "https://sam:" + "bluebird@x.example",
+                 "password=~hunter2", "password=/x$Ecret", "password=${hunter2", "password=$ecret"],
     "card_number": ["4111111111111111", "card 4111 1111 1111 1111 exp 12/29", "5500-0000-0000-0004",
-                    "Amex 3782 822463 10005", "6011000990139424", "4222222222222", "2221000000000009",
+                    "Amex 3782 822463 10005", "6011000990139424", "2221000000000009",
                     "Diners 30569309025904", "JCB 3530111333300000"],
     "iban": ["GB82WEST12345698765432", "pay DE89 3704 0044 0532 0130 00 today", "NO93 8601 1117 947",
              "IBAN: FR14 2004 1010 0505 0001 3M02 606"],
@@ -43,6 +48,12 @@ CLEAN = [
     # placeholders, not passwords
     "PWD=/Users/sam/dev/ken", "pwd: ~/dev", "password=None", "password=null", '{"password": null}',
     "password=${DB_PASS}", "password: ********", "password: <redacted>", "DB_PASSWORD=<your password here>",
+    "require_password=true", '{"needs_password": true}', "PGPASSWORD=$DB_PASS", "PWD=$(pwd)", "password: [REDACTED]",
+    'The form field "password": required', "Store the team password: 1Password vault",
+    "DATABASE_URL=postgres://app:${DB_PASS}@db.example.com/app", "postgres://app:$DB_PASS@db", "ssh://git@github.com:22",
+    "http://localhost:8080/@sam",
+    # a 3-2-4 number that no one names an SSN; a 13-digit EAN barcode (and the 13-digit Visa form) that passes Luhn
+    "invoice 202-11-0001", "EAN 4006381333924", "4222222222222",
     # long numbers that pass Luhn but are no card brand's prefix and length: IMEI, e-ticket, ids
     "IMEI 356938035643809", "e-ticket 2201234567008", "ref 6012345678000003", "id 412345678900003",
     "order 5123456789000000002",
@@ -70,6 +81,40 @@ def test_ids_and_every_eval_case_pass():
     assert len(cases) > 20
     for case in cases:
         assert filters.secret(json.dumps(case), json.dumps(case, ensure_ascii=False), case.get("report")) is None, case["id"]
+
+
+@pytest.mark.parametrize("sep", ["\u00a0", "\u202f", "\u2009"])
+def test_unicode_spaces_full_width_digits_and_zero_width_characters_hide_nothing(sep):
+    for text, kind in [(sep.join(["card 4111", "1111", "1111", "1111"]), "card_number"),
+                       (sep.join(["DE89", "3704", "0044", "0532", "0130", "00"]), "iban"),
+                       ("card \uff14\uff11\uff11\uff11 1111 1111 1111", "card_number"),
+                       ("card 41\u200b11 1111 1111 1111", "card_number"), ("pass\u2060word=hunter2", "password"),
+                       ("\ufeffcard 4111 11\u200c11 1111 11\u200d11", "card_number")]:
+        assert filters.secret(text) == kind, text
+        assert filters.secret(json.dumps({"tool": "remember", "args": {"note": text}})) == kind, text   # `\u00a0`
+
+
+def test_json_keys_are_read():
+    links = [{"kind": "person", "name": "sam", "note:\n4111 1111 1111 1111": 1}]
+    assert filters.secret(json.dumps({"tool": "remember", "args": {"note": "x", "links": links}})) == "card_number"
+
+
+def test_every_pattern_is_linear_on_a_256_kb_adversarial_text():
+    n = 256 * 1024
+    for text in [("sk-" * n)[:n], ("eyJ-" * n)[:n], ("password: " * n)[:n], "4111 " * (n // 5),
+                 ("1234567890:A" * n)[:n], ("://a:" * n)[:n], ("123-45-" * n)[:n], "DE89 " * (4 * n // 5)]:
+        start = time.perf_counter()
+        assert filters.secret(text) is None
+        assert time.perf_counter() - start < 1, text[:12]
+    real = "sk-" + "proj-" + R + R
+    assert filters.secret(("sk-" * n)[:n] + " " + real) == "api_key"
+    assert filters.secret("eyJ-" * 1000 + " " + SECRETS["jwt"][0]) == "jwt"
+
+
+def test_json_nested_too_deep_does_not_raise():
+    for depth in (999, 100_000):
+        assert filters.secret("[" * depth + "]" * depth) is None
+    assert filters.secret("[" * 999 + '"card 4111 1111 1111 1111"' + "]" * 999) == "card_number"
 
 
 def test_only_strings_are_read():

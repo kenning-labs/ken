@@ -1073,6 +1073,8 @@ REQUIRES = {
     **{t: "inbox" for t in ("inbox_chat", "inbox_apply", "inbox_close")},
 }
 ROUTE_REQUIRES = {"POST /": "propose:any", "GET /today": "read:tasks", "GET /pending": "read:any"}
+# the routes only the owner principal may call (http_app's not_owner); every HTTP route is here or above
+OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "DELETE /tokens/{name}", "POST /secret-check"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
 
 
@@ -1509,10 +1511,14 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         mine = None if principals.allowed(await _principal(), "decide") else _caller()   # else only its own cards
         return PlainTextResponse(await pending_digest(channel=mine) or "No open questions.")
 
-    # The owner's routes: the callers and their tokens, and the secret check (Ken Cloud's chat). Not MCP
-    # tools: every OAuth app acts as the owner, so a tool would let any app make tokens. Owner = the
-    # owner principal only; a principal with every right is still not the owner.
+    # The owner's routes (OWNER_ROUTES): the callers and their tokens, and the secret check (Ken Cloud's
+    # chat). Not MCP tools: every OAuth app acts as the owner, so a tool would let any app make tokens.
+    # Owner = the owner principal only; a principal with every right is still not the owner.
     async def not_owner() -> JSONResponse | None:
+        if not (accepted or await principals.any_token()):
+            # no token anywhere: the gate is off and every caller (a web page's form post too) is the
+            # owner. The first token comes from `ken token add` or `http.token`, never from here.
+            return JSONResponse({"error": "forbidden: no token is set; make one with `ken token add`"}, 403)
         p = await _principal()
         return None if p is not None and p.id == principals.OWNER_ID else JSONResponse(
             {"error": "forbidden: only the owner's token"}, 403)
@@ -1539,6 +1545,13 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         if body is None or not isinstance(rights, list) or not all(isinstance(r, str) for r in rights):
             return JSONResponse({"error": 'send JSON: {"name": "...", "rights": ["read:tasks", ...]}'}, 400)
         name = str(body.get("name") or "")
+        # one more token for a name keeps its rights: a different set here would change the rights of the
+        # tokens it has already (changing rights is not this route's job)
+        have = next((p for p in await principals.listing() if p["id"] == name and not p["revoked"]), None)
+        if have is None and not rights:
+            return JSONResponse({"error": "a new name needs rights"}, 400)
+        if have is not None and rights and sorted(set(rights)) != have["rights"]:
+            return JSONResponse({"error": f"'{name}' exists with other rights; revoke it or use a new name"}, 409)
         try:
             token, tid = await principals.add(name, rights or None)
         except ValueError as exc:

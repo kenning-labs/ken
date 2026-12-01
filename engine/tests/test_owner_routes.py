@@ -30,6 +30,7 @@ async def _send(c, method, path, body, headers):
 
 
 async def test_only_the_owner_may_use_them(client):
+    assert {f"{m} {p}".replace("/coder", "/{name}") for m, p, _ in ROUTES} == mcp_server.OWNER_ROUTES   # each one is tried
     strong, _ = await principals.add("strong", list(principals.RIGHTS))     # every right is still not the owner
     for method, path, body in ROUTES:
         assert (await _send(client, method, path, body, {})).status_code == 401, path
@@ -65,6 +66,9 @@ async def test_bad_rights_and_bad_names_are_refused_and_nothing_is_made(client):
                  {"name": "coder", "rights": "read"}, {"name": "coder"}):
         r = await client.post("/tokens", headers=OWNER, json=body)
         assert r.status_code == 400 and r.json()["error"], (body, r.text)
+        assert "--" not in r.json()["error"]                                # HTTP words, not the CLI's flags
+    r = await client.post("/tokens", headers=OWNER, json={"name": "coder"})
+    assert r.json()["error"] == "a new name needs rights"
     r = await client.post("/tokens", headers=OWNER, content=b"not json")
     assert r.status_code == 400
     assert await principals.listing() == []
@@ -95,3 +99,35 @@ async def test_the_secret_check_names_the_kind_and_never_echoes_the_text(client)
         assert r.status_code == 400 and KEY not in r.text
     r = await client.post("/secret-check", headers=AGENT, json={"text": KEY})
     assert r.status_code == 403 and KEY not in r.text
+
+
+async def test_an_existing_name_gets_a_token_with_its_own_rights_only(client):
+    first = (await client.post("/tokens", headers=OWNER, json={"name": "coder", "rights": ["read:tasks"]})).json()
+    r = await client.post("/tokens", headers=OWNER, json={"name": "coder", "rights": ["read", "decide", "as-owner"]})
+    assert r.status_code == 409 and "revoke it or use a new name" in r.json()["error"]
+    assert (await principals.by_token(first["token"])).rights == frozenset({"read:tasks"})   # the first token kept its rights
+    r = await client.post("/tokens", headers=OWNER, json={"name": "coder", "rights": ["read:tasks", "read:tasks"]})
+    assert r.status_code == 201                                             # the same rights: one more token
+    r = await client.post("/tokens", headers=OWNER, json={"name": "coder"})
+    assert r.status_code == 201                                             # no rights: one more token with its rights
+    assert (await principals.by_token(r.json()["token"])).rights == frozenset({"read:tasks"})
+    assert len((await client.get("/tokens", headers=OWNER)).json()["principals"][0]["tokens"]) == 3
+
+
+async def test_with_no_token_anywhere_no_caller_is_the_owner_of_these_routes(tmp_path):
+    """A tokenless engine (loopback, gate off) treats every caller as the owner: a web page's simple form post
+    must not mint the first token, nor use the check."""
+    db.configure(str(tmp_path / "ken.db"))
+    await db.init_db()
+    app = mcp_server.http_app(None)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        r = await c.post("/tokens", headers={"content-type": "text/plain", "origin": "https://evil.example"},
+                         content=json.dumps({"name": "evil", "rights": ["read", "as-owner"]}))
+        assert r.status_code == 403 and "ken token add" in r.json()["error"]
+        for method, path, body in ROUTES:
+            assert (await _send(c, method, path, body, {})).status_code == 403, path
+        assert (await c.get("/today")).status_code == 200                   # the tokenless owner keeps the rest
+    assert await principals.listing() == [] and not await principals.any_token()
+    await principals.add("phone", ["read"])                                 # the CLI makes the first token
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=mcp_server.http_app(None)), base_url="http://t") as c:
+        assert (await c.get("/tokens")).status_code == 401                 # now the gate is on: a Bearer is needed

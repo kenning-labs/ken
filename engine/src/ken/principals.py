@@ -1,0 +1,165 @@
+"""Who calls Ken, and what each caller may do. (ARCHITECTURE.md)
+
+A principal is one caller: the owner, an agent token from config (`http.agent_tokens`), or a
+principal made with `ken token add`. A right is one thing it may do. `allowed()` is the one
+authority check, and it denies by default: an unknown caller may do nothing.
+
+The channel string stays the caller's identity on every row (`mcp:user` = the owner,
+`mcp:agent:<id>` = any other principal), so the cards a caller raised and the answers it may
+read keep working across the upgrade. Config tokens are read from config and never stored here;
+a token made with `ken token add` is stored as its sha256 only.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+
+from . import config
+from . import db as _db
+from .util import now_ms, slug
+
+RIGHTS = ("read", "propose", "decide", "inbox", "as-owner")
+OWNER_ID = "owner"
+AGENT_RIGHTS = frozenset({"read", "propose"})     # an agent token from config: read all, propose (as `world`)
+_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+
+
+@dataclass(frozen=True)
+class Principal:
+    id: str
+    rights: frozenset
+
+    @property
+    def channel(self) -> str:
+        return "mcp:user" if self.id == OWNER_ID else f"mcp:agent:{self.id}"
+
+
+OWNER = Principal(OWNER_ID, frozenset(RIGHTS))
+
+
+def allowed(p: Principal | None, right: str) -> bool:
+    """The one authority check. No principal, or a right it does not hold: no."""
+    return p is not None and right in p.rights
+
+
+def id_of_channel(channel: str | None) -> str | None:
+    """The principal id behind a channel: the owner for `mcp:user` (a token or stdio on the owner's
+    machine) and `cli:local`; the id for `mcp:agent:<id>`; None for anything else."""
+    c = str(channel or "")
+    if c in ("mcp:user", "cli:local"):
+        return OWNER_ID
+    if c.startswith("mcp:agent:") and c[len("mcp:agent:"):]:
+        return c[len("mcp:agent:"):]
+    return None
+
+
+def config_agents() -> set[str]:
+    """The principal ids of the agent tokens in config (`http.agent_tokens`)."""
+    return {slug(str(name)) for name, tok in (config.section("http").get("agent_tokens") or {}).items() if tok}
+
+
+async def resolve(pid: str | None) -> Principal | None:
+    """The principal and its rights, or None (no rights). A principal made with `ken token add`
+    wins over a config agent of the same id; a revoked one has no rights."""
+    if not pid:
+        return None
+    if pid == OWNER_ID:
+        return OWNER
+    async with _db.get_db() as c:
+        row = await (await c.execute("SELECT rights, revoked_at FROM principals WHERE id=?", (pid,))).fetchone()
+    if row is not None:
+        return None if row["revoked_at"] else Principal(pid, frozenset(json.loads(row["rights"])))
+    return Principal(pid, AGENT_RIGHTS) if pid in config_agents() else None
+
+
+async def of_action(action) -> Principal | None:
+    """The principal an Action came from: its `principal`, else (a row from before the column) its channel."""
+    return await resolve(getattr(action, "principal", "") or id_of_channel(getattr(action, "channel", "")))
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+async def by_token(token: str) -> Principal | None:
+    """The principal a stored token belongs to, or None (unknown or revoked)."""
+    if not token:
+        return None
+    async with _db.get_db() as c:
+        row = await (await c.execute(
+            "SELECT t.principal FROM tokens t JOIN principals p ON p.id = t.principal "
+            "WHERE t.hash=? AND t.revoked_at IS NULL AND p.revoked_at IS NULL", (_hash(token),))).fetchone()
+    return await resolve(row["principal"]) if row else None
+
+
+async def any_token() -> bool:
+    """True when a stored token is live: then the HTTP gate is on even with no config token."""
+    async with _db.get_db() as c:
+        row = await (await c.execute("SELECT 1 FROM tokens WHERE revoked_at IS NULL LIMIT 1")).fetchone()
+    return row is not None
+
+
+def any_token_sync() -> bool:
+    """`any_token` for code that is not async (the HTTP app, before it serves)."""
+    try:
+        with closing(sqlite3.connect(_db.db_path())) as c:
+            return c.execute("SELECT 1 FROM tokens WHERE revoked_at IS NULL LIMIT 1").fetchone() is not None
+    except sqlite3.Error:
+        return False                      # no tokens table yet: no stored token
+
+
+async def add(name: str, rights: list[str] | None) -> tuple[str, str]:
+    """A new token for principal `name` (created with `rights` when new; an existing principal keeps
+    its rights unless `rights` is given). Returns (the token, shown once; its short id)."""
+    if not _NAME.match(name or ""):
+        raise ValueError("a name is 1-40 characters: a-z, 0-9 and '-', starting with a letter or digit")
+    if name == OWNER_ID or name in config_agents():
+        raise ValueError(f"'{name}' is taken (the owner, or an agent token in config)")
+    bad = [r for r in rights or [] if r not in RIGHTS]
+    if bad:
+        raise ValueError(f"unknown right(s) {', '.join(bad)}; rights are {', '.join(RIGHTS)}")
+    token = secrets.token_urlsafe(32)
+    now = now_ms()
+    async with _db.get_db() as c:
+        row = await (await c.execute("SELECT revoked_at FROM principals WHERE id=?", (name,))).fetchone()
+        if row is not None and row["revoked_at"]:
+            raise ValueError(f"'{name}' is revoked; choose another name")
+        if row is None:
+            if not rights:
+                raise ValueError("a new principal needs --rights")
+            await c.execute("INSERT INTO principals (id, rights, created_at) VALUES (?,?,?)",
+                            (name, json.dumps(sorted(set(rights))), now))
+        elif rights:
+            await c.execute("UPDATE principals SET rights=? WHERE id=?", (json.dumps(sorted(set(rights))), name))
+        await c.execute("INSERT INTO tokens (hash, principal, created_at) VALUES (?,?,?)", (_hash(token), name, now))
+        await c.commit()
+    return token, _hash(token)[:8]
+
+
+async def listing() -> list[dict]:
+    """Every principal made with `ken token add`, with its rights and its tokens (short ids only)."""
+    async with _db.get_db() as c:
+        ps = await (await c.execute("SELECT * FROM principals ORDER BY created_at")).fetchall()
+        ts = await (await c.execute("SELECT hash, principal, created_at, revoked_at FROM tokens ORDER BY created_at")).fetchall()
+    return [{"id": p["id"], "rights": json.loads(p["rights"]), "revoked": bool(p["revoked_at"]),
+             "tokens": [{"id": t["hash"][:8], "revoked": bool(t["revoked_at"])} for t in ts if t["principal"] == p["id"]]}
+            for p in ps]
+
+
+async def revoke(name: str, token_id: str = "") -> bool:
+    """Revoke one token (by its short id) or, with no token id, the principal and all its tokens."""
+    now = now_ms()
+    async with _db.get_db() as c:
+        if token_id:
+            cur = await c.execute("UPDATE tokens SET revoked_at=? WHERE principal=? AND substr(hash, 1, 8)=? "
+                                  "AND revoked_at IS NULL", (now, name, token_id))
+        else:
+            cur = await c.execute("UPDATE principals SET revoked_at=? WHERE id=? AND revoked_at IS NULL", (now, name))
+            await c.execute("UPDATE tokens SET revoked_at=? WHERE principal=? AND revoked_at IS NULL", (now, name))
+        await c.commit()
+    return cur.rowcount > 0

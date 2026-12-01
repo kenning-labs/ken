@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Callers are principals with rights: `read`, `propose`, `decide`, `inbox`, `as-owner`. Every MCP
+  tool and plain-HTTP route needs one right, and one check (`principals.allowed()`) denies by
+  default. `ken token add NAME --rights …`, `ken token list` and `ken token revoke NAME` make and
+  revoke callers; a token is shown once and stored as its sha256. The owner token and the agent
+  tokens in config keep their rights and are never stored.
+  **Breaking:** a channel Ken does not know (not `mcp:user`, `cli:local`, or `mcp:agent:<id>` of a
+  config agent or a principal) now has no rights; before, it could write as the owner and answer
+  cards. `GET /pending` shows a caller without `decide` only the cards it raised. The HTTP gate
+  turns on when any token exists, not only a config token.
+- A card answer records `decided_by`. A task owner may be `principal:<id>` (the caller that
+  executes it).
 - Removed code that no client used: the live tool-progress hook, the `conversations`,
   `channel_cursors` and `agent_log` tables (dropped from an existing database at start), the
   `done:` tap token, the re-shown card for a typed reply, and the slash-command action kind.

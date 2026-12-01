@@ -12,8 +12,9 @@ token, agent_tokens) and register from ANY machine, nothing to install there:
   claude mcp add --transport http ken https://<your-host>/mcp --header "Authorization: Bearer <token>"
 A client that cannot send a header (a claude.ai custom connector) uses the token as a path
 prefix instead: https://<your-host>/t/<token>/mcp — the secret is then in a URL, so rotate it after.
-`http.token` is the USER's token (writes may carry the user's provenance); `http.agent_tokens`
-({name: token}) are AGENT tokens, whose writes are world input at most — the engine clamps.
+`http.token` is the owner's token; `http.agent_tokens` ({name: token}) are agent tokens (read,
+propose; their writes are world input); `ken token add` makes a caller with its own token and
+rights (principals.py). Every tool and route needs one right, checked by `principals.allowed()`.
 The same server answers `POST /` (text in, kip's reply out — the iPhone Shortcut) and
 `GET /today`. The Bearer token is the only gate: set one before you expose it.
 """
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import hmac
 import importlib.metadata
 import json
@@ -31,7 +33,7 @@ from collections import Counter
 from contextvars import ContextVar
 from datetime import datetime
 
-from . import __version__, config, db
+from . import __version__, config, db, principals
 from .captures import BATCH
 from .consent import gate
 from .contracts import Action, ActionKind, RenderableKind, link_sentence
@@ -60,14 +62,22 @@ QUEUED_NO_ENGINE = ("queued: the engine is not running, so this applies when the
 QUEUED = "queued: the engine is busy and applies this when it gets to it — do not retry it"
 CARD_RAISED = "the built-in assistant raised a consent card — relay it to the user and decide(card_id, approved)"
 
-# who is calling: the credential that authenticated sets the provenance CEILING. `mcp:user`
-# (the user's token, or stdio on their own machine) may write as the user; `mcp:agent:<name>`
-# writes WORLD at most. The engine clamps; this only stamps the channel.
+# who is calling: the credential that authenticated sets the caller's channel (`mcp:user` = the
+# owner's token, or stdio on their own machine; `mcp:agent:<id>` = any other principal) and its
+# principal. What the caller may do is `principals.allowed()`, never the channel's shape.
 _CALLER: ContextVar[str] = ContextVar("ken_caller", default="mcp:user")
+_PRINCIPAL: ContextVar[principals.Principal | None] = ContextVar("ken_principal", default=None)
 
 
 def _caller() -> str:
     return _CALLER.get()
+
+
+async def _principal() -> principals.Principal | None:
+    """The caller's principal: the one the HTTP gate resolved, else the one behind the channel
+    (stdio on the owner's machine is the owner). None = no rights."""
+    p = _PRINCIPAL.get()
+    return p if p is not None else await principals.resolve(principals.id_of_channel(_caller()))
 
 
 def _evidence(items, n: int = 3) -> list[dict]:
@@ -123,9 +133,10 @@ async def _post(kind: ActionKind, text: str, *, meta: dict | None = None,
     the card IS the answer) is reported by id, never as a timeout."""
     action_id = new_id()
     start = await bus.last_seq(bus.MAIN)
+    p = await _principal()
     await bus.append_action(Action(id=action_id, conversation_id=bus.MAIN, kind=kind,
                                    channel=channel or _caller(), text=text, meta=meta or {},
-                                   token=token, anchor=anchor, at=now_ms()))
+                                   token=token, anchor=anchor, at=now_ms(), principal=p.id if p else ""))
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         for _, r in await bus.read_outbox(bus.MAIN, start):
@@ -146,8 +157,8 @@ async def _post(kind: ActionKind, text: str, *, meta: dict | None = None,
 
 async def reply_to(text: str, channel: str, timeout: float = 120.0) -> str:
     """Plain-text talk-and-wait for the phone Shortcut: kip's reply, or the card notice."""
-    # the user's own token (a phone Shortcut, a device) speaks as the user: it may move a slot they set by hand
-    meta = {"provenance": "user"} if channel == "mcp:user" else None
+    # a caller that may write as the owner (a phone Shortcut, a device) speaks as the owner: it may move a slot they set by hand
+    meta = {"provenance": "user"} if principals.allowed(await _principal(), "as-owner") else None
     body = await _post(ActionKind.MESSAGE, text, channel=channel, meta=meta, timeout=timeout)
     return str(body.get("text") or (CARD_RAISED if body.get("cards") else NO_REPLY))
 
@@ -319,11 +330,12 @@ def render_card(c: dict) -> str:
     return "\n".join(out)
 
 
-async def pending_digest() -> str:
+async def pending_digest(channel: str | None = None) -> str:
     """The open cards as short plain text — what a scheduled host routine, a phone Shortcut or
     `ken push` delivers at 09:00. Empty string when nothing waits (so nothing is sent); capped
-    at DIGEST_CARDS cards so a backlog never turns the message into an attachment."""
-    cards = await pending_cards()
+    at DIGEST_CARDS cards so a backlog never turns the message into an attachment. `channel` = only the
+    cards that caller raised (a caller with no `decide` right)."""
+    cards = await pending_cards(channel=channel)
     if not cards:
         return ""
     n = len(cards)
@@ -857,7 +869,7 @@ async def events(since: str = "", until: str = "", now: int | None = None, answe
                       for e in await store.events_between(lo, hi, now=now)],
            "since": _iso(lo), "until": _iso(hi)}
     if answers:
-        mine = _caller() if _caller().startswith("mcp:agent") else None
+        mine = None if principals.allowed(await _principal(), "decide") else _caller()
         rows, more = await store.card_answers(lo, hi, channel=mine)
         # yes / no; not_same: on a "same record?" card, No means "save it as new" (a new card follows);
         # failed: the user said yes to an action, but nothing could perform it
@@ -876,8 +888,8 @@ async def inbox_chat(item_id: str, text: str, timeout: float = 150.0) -> str:
     """One user turn on an Inbox item, answered by the Dreamer in the engine (it holds the model and the
     write path). The thread lives on the item, so every client shows the same talk."""
     from . import dream
-    if _caller().startswith("mcp:agent"):
-        return json.dumps({"outcome": "forbidden", "text": "the Inbox is the user's: an agent token cannot talk in it"})
+    if not principals.allowed(await _principal(), "inbox"):
+        return json.dumps({"outcome": "forbidden", "text": "the Inbox is the owner's: this token cannot talk in it"})
     item = await dream.get(item_id)
     if item is None or item["status"] != "open":
         return json.dumps({"outcome": "no_item", "text": f"no open item {item_id!r} in the Inbox"})
@@ -912,8 +924,8 @@ async def inbox_apply(item_id: str, add: str | None = None) -> str:
     retry applies the same words. A card an earlier Apply left behind holds the OLD words: it is declined,
     and the new words are written. The fix's links stay (to drop one, skip the fix)."""
     from . import dream
-    if _caller().startswith("mcp:agent"):
-        return json.dumps({"outcome": "forbidden", "text": "the Inbox is the user's: an agent token cannot apply a fix"})
+    if not principals.allowed(await _principal(), "inbox"):
+        return json.dumps({"outcome": "forbidden", "text": "the Inbox is the owner's: this token cannot apply a fix"})
     item = await dream.get(item_id)
     if item is None or item["kind"] != "tidy" or item["status"] != "open":
         return json.dumps({"outcome": "no_item", "text": f"no open fix {item_id!r} in the Inbox"})
@@ -972,9 +984,9 @@ async def decide(card_id: str, approved: bool, edited: str = "", timeout: float 
     the card so the refusal enters kip's history. The outcome is the engine's own word
     (applied / rejected / restaled: a fresh card replaced it / no_pending), never inferred
     from a row disappearing. An agent token cannot decide: consent is the user's."""
-    if _caller().startswith("mcp:agent"):
+    if not principals.allowed(await _principal(), "decide"):
         return json.dumps({"card_id": card_id, "outcome": "forbidden",
-                           "text": "an agent token cannot answer a card; relay it to the user's own client"})
+                           "text": "this token cannot answer a card; relay it to the owner's own client"})
     if await gate.open_ask(card_id) is None:
         return json.dumps({"card_id": card_id, "outcome": "no_such_card"})
     token = f"{'approve' if approved else 'reject'}:{card_id}"
@@ -995,6 +1007,19 @@ TOOL_NAMES = frozenset({"tasks", "get_context", "who_is", "find", "add_task", "c
                         "reschedule_task", "log_event", "remember", "forget", "tell", "pending", "decide",
                         "hydrate", "world", "schedule_task", "assign_task", "link_tasks", "events", "chat_history",
                         "inbox", "inbox_close", "inbox_apply", "inbox_chat"})
+
+# The right each tool and each plain-HTTP route needs (principals.RIGHTS). `allowed()` checks it on
+# every call; a tool or route missing here fails at build time and in the table test.
+REQUIRES = {
+    **{t: "read" for t in ("tasks", "get_context", "who_is", "find", "world", "events", "chat_history",
+                           "pending", "inbox")},
+    **{t: "propose" for t in ("add_task", "complete_task", "discard_task", "reschedule_task", "schedule_task",
+                              "assign_task", "link_tasks", "log_event", "remember", "forget", "tell", "hydrate")},
+    "decide": "decide",
+    **{t: "inbox" for t in ("inbox_chat", "inbox_apply", "inbox_close")},
+}
+ROUTE_REQUIRES = {"POST /": "propose", "GET /today": "read", "GET /pending": "read"}
+FORBIDDEN = "forbidden: this token has no `{}` right"
 
 
 _AT = "`at` = when this change HAPPENED (local ISO date or datetime), for a late report; a change older than the task's last change is refused as `stale` and nothing changes. Empty = now."
@@ -1051,9 +1076,19 @@ def build_server():
 
     def tool(name: str, description: str):
         title, does = TOOL_LABELS[name]                     # KeyError = a new tool with no label: add it above
-        return srv.tool(name=name, description=description, title=title, annotations=ToolAnnotations(
+        right = REQUIRES[name]                              # KeyError = a new tool with no right: add it to REQUIRES
+        register = srv.tool(name=name, description=description, title=title, annotations=ToolAnnotations(
             title=title, read_only_hint=does == "read", destructive_hint=does == "remove",
             open_world_hint=False))                         # Ken reads and writes its own store only
+
+        def guard(fn):
+            @functools.wraps(fn)
+            async def checked(*args, **kwargs):
+                if not principals.allowed(await _principal(), right):
+                    return json.dumps({"outcome": "forbidden", "text": FORBIDDEN.format(right)})
+                return await fn(*args, **kwargs)
+            return register(checked)
+        return guard
 
     @tool(name="tasks", description=(
         "The place to look for anything due or open: the user's open tasks with their CURRENT "
@@ -1264,7 +1299,7 @@ def build_server():
         "action, and the receipt each answer gives. A client can show it as is."))
     async def pending_tool() -> str:
         # an agent token sees only the cards its own writes raised; the user's token sees every card
-        mine = _caller() if _caller().startswith("mcp:agent") else None
+        mine = None if principals.allowed(await _principal(), "decide") else _caller()
         return json.dumps(await pending_cards(channel=mine))
 
     @tool(name="inbox", description=(
@@ -1302,8 +1337,8 @@ def build_server():
         "tools first (move, close or add tasks), then close the item. The user's token only."))
     async def inbox_close_tool(item_id: str, outcome: str) -> str:
         from . import dream
-        if _caller().startswith("mcp:agent"):
-            return json.dumps({"outcome": "forbidden", "text": "the Inbox is the user's: an agent token cannot close it"})
+        if not principals.allowed(await _principal(), "inbox"):
+            return json.dumps({"outcome": "forbidden", "text": "the Inbox is the owner's: this token cannot close it"})
         ok = await dream.close(item_id, outcome)
         return json.dumps({"outcome": "closed" if ok else "no_item",
                            "text": "closed" if ok else f"no open Inbox item {item_id!r}"})
@@ -1340,75 +1375,88 @@ def message_of(body: str) -> str:
     return " ".join(str(text or "").split())[:_MAX_TEXT]
 
 
-def _tokens(cfg: dict) -> dict[bytes, str]:
-    """Every accepted bearer → the channel it stamps: the user token → `mcp:user`; each
-    `agent_tokens` entry → `mcp:agent:<name>`."""
-    out: dict[bytes, str] = {}
+def _tokens(cfg: dict) -> dict[bytes, principals.Principal]:
+    """Every bearer in config → its principal: the owner token → the owner; each `agent_tokens`
+    entry → the agent `<name>` with an agent token's rights. Read from config, never stored."""
+    out: dict[bytes, principals.Principal] = {}
     if cfg.get("token"):
-        out[f"Bearer {cfg['token']}".encode()] = "mcp:user"
+        out[f"Bearer {cfg['token']}".encode()] = principals.OWNER
     for name, tok in (cfg.get("agent_tokens") or {}).items():
         if tok:
-            out[f"Bearer {tok}".encode()] = f"mcp:agent:{slug(str(name))}"
+            out[f"Bearer {tok}".encode()] = principals.Principal(slug(str(name)), principals.AGENT_RIGHTS)
     return out
 
 
 def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | None = None):
-    """One ASGI app: the MCP endpoint at /mcp, plus `POST /` (text in, plain reply out)
-    and `GET /today` for clients that speak no MCP. With a token set, the Bearer check
-    is the gate on every route and the transport's Host check is off (a tunnel rewrites
-    the Host header); without one, the SDK keeps its loopback-only Host check. The token
-    that matched stamps the caller's channel for the request (the provenance ceiling)."""
+    """One ASGI app: the MCP endpoint at /mcp, plus `POST /` (text in, plain reply out),
+    `GET /today` and `GET /pending` for clients that speak no MCP. When any token exists (in
+    config, or made with `ken token add`), the Bearer check is the gate on every route and the
+    transport's Host check is off (a tunnel rewrites the Host header); with none, the SDK keeps
+    its loopback-only Host check. The token that matched sets the caller's principal."""
     from mcp.server.transport_security import TransportSecuritySettings
     from starlette.requests import Request
     from starlette.responses import PlainTextResponse
 
     srv = build_server()
 
+    async def refused(route: str) -> PlainTextResponse | None:
+        right = ROUTE_REQUIRES[route]
+        return None if principals.allowed(await _principal(), right) else PlainTextResponse(FORBIDDEN.format(right), 403)
+
     @srv.custom_route("/", methods=["POST"])
     async def inbox(request: Request) -> PlainTextResponse:
+        if no := await refused("POST /"):
+            return no
         text = message_of((await request.body()).decode(errors="replace"))
         if not text:
             return PlainTextResponse("(empty message — no text in the request body)")
-        # the channel the token matched (mcp:user, mcp:agent:<name>), as for the MCP tools: an agent
-        # token posting here stays an agent (its provenance ceiling, and who raised its cards)
+        # the caller the token matched, as for the MCP tools: a caller without `as-owner` stays
+        # world input (its provenance ceiling, and who raised its cards)
         return PlainTextResponse(plain(await reply_to(text, _caller())))
 
     @srv.custom_route("/today", methods=["GET"])
     async def today_route(_: Request) -> PlainTextResponse:
-        return PlainTextResponse(await today())
+        return await refused("GET /today") or PlainTextResponse(await today())
 
     @srv.custom_route("/pending", methods=["GET"])
     async def pending_route(_: Request) -> PlainTextResponse:
-        return PlainTextResponse(await pending_digest() or "No open questions.")
+        if no := await refused("GET /pending"):
+            return no
+        mine = None if principals.allowed(await _principal(), "decide") else _caller()   # else only its own cards
+        return PlainTextResponse(await pending_digest(channel=mine) or "No open questions.")
 
-    security = TransportSecuritySettings(enable_dns_rebinding_protection=False) if token else None
+    gate_on = bool(token) or principals.any_token_sync()
+    security = TransportSecuritySettings(enable_dns_rebinding_protection=False) if gate_on else None
     app = srv.streamable_http_app(host=host, stateless_http=True, json_response=True,
                                   transport_security=security)
     accepted = _tokens({"token": token, "agent_tokens": agent_tokens or {}})
     prefix = f"/t/{token}" if token else None    # a client that cannot send a header (a
                                                  # claude.ai connector) puts the token in the path
 
-    def _match(header: bytes) -> str | None:
-        for want, channel in accepted.items():
+    def _match(header: bytes) -> principals.Principal | None:
+        for want, p in accepted.items():
             if len(header) == len(want) and hmac.compare_digest(header, want):
-                return channel
+                return p
         return None
 
     async def gated(scope, receive, send):
-        channel = "mcp:user"
-        if accepted and scope["type"] == "http":
+        p = principals.OWNER                     # no token anywhere: the loopback-only owner, as before
+        if scope["type"] == "http" and (accepted or await principals.any_token()):
             path = scope["path"]
             if prefix and path.startswith(prefix + "/") and hmac.compare_digest(path[:len(prefix)], prefix):
                 scope = {**scope, "path": path[len(prefix):], "raw_path": path[len(prefix):].encode()}
             else:
-                channel = _match(dict(scope["headers"]).get(b"authorization", b""))
-                if channel is None:
+                header = dict(scope["headers"]).get(b"authorization", b"")
+                p = _match(header) or (await principals.by_token(header[7:].decode(errors="replace"))
+                                       if header.startswith(b"Bearer ") else None)
+                if p is None:
                     resp = PlainTextResponse("unauthorized: the Bearer token does not match", 401)
                     return await resp(scope, receive, send)
-        tok = _CALLER.set(channel)
+        tok, ptok = _CALLER.set(p.channel), _PRINCIPAL.set(p)
         try:
             await app(scope, receive, send)
         finally:
+            _PRINCIPAL.reset(ptok)
             _CALLER.reset(tok)
     return gated
 
@@ -1426,10 +1474,11 @@ def main() -> None:
     import uvicorn
     cfg = config.section("http")
     host, port = cfg.get("host", "127.0.0.1"), int(cfg.get("port", 8765))
-    if not cfg.get("token") and host not in ("127.0.0.1", "localhost", "::1"):
-        raise SystemExit(f"ken mcp: refusing to bind {host} with no http.token — anyone who "
-                         "reaches this port could act as you. Set http.token in ~/.ken/config.yaml.")
-    print(f"ken mcp listening on {host}:{port}  (token {'ON' if cfg.get('token') else 'off'}), "
+    tokens = bool(cfg.get("token")) or principals.any_token_sync()
+    if not tokens and host not in ("127.0.0.1", "localhost", "::1"):
+        raise SystemExit(f"ken mcp: refusing to bind {host} with no token — anyone who reaches this "
+                         "port could act as you. Set http.token in ~/.ken/config.yaml, or `ken token add`.")
+    print(f"ken mcp listening on {host}:{port}  (token {'ON' if tokens else 'off'}), "
           f"data in {db.db_path().parent}", flush=True)
     # host "*" = every interface, IPv4 AND IPv6 (uvicorn binds both when given no host; a
     # literal "::" is IPv6-only under asyncio). Needed where the network is IPv6-only.

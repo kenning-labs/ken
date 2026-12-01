@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 
+from . import principals
 from .agents.assistant import READS, reconcile
 from .agents.base import Context
 from .capabilities import MemoryReader, Proposer
@@ -30,14 +31,13 @@ def _said_at(action) -> int | None:
     return at if isinstance(at, int) and not isinstance(at, bool) else None
 
 
-def _provenance_of(action) -> Provenance | None:
-    """The provenance this action's writes may carry. The CHANNEL is the ceiling (an
-    interface stamps it from the credential that authenticated the call: `mcp:user`,
-    `mcp:agent:<name>`, `cli:local`…); `meta.provenance` is what the caller asked for. An
-    ask above the ceiling is clamped and audited by the caller's outcome line — an agent
-    token can never write as the user. None = each capture's own default."""
-    if str(action.channel or "").startswith("mcp:agent"):
-        return Provenance.WORLD                     # an agent token: world input, whatever it asked (or did not)
+def _provenance_of(action, p: principals.Principal | None) -> Provenance | None:
+    """The provenance this action's writes may carry. The caller's principal is the ceiling:
+    only a principal with the `as-owner` right may write as the owner; `meta.provenance` is
+    what the caller asked for. An ask above the ceiling is clamped and audited by the caller's
+    outcome line. None = each capture's own default."""
+    if not principals.allowed(p, "as-owner"):
+        return Provenance.WORLD                     # any other caller: world input, whatever it asked (or did not)
     asked = str((action.meta or {}).get("provenance") or "").lower()
     if not asked:
         return None
@@ -106,17 +106,18 @@ class Engine:
         """A typed write from an interface (the MCP tools): `{"tool": name, "args": {…}}` in
         the action text. No model turn — the named capture runs through the judge and the
         gate (no agent is needed), and the reply carries the TRUE outcome plus the ids of the
-        cards THIS action raised. Provenance follows the action's channel ceiling."""
+        cards THIS action raised. Provenance follows the caller's ceiling."""
         from .captures import Captures
         from .util import parse_when
         cid = action.conversation_id
+        p = await principals.of_action(action)          # who sent it; None = no rights
         try:
             spec = json.loads(action.text or "{}")
             tool, args = str(spec.get("tool", "")), dict(spec.get("args") or {})
         except (ValueError, TypeError, AttributeError):
             tool, args = "", {}
         if tool == "inbox_chat":                       # one Dreamer turn on one Inbox item
-            if str(action.channel or "").startswith("mcp:agent"):   # the Inbox is the user's
+            if not principals.allowed(p, "inbox"):          # the Inbox is the owner's
                 await self._reply(cid, action.id, "the Inbox is the user's", outcome="forbidden")
                 return
             item_id = str(args.get("item_id") or "")
@@ -139,7 +140,7 @@ class Engine:
         ctx = Context(conversation_id=cid, now=now_ms(), message=f"{tool} {json.dumps(args, sort_keys=True)}")
         ctx.propose = Proposer(conversation_id=cid, author="kip", action_id=action.id)   # "kip": the engine's author tag
         ctx.task_id = str((action.meta or {}).get("task_id") or "")
-        ctx.provenance = _provenance_of(action)
+        ctx.provenance = _provenance_of(action, p)
         cap = Captures(ctx, judge=self.judge, message=ctx.message,
                        evidence=[Evidence(ref=str((action.meta or {}).get("ref") or action.id), source=source)],
                        provenance=ctx.provenance, parse_when=parse_when)
@@ -188,8 +189,9 @@ class Engine:
         """A message (`tell`, `POST /`): one reconcile() turn, written and answered as kip in the
         conversation it came from. No agent is looked up. (ARCHITECTURE.md)"""
         cid, meta = action.conversation_id, action.meta or {}
+        p = await principals.of_action(action)
         ctx = await kip_context(cid, action.text or "", action.id)
-        ctx.task_id, ctx.provenance, ctx.action_id = str(meta.get("task_id") or ""), _provenance_of(action), action.id
+        ctx.task_id, ctx.provenance, ctx.action_id = str(meta.get("task_id") or ""), _provenance_of(action, p), action.id
         ctx.source = str(meta.get("source") or action.channel or "")
         ctx.ref, ctx.said_at = str(meta.get("ref") or ""), _said_at(action)
         out = await reconcile(ctx, llm=self.llm, judge=self.judge)
@@ -212,16 +214,19 @@ class Engine:
         token = action.token or ""
         if token.startswith(("approve:", "reject:")):
             ask_id = token.split(":", 1)[1]
-            if str(action.channel or "").startswith("mcp:agent"):
-                # consent is the USER's: an agent token can raise a card, never answer one
+            p = await principals.of_action(action)
+            if not principals.allowed(p, "decide"):
+                # consent is the owner's: a caller without `decide` can raise a card, never answer one
                 await self._audit("consent_forbidden", action.id, f"{action.channel}: {token}")
                 await self._reply(action.conversation_id, action.id, "", outcome="forbidden", silent=True)
                 return
             stamp = gate._ACTION.set(action.id)      # a card raised by this decision (reasked, restaled) is ITS card
+            by = gate._DECIDER.set(p.id)              # the answer records who decided
             try:
                 out = await gate.resolve(ask_id, approved=token.startswith("approve:"),
                                          conversation_id=action.conversation_id, edited=action.text)
             finally:
+                gate._DECIDER.reset(by)
                 gate._ACTION.reset(stamp)
             # the true outcome for a client that decided by tool (applied / rejected / restaled /
             # no_pending / act); silent, the gate already posted the human confirmation

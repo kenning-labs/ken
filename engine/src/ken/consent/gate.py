@@ -141,6 +141,8 @@ def _card_label(target: str, existing: str | None) -> tuple[str, str | None]:
 # the inbound action a write belongs to: every card raised while it is set carries its id, so
 # the caller (an MCP tool, a chat turn) can be told exactly which cards ITS call raised.
 _ACTION: ContextVar[str | None] = ContextVar("ken_action_id", default=None)
+# who answers the card being resolved (a principal id, principals.py); the engine sets it around resolve()
+_DECIDER: ContextVar[str] = ContextVar("ken_decider", default="")
 
 
 async def cards_for(action_id: str, conversation_id: str | None = None) -> list[str]:
@@ -1139,7 +1141,7 @@ async def _outcome_row(ask_id: str, p, *, approved: bool, outcome: str | None = 
         "author": p["author"], "ask_type": p["ask_type"] or "belief",
         "outcome": outcome or ("approved" if approved else "rejected"),
         "age_ms": max(0, now_ms() - (p["created_at"] or now_ms())),
-        "kind": p["kind"], "channel": p["raised_by"] or "", **(extra or {})}))
+        "kind": p["kind"], "channel": p["raised_by"] or "", "decided_by": _DECIDER.get(), **(extra or {})}))
 
 
 async def withdraw(ask_id: str, *, reason: str) -> None:

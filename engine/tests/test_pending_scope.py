@@ -11,6 +11,7 @@ from .test_dream_readable import _one_ask
 async def test_pending_shows_an_agent_only_the_cards_it_raised(tmp_path):
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
+    (tmp_path / "config.yaml").write_text("http:\n  agent_tokens: {commitments: t1, other: t2}\n")   # two agent tokens
     mine = await _raise("people.nina", "act-agent", "mcp:agent:commitments")
     other = await _raise("projects.launch", "act-user", "mcp:user")
     srv = mcp_server.build_server()
@@ -23,7 +24,8 @@ async def test_pending_shows_an_agent_only_the_cards_it_raised(tmp_path):
             mcp_server._CALLER.reset(tok)
     agent = await pending_as("mcp:agent:commitments")
     assert mine in agent and other not in agent
-    assert mine not in await pending_as("mcp:agent:someone-else")
+    assert mine not in await pending_as("mcp:agent:other")
+    assert "forbidden" in await pending_as("mcp:agent:nobody")         # no principal behind it: no rights
     user = await pending_as("mcp:user")                                 # the user sees every card
     assert mine in user and other in user
 

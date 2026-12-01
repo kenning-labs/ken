@@ -169,6 +169,7 @@ class Action:
     anchor: str | None = None         # the renderable id this replies to
     at: int = 0
     meta: dict = field(default_factory=dict)   # optional: task_id (a report), provenance, source
+    principal: str = ""                  # who sent it (principals.py); "" = derive it from the channel
 
 
 @dataclass

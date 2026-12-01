@@ -579,7 +579,7 @@ async def test_an_agent_token_cannot_edit_a_task_silently_and_a_ref_becomes_the_
     card = next(r for _, r in await bus.read_outbox(bus.MAIN, 0) if r.kind is RenderableKind.ASK and r.id == body["cards"][0])
     assert card.body["title"] == "Mark done?" and "commitments reports it done" in card.body["note"]
     # a Yes: kip performs it
-    await eng._dispatch_token(type("A", (), {"token": f"approve:{card.id}", "text": "", "channel": "tui",
+    await eng._dispatch_token(type("A", (), {"token": f"approve:{card.id}", "text": "", "channel": "cli:local",
                                             "conversation_id": bus.MAIN, "id": "a"})())
     assert tid not in {t.id for t in await store.open_tasks()}
     # an agent token moving a task: a Reschedule? card; the user's own token still moves it at once
@@ -615,10 +615,11 @@ async def test_world_task_edits_one_card_per_task_show_the_time_and_never_roll_f
     from datetime import datetime, timedelta
 
     from ken.engine import _provenance_of
+    from ken.principals import OWNER
     await _setup(tmp_path)
-    # an agent channel is WORLD even with no provenance key at all
-    assert _provenance_of(type("A", (), {"channel": "mcp:agent:x", "meta": {}})()) is Provenance.WORLD
-    assert _provenance_of(type("A", (), {"channel": "mcp:user", "meta": {}})()) is None
+    # a caller with no `as-owner` right is WORLD even with no provenance key at all
+    assert _provenance_of(type("A", (), {"channel": "mcp:agent:x", "meta": {}})(), None) is Provenance.WORLD
+    assert _provenance_of(type("A", (), {"channel": "mcp:user", "meta": {}})(), OWNER) is None
     eng = Engine()
 
     async def typed(tool, args, source):
@@ -649,7 +650,7 @@ async def test_world_task_edits_one_card_per_task_show_the_time_and_never_roll_f
     async with db.get_db() as c:
         await c.execute("UPDATE pending SET meta=json_set(meta, '$.at', ?) WHERE ask_id=?", (now_ms() - 60_000, card2.id))
         await c.commit()
-    await eng._dispatch_token(type("A", (), {"token": f"approve:{card2.id}", "text": "", "channel": "tui",
+    await eng._dispatch_token(type("A", (), {"token": f"approve:{card2.id}", "text": "", "channel": "cli:local",
                                             "conversation_id": bus.MAIN, "id": "a"})())
     assert next(t for t in await store.open_tasks() if t.id == tid2).deadline is None
     line = [r for _, r in await bus.read_outbox(bus.MAIN, 0) if r.kind is RenderableKind.ADVICE and "already passed" in (r.body.get("text") or "")]

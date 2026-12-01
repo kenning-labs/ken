@@ -169,10 +169,10 @@ async def append_action(a: Action) -> int:
         meta = getattr(a, "meta", None) or None
         cur = await c.execute(
             "INSERT INTO inbox "
-            "(id, conversation_id, kind, channel, text, token, anchor, at, handled, meta) "
-            "VALUES (?,?,?,?,?,?,?,?,0,?)",
+            "(id, conversation_id, kind, channel, text, token, anchor, at, handled, meta, principal) "
+            "VALUES (?,?,?,?,?,?,?,?,0,?,?)",
             (a.id, a.conversation_id, a.kind.value, a.channel, a.text, a.token,
-             a.anchor, a.at or now_ms(), json.dumps(meta) if meta else None),
+             a.anchor, a.at or now_ms(), json.dumps(meta) if meta else None, a.principal or None),
         )
         await c.commit()
         return cur.lastrowid
@@ -187,7 +187,7 @@ async def take_unhandled_actions() -> list[tuple[int, Action]]:
         id=r["id"], conversation_id=r["conversation_id"],
         kind=ActionKind(r["kind"]), channel=r["channel"], text=r["text"] or "",
         token=r["token"] or "", anchor=r["anchor"], at=r["at"],
-        meta=_meta_of(r))) for r in rows]
+        meta=_meta_of(r), principal=r["principal"] or "")) for r in rows]
 
 
 def _meta_of(r) -> dict:

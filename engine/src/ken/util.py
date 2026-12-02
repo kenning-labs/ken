@@ -117,6 +117,27 @@ def slug(text: str, *, fallback: str | None = None) -> str:
     return fallback or hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
 
 
+def _name_words(text: str) -> set[str]:
+    """A name's words for a match: slug first ("(Tallyhouse)" is "tallyhouse", "Ann's" is
+    "ann"), one-letter words dropped, a plural s dropped ("Recipes" is "recipe")."""
+    # ponytail: a trailing s only ("stories" is not "story"); a stemmer if real names need it
+    return {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in slug(text).split("_") if len(w) > 1}
+
+
+def name_twin(ns: str, a: str, b: str) -> str:
+    """Why two names in namespace `ns` may name one record, or "" when they do not. The same
+    words (any case, punctuation, plural or possessive) are "the same name" for every kind. A
+    short name inside a longer one ("Ann" and "Ann Lee") counts only for a person: a project
+    that holds another project's name ("Ken GTM" and "Ken") is a different project."""
+    mine, theirs = _name_words(a), _name_words(b)
+    if slug(a) == slug(b) or (mine and mine == theirs):
+        return "the same name"
+    small, big = sorted((mine, theirs), key=len)
+    if ns == "people" and small and small < big:
+        return "one name is part of the other"
+    return ""
+
+
 def local_ms(value: str) -> int:
     """A local ISO 8601 date or datetime ('2026-03-11', '2026-03-11T09:30') -> ms epoch.
     Naive = the box's local clock. Raises ValueError on anything else."""

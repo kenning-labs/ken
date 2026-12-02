@@ -527,6 +527,64 @@ async def test_remember_with_links_and_url_through_the_inbox(tmp_path):
     assert asset.url == "https://sheets/1" and asset.subject == "you"
 
 
+async def _typed_as_agent(eng, tool, args):
+    a = Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.TOOL, channel="mcp:user",
+               text=json.dumps({"tool": tool, "args": args}), meta={"provenance": "agent", "source": "hydrate"}, at=now_ms())
+    await bus.append_action(a)
+    await eng.pump_inbox()
+    return next(r for _, r in await bus.read_outbox(bus.MAIN, 0)
+                if r.kind is RenderableKind.ADVICE and r.body.get("reply_to") == a.id).body
+
+
+async def test_remember_ken_gtm_next_to_ken_is_a_new_project_not_the_same_name(tmp_path):
+    from ken import mcp_server
+    from ken.consent import judge as _judge
+    await _setup(tmp_path)
+    eng = Engine()
+
+    async def keep(proposal, *, message, existing):
+        return _judge.keep()
+    eng.judge = keep
+    for kind, subject in (("projects.ken", "Ken"), ("people.sasha", "Sasha")):
+        await store.upsert_structured(StructuredEntry(id=kind, kind=kind, subject=subject, content="x",
+                                                      evidence=[Evidence(ref="m0", source="user")],
+                                                      provenance=Provenance.USER_STATED, updated_at=1), change_note="t")
+    # a link to a project that does not exist is dropped: "Ken GTM" does not resolve to "Ken"
+    body = await _typed_as_agent(eng, "remember", {"kind": "asset", "name": "GTM sheet", "note": "the sheet",
+                                                   "links": [{"kind": "project", "name": "Ken GTM", "rel": "part_of"}]})
+    assert "link to 'Ken GTM' dropped: no such project yet" in body["text"]
+    async with db.get_db() as c:
+        await c.execute("DELETE FROM pending")
+        await c.commit()
+    # the real case: "Ken GTM", part of Ken, owned by Sasha → a plain save card, not "Is this Ken?"
+    body = await _typed_as_agent(eng, "remember", {"kind": "project", "name": "Ken GTM", "note": "the go-to-market loop",
+                                                   "links": [{"kind": "project", "name": "Ken", "rel": "part_of"},
+                                                             {"kind": "person", "name": "Sasha", "rel": "owner"}]})
+    assert body["outcome"] == "pending"
+    (card,) = await mcp_server.pending_cards()
+    assert card["kind"] == "projects.ken_gtm" and card["show"]["question"] == "Save this about Ken gtm?"
+    await gate.resolve(card["card_id"], approved=False, conversation_id=bus.MAIN)
+    # the same name in other letters still asks, in project words, and says why
+    body = await _typed_as_agent(eng, "remember", {"kind": "project", "name": "Ken's", "note": "the engine, AGPL"})
+    (card,) = await mcp_server.pending_cards()
+    assert card["kind"] == "identity:projects.ken:projects.ken_s" and "(the same name)" in card["note"]
+    assert card["show"]["question"] == "Same project as Ken?"
+    assert (card["show"]["yes"], card["show"]["no"]) == ("Yes, the same project", "No, a different project")
+
+
+async def test_hydrate_keeps_ken_and_ken_gtm_as_two_items(tmp_path):
+    from ken import mcp_server
+    await _setup(tmp_path)
+    eng = Engine()
+    body = await _typed_as_agent(eng, "hydrate", {"items": [
+        {"kind": "project", "name": "Ken", "note": "the engine"},
+        {"kind": "project", "name": "Ken GTM", "note": "the go-to-market loop"},
+        {"kind": "project", "name": "ken", "note": "a typo of the same"}]})
+    assert "ken: same as 'Ken' in this batch" in body["text"] and "Ken GTM: same as" not in body["text"]
+    (card,) = await mcp_server.pending_cards()
+    assert [i["name"] for i in card["items"]] == ["Ken", "Ken GTM"]
+
+
 async def test_hydrate_links_resolve_to_card_mates_only_and_show_the_resolved_title(tmp_path):
     from ken.contracts import Evidence, StructuredEntry
     await _setup(tmp_path)

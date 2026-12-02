@@ -848,6 +848,15 @@ async def test_a_name_twin_asks_even_when_the_judge_keeps_but_a_shared_first_nam
     assert row["kind"] == "people.michael_davis"                                       # a plain "Save person" card
 
 
+def test_a_name_twin_is_the_same_words_and_a_short_name_counts_only_for_a_person():
+    from ken.util import name_twin
+    assert name_twin("projects", "ken_gtm", "Ken") == name_twin("projects", "Ken", "Ken GTM") == ""
+    assert name_twin("projects", "Ken's", "ken") == name_twin("projects", "Recipes", "recipe") == "the same name"
+    assert name_twin("projects", "  Ken   Cloud ", "ken-cloud") == "the same name"
+    assert name_twin("people", "Ann", "Ann Lee") == "one name is part of the other"
+    assert name_twin("people", "Michael Davis", "Michael Novak") == ""
+
+
 async def test_an_identity_card_never_evicts_a_forget_card_and_survives_the_target_moving(tmp_path):
     from ken.consent import judge
     await _setup(tmp_path)

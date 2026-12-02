@@ -175,8 +175,8 @@ class Captures:
     async def _owner(self, name: str) -> tuple[str | None, str]:
         """An owner NAME -> (what to store, what to say). The user (empty, 'me') is None. A person
         Ken holds is their record's kind (the exact slug, else the one name twin, as links resolve);
-        anyone else is the name as given, and the reply says so — a task can be someone's before
-        that person is saved."""
+        else a principal's id ('coder', an agent that executes it) is principal:<id>; anyone else is
+        the name as given, and the reply says so — a task can be someone's before that person is saved."""
         name = " ".join(str(name or "").split())[:80]
         if name.lower() in _ME:
             return None, ""
@@ -195,6 +195,9 @@ class Captures:
         twins = [e for e in people if _twin_in({("people", _title_of(e))}, "people", name)]
         if len(twins) == 1:
             return twins[0].kind, ""
+        from .principals import OWNER_ID, resolve
+        if (p := await resolve(name.lower())) is not None:     # a person Ken holds wins over an agent's name
+            return (None, "") if p.id == OWNER_ID else (f"principal:{p.id}", "")
         return name, f" — Ken has no person '{name}', so the owner is the name as given"
 
     def _said(self) -> datetime:

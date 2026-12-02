@@ -144,12 +144,18 @@ def _deps(t, deps: dict | None) -> dict:
     return {"depends_on": ds, "blocked": any(d["status"] == "open" for d in ds)} if ds else {}
 
 
+def _owner_type(owner: str | None) -> str | None:
+    """Who a task's owner is: an agent (a principal that executes it), a person, or None (the user)."""
+    return None if not owner else "agent" if owner.startswith("principal:") else "person"
+
+
 def _task_row(t, now: int | None = None, deps: dict | None = None, **extra) -> dict:
     """One task on the wire, the same shape on every read: id, text, deadline, slot, project, owner
-    (None = the user), depends_on + blocked (when it waits on others), evidence."""
+    (None = the user) and owner_type (person | agent), depends_on + blocked (when it waits on others),
+    evidence."""
     return {"id": t.id, "text": t.text, "deadline": _iso(t.deadline), **_slot(t, now or now_ms()),
             "project": title_of(t.project) if t.project else None, "owner": owner_label(t.owner),
-            **_deps(t, deps), "evidence": _evidence(t.evidence), **extra}
+            "owner_type": _owner_type(t.owner), **_deps(t, deps), "evidence": _evidence(t.evidence), **extra}
 
 
 def _tag(source: str) -> str:
@@ -482,12 +488,29 @@ async def hydrate(items: str | list = "", source: str = "hydrate", provenance: s
 TASK_STATUSES = ("open", "done", "dropped", "all")
 
 
-async def tasks(filter: str = "", now: int | None = None, status: str = "open", since: str = "") -> str:
+def _day_start(now: int) -> int:
+    """Local midnight of the day `now` falls in, ms epoch."""
+    return int(datetime.fromtimestamp(now / 1000).replace(hour=0, minute=0, second=0,  # noqa: DTZ006 — local
+                                                          microsecond=0).timestamp() * 1000)
+
+
+async def tasks(filter: str = "", now: int | None = None, status: str = "open", since: str = "",
+                owner: str = "") -> str:
     """Open tasks with id, due, age, project, evidence and their deadline lane; plus how many
     questions wait for the user. `filter`: a lane name, or a substring of the text or the project.
     `status`: open (default) | done | dropped | all — closed rows carry status, completed, drop_reason.
-    `since`: a local ISO date; closed rows only when closed (else created) at or after it."""
+    `since`: a local ISO date; closed rows only when closed (else created) at or after it.
+    `owner`: only one owner's tasks — a principal id, a person's name, or 'me' (the user's own)."""
     now = now or now_ms()
+    want = " ".join(str(owner or "").split()).lower().removeprefix("principal:")
+
+    def owned(t) -> bool:
+        if not want:
+            return True
+        if want in ("me", principals.OWNER_ID):
+            return not t.owner
+        return (owner_label(t.owner) or "").lower() == want
+
     status = str(status or "open").strip().lower()
     if status not in TASK_STATUSES:
         return json.dumps({"error": f"status must be one of {', '.join(TASK_STATUSES)}, not {status[:20]!r}"})
@@ -516,14 +539,14 @@ async def tasks(filter: str = "", now: int | None = None, status: str = "open", 
     missed = bool(f) and f not in LANES and status == "open" \
         and lanes_all and not any(hit(t) for _, t in lanes_all)
     for label, t in lanes_all:
-        if f and not missed and f != label and not hit(t):
+        if (f and not missed and f != label and not hit(t)) or not owned(t):
             continue
         rows.append(_task_row(t, now, deps, lane=label,
                               age=_due_label(t, now, overdue=(label == "overdue")) or None,
                               created=_iso(t.created_at), **({"status": "open"} if status == "all" else {})))
     if status != "open":
         for t in await store.tasks_by_status(("done", "dropped") if status == "all" else (status,)):
-            if (f and not hit(t)) or (t.completed_at or t.created_at or 0) < lo:
+            if (f and not hit(t)) or (t.completed_at or t.created_at or 0) < lo or not owned(t):
                 continue
             rows.append(_task_row(t, now, deps, status=t.status, completed=_iso(t.completed_at),
                                   created=_iso(t.created_at),
@@ -533,8 +556,7 @@ async def tasks(filter: str = "", now: int | None = None, status: str = "open", 
     slotted = sorted((r for r in rows if (r.get("slot") or {}).get("start", "").startswith(day)),
                      key=lambda r: r["slot"]["start"])
     # today's done slots stay on the day page's timeline after a reload
-    midnight = int(datetime.fromtimestamp(now / 1000).replace(hour=0, minute=0, second=0,  # noqa: DTZ006
-                                                                microsecond=0).timestamp() * 1000)
+    midnight = _day_start(now)
     done = sorted((t for t in await store.done_since(midnight)
                    if t.slot_start and t.slot_minutes and midnight <= t.slot_start < midnight + 86_400_000),
                   key=lambda t: t.slot_start)
@@ -580,6 +602,7 @@ def _title(e) -> str:
 
 
 NOTE_CAP = 400                   # a context answer carries the gist; who_is(name) has the whole note
+HISTORY_CAP = 20                 # who_is: an entry's newest changes
 
 
 def _clip(text: str, cap: int) -> str:
@@ -693,7 +716,8 @@ async def get_context(task_id: str, now: int | None = None, budget_chars: int = 
              if c.get("task_id") == task.id or text_l in (c["question"] or "").lower()]
     out = {
         "task": {"id": task.id, "text": task.text, "status": task.status, "deadline": _iso(task.deadline),
-                 **_slot(task, now), "owner": owner_label(task.owner), **_deps(task, await store.deps_map()),
+                 **_slot(task, now), "owner": owner_label(task.owner), "owner_type": _owner_type(task.owner),
+                 **_deps(task, await store.deps_map()),
                  "created": _iso(task.created_at),
                  **({"drop_reason": task.drop_reason} if task.status == "dropped" else {}),
                  "evidence": _evidence(task.evidence)},
@@ -747,12 +771,93 @@ async def who_is(name: str) -> str:
         other = by_kind[lk["dst"] if lk["src"] == e.kind else lk["src"]]
         links.append({"rel": lk["rel"], "name": _title(other), "kind": _noun(other.kind.split(".", 1)[0]),
                       "text": link_sentence(_title(by_kind[lk["src"]]), lk["rel"], _title(by_kind[lk["dst"]]))})
+    history = [{"when": _iso(c.get("at")), **_who(c.get("who")), "what": "updated" if "prev" in c else "created",
+                "detail": c.get("note"), **({"card_id": c["card"]} if c.get("card") else {}),
+                **({"was": _clip(str(c["prev"]), NOTE_CAP)} if "prev" in c else {})}
+               for c in reversed(await store.changelog(e.kind))][:HISTORY_CAP]
     out = {"name": _title(e), "kind": _noun(e.kind.split(".", 1)[0]), "known": True,
            "note": e.content, "updated": _iso(e.updated_at),
            "evidence": _evidence(e.evidence, 5),
-           "links": links, "mentions": mentions}
+           "links": links, "mentions": mentions, "history": history}
     if e.url:
         out["url"] = e.url
+    return json.dumps(out)
+
+
+CHANGES_MAX = 200                # changes(): the newest rows; `more` says some were cut
+
+# the audit rows that are ledger changes: the row's kind -> the change it names
+_AUDIT_CHANGES = {"task_added": "created", "completed": "done", "discarded": "dropped",
+                  "rescheduled": "rescheduled", "assigned": "assigned", "linked": "linked", "unlinked": "unlinked",
+                  "event_logged": "created", "consent_approve_links": "linked",
+                  "consent_approve_forget": "forgotten", "forget_fast_track": "forgotten"}
+# a card's answer in plain words: yes / no; not_same = No on a "same record?" card (a new card asks to
+# save it as new); failed = the user said yes to an action, but nothing could perform it
+ANSWER_WORDS = {"approved": "yes", "rejected": "no", "not_same": "not_same", "failed": "failed"}
+
+
+def _who(pid: str | None) -> dict:
+    """{who, by}: the principal a change belongs to, and whether it is the owner, an agent or Ken
+    itself (a stored ''). Both None on a row written before Ken kept who."""
+    if pid is None:
+        return {"who": None, "by": None}
+    if not pid:
+        return {"who": "ken", "by": "ken"}
+    return {"who": pid, "by": "owner" if pid == principals.OWNER_ID else "agent"}
+
+
+def _card_about(kind: str) -> tuple[str, str]:
+    """(the kind a card is about, the entry it names). A hydrate batch spans kinds: 'batch'."""
+    head, _, rest = kind.partition(":")
+    if not rest:                                             # a record: people.ruth
+        return head.split(".", 1)[0], title_of(kind)
+    if head in ("retire", "links", "identity"):              # retire:<kind>, links:<kind>, identity:<kind>:<kind>
+        rec = rest.split(":", 1)[0]
+        return rec.split(".", 1)[0], title_of(rec)
+    if head in ("task", "event"):                            # task:<text>, event:<text>
+        return head + "s", rest
+    return {"act": "tasks"}.get(head, "batch"), gate._card_label(kind, None)[0]
+
+
+async def changes(since: str = "", now: int | None = None) -> str:
+    """What changed in the ledger since `since` (default: the start of today, local), newest first: each
+    row's entry, kind, change, who (+ by: owner | agent | ken), when, and the card it went through. Built
+    from the records' changelogs, the audit trail and the card answers. A caller sees only the kinds it
+    may read, and without `decide` only the answers to its own cards."""
+    now = now or now_ms()
+    try:
+        lo = local_ms(since) if str(since or "").strip() else _day_start(now)
+    except (ValueError, TypeError):
+        return json.dumps({"error": f"since must be a local ISO date or datetime, not {str(since)[:40]!r}"})
+    rows = []
+    for kind, c in await store.changelog_since(lo):
+        rows.append({"entry": title_of(kind), "kind": kind.split(".", 1)[0],
+                     "change": "updated" if "prev" in c else "created", "at": c["at"], **_who(c.get("who")),
+                     **({"card_id": c["card"]} if c.get("card") else {})})
+    for a in await store.audit_since(lo, tuple(_AUDIT_CHANGES)):
+        if a["task"] is not None:
+            about = {"entry": a["task"], "kind": "tasks", "task_id": a["ref"]}
+        elif a["event"] is not None:
+            about = {"entry": a["event"], "kind": "events"}
+        elif "." in (a["ref"] or ""):                        # a record: links or forget
+            about = {"entry": title_of(a["ref"]), "kind": a["ref"].split(".", 1)[0]}
+        else:
+            continue                                         # names nothing Ken still holds
+        rows.append({**about, "change": _AUDIT_CHANGES[a["kind"]], "at": a["at"], **_who(a["principal"]),
+                     **({"card_id": a["card"]} if a["card"] else {})})
+    mine = None if principals.allowed(await _principal(), "decide") else _caller()   # else only its own cards
+    answers, cut = await store.card_answers(lo, now, channel=mine)
+    for a in answers:
+        ns, entry = _card_about(a["kind"])
+        rows.append({"entry": entry, "kind": ns, "change": "answered", "answer": ANSWER_WORDS.get(a["outcome"], a["outcome"]),
+                     "at": a["at"], **_who(a.get("decided_by")), "card_id": a["card_id"],
+                     **({} if mine else {"raised_by": principals.id_of_channel(a["channel"])})})
+    rows = sorted((r for r in rows if _can(r["kind"])), key=lambda r: -r["at"])
+    out = {"since": _iso(lo), "changes": [{**r, "at": _iso(r["at"])} for r in rows[:CHANGES_MAX]],
+           "counts": {"by_kind": dict(Counter(r["kind"] for r in rows)),
+                      "by_who": dict(Counter(r["who"] or "unknown" for r in rows))}}
+    if len(rows) > CHANGES_MAX or cut:
+        out["more"] = True                                   # the counts cover every row listed or cut here
     return json.dumps(out)
 
 
@@ -912,11 +1017,8 @@ async def events(since: str = "", until: str = "", now: int | None = None, answe
     if answers:
         mine = None if principals.allowed(await _principal(), "decide") else _caller()
         rows, more = await store.card_answers(lo, hi, channel=mine)
-        # yes / no; not_same: on a "same record?" card, No means "save it as new" (a new card follows);
-        # failed: the user said yes to an action, but nothing could perform it
-        word = {"approved": "yes", "rejected": "no", "not_same": "not_same", "failed": "failed"}
         out["answers"] = [{"card_id": a["card_id"], "about": a["kind"], "type": a["ask_type"] or "belief",
-                           "answer": word.get(a["outcome"], a["outcome"]), "when": _iso(a["at"]),
+                           "answer": ANSWER_WORDS.get(a["outcome"], a["outcome"]), "when": _iso(a["at"]),
                            **{k: a[k] for k in ("kept", "dropped", "held") if k in a},
                            **({} if mine else {"raised_by": a["channel"] or "unknown"})}
                           for a in rows]
@@ -1054,7 +1156,7 @@ async def decide(card_id: str, approved: bool, edited: str = "", timeout: float 
 TOOL_NAMES = frozenset({"tasks", "get_context", "who_is", "find", "add_task", "complete_task", "discard_task",
                         "reschedule_task", "log_event", "remember", "forget", "tell", "pending", "decide",
                         "hydrate", "world", "schedule_task", "assign_task", "link_tasks", "events", "chat_history",
-                        "inbox", "inbox_close", "inbox_apply", "inbox_chat"})
+                        "inbox", "inbox_close", "inbox_apply", "inbox_chat", "changes"})
 
 # The right each tool and each plain-HTTP route needs (principals.RIGHTS). `allowed()` checks it on
 # every call; a tool or route missing here fails at build time and in the table test.
@@ -1063,7 +1165,7 @@ TOOL_NAMES = frozenset({"tasks", "get_context", "who_is", "find", "add_task", "c
 REQUIRES = {
     **{t: "read:tasks" for t in ("tasks", "get_context")},
     "events": "read:events",
-    **{t: "read:any" for t in ("who_is", "find", "world", "pending")},
+    **{t: "read:any" for t in ("who_is", "find", "world", "pending", "changes")},
     **{t: "read" for t in ("chat_history", "inbox", "hydrate")},
     **{t: "propose:tasks" for t in ("add_task", "complete_task", "discard_task", "reschedule_task", "schedule_task",
                                     "assign_task", "link_tasks")},
@@ -1096,7 +1198,7 @@ TOOL_LABELS = {
     "tasks": ("List tasks", "read"), "events": ("List events", "read"), "get_context": ("Get the context of a task", "read"),
     "who_is": ("Look up a person or project", "read"), "world": ("Show everything Ken knows", "read"), "find": ("Search Ken", "read"),
     "chat_history": ("Read a chat thread with Ken", "read"), "pending": ("List questions for the user", "read"),
-    "inbox": ("List the Inbox", "read"),
+    "inbox": ("List the Inbox", "read"), "changes": ("List what changed", "read"),
     "add_task": ("Add a task", "write"), "complete_task": ("Mark a task done", "write"),
     "reschedule_task": ("Move a task's deadline", "write"), "assign_task": ("Give a task an owner", "write"),
     "link_tasks": ("Make a task wait on another", "write"), "schedule_task": ("Plan a time for a task", "write"),
@@ -1167,9 +1269,24 @@ def build_server():
         "Each row has `owner` (null = the user) and, when it waits on other commitments, `depends_on` [{id, text, status}] "
         "and `blocked` (true while one is open). `status`: open (default) | done | dropped | all — closed rows "
         "carry status, completed, drop_reason. `since`: a local ISO date; closed rows only from then on "
-        "(status=done since=<two weeks ago> = what got done lately)."))
-    async def tasks_tool(filter: str = "", status: str = "open", since: str = "") -> str:
-        return await tasks(filter, status=status, since=since)
+        "(status=done since=<two weeks ago> = what got done lately). `owner`: only one owner's commitments: an "
+        "agent's principal id, a person's name, or 'me' (the user's own). Each row's `owner_type` says who the "
+        "owner is: person | agent (null with owner null: the user)."))
+    async def tasks_tool(filter: str = "", status: str = "open", since: str = "", owner: str = "") -> str:
+        return await tasks(filter, status=status, since=since, owner=owner)
+
+    @tool(name="changes", description=(
+        "What changed in Ken since `since` (a local ISO date or datetime; default: the start of today), "
+        "newest first. Each row: `entry` (its name or text), `kind` (tasks, events, people, projects, assets, "
+        "preferences, facts; batch for a set-up batch card), `change` (created | updated | done | dropped | "
+        "rescheduled | assigned | linked | unlinked | forgotten | answered), `who` (the principal id; 'ken' for "
+        "Ken itself; null for a change from before Ken kept it), `by` (owner | agent | ken), `at`, `card_id` when "
+        "it went through a card (an answered row also has `answer`: yes | no | not_same | failed), and `task_id` "
+        "for a commitment. `counts`: by_kind and by_who over every row; `more`: true when only the newest 200 "
+        "are listed. You see only the kinds you may read, and only the answers to your own cards unless you "
+        "may decide. Read-only."))
+    async def changes_tool(since: str = "") -> str:
+        return await changes(since)
 
     @tool(name="events", description=(
         "What happened in a date window, no word search: live events with their time, newest first. "
@@ -1222,7 +1339,7 @@ def build_server():
         "(see world()), when you know it; an unknown name leaves the commitment on no project. `ref` = a "
         "permalink to the message or page this comes from; it becomes the commitment's evidence. "
         "`provenance`: 'user' when you relay the user's own instruction, else 'agent'. `owner` = who does it: "
-        "a person's name, empty = the user (an unknown name is kept as given). Only a commitment the user "
+        "a person's name or an agent's principal id, empty = the user (an unknown name is kept as given). Only a commitment the user "
         "made or accepted — not a wish or idea, small talk, a suggestion they declined, or advice and "
         "how-to steps from a chat. When unsure, it is not a commitment. `when` is the old name of `deadline`: leave it empty. " + _AT))
     async def add_task_tool(text: str, deadline: str = "", source: str = "", provenance: str = "agent", ref: str = "",
@@ -1260,8 +1377,10 @@ def build_server():
                            source=source, provenance=provenance, ref=ref)
 
     @tool(name="assign_task", description=(
-        "Change who does an open task: `owner` = a person's name (see world()); empty or 'me' = the user. "
-        "An unknown name is kept as given. Pass `task_id` when you have it, else `task` = its text. " + _AT))
+        "Change who does an open task: `owner` = a person's name (see world()) or an agent's principal id "
+        "(e.g. coder: the agent that does it); empty or 'me' = the user. A person Ken holds wins over an agent "
+        "of the same name. An unknown name is kept as given. Pass `task_id` when you have it, else `task` = "
+        "its text. " + _AT))
     async def assign_task_tool(task: str = "", owner: str = "", task_id: str = "", source: str = "",
                                provenance: str = "agent", ref: str = "", at: str = "") -> str:
         return await typed("assign_task", {"task": task_id or task, "owner": owner, "at": at},

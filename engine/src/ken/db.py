@@ -11,6 +11,7 @@ import os
 import sqlite3
 import time
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 try:
@@ -24,6 +25,13 @@ from .util import new_id, now_ms
 
 DEFAULT_HOME = "~/.ken"
 _DB_PATH: Path | None = None
+
+# who a write belongs to, for changes() and an entry's history: the principal id of the inbound
+# action being applied ('' = Ken's own pass), and the card it went through. The engine sets WHO for
+# each action; the gate sets both while an approved card applies (WHO = the principal that raised it).
+# audit() and the structured changelog stamp them on every row they write.
+WHO: ContextVar[str] = ContextVar("ken_who", default="")
+CARD: ContextVar[str] = ContextVar("ken_card", default="")
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
@@ -124,7 +132,9 @@ CREATE TABLE IF NOT EXISTS audit (
   kind    TEXT NOT NULL,                       -- e.g. drop, agent_run
   ref     TEXT,
   reason  TEXT,
-  at      INTEGER NOT NULL
+  at      INTEGER NOT NULL,
+  principal TEXT,                              -- who the write belongs to (WHO): '' = Ken; NULL = before it was kept
+  card    TEXT                                 -- the card it went through (CARD), if any
 );
 
 -- consent asks awaiting a yes/no. each ask has a STABLE id; the tap token carries
@@ -160,7 +170,8 @@ CREATE TABLE IF NOT EXISTS tokens (
   hash        TEXT PRIMARY KEY,                -- sha256 of the token
   principal   TEXT NOT NULL,
   created_at  INTEGER NOT NULL,
-  revoked_at  INTEGER
+  revoked_at  INTEGER,
+  last_used_at INTEGER                         -- when it last authenticated (at most once a minute)
 );
 
 -- what each caller other than the owner read: one row per tool call or route, kept 90 days
@@ -362,6 +373,9 @@ async def init_db() -> None:
                            "ORDER BY seq LIMIT 1) WHERE raised_by IS NULL AND action_id IS NOT NULL")
         await _add_column(conn, "events", "until", "INTEGER")     # when it stops mattering: hides, never deletes
         await _add_column(conn, "structured", "url", "TEXT")      # an asset's link (a sheet, a repo, a doc)
+        await _add_column(conn, "audit", "principal", "TEXT")     # who a write belongs to (WHO); NULL on old rows
+        await _add_column(conn, "audit", "card", "TEXT")          # the card it went through (CARD)
+        await _add_column(conn, "tokens", "last_used_at", "INTEGER")  # when the token last authenticated
         # the connector layer is gone (agents fetch through their own tools), and so are the
         # chat-client tables nothing read and the Today panel's `views`; drop them on a DB that
         # still has them. Idempotent.
@@ -387,6 +401,6 @@ async def audit(kind: str, ref: str | None, reason: str) -> None:
     the audit shape lives in exactly one place (a drop is never a silent continue)."""
     async with get_db() as c:
         await c.execute(
-            "INSERT INTO audit (id, kind, ref, reason, at) VALUES (?,?,?,?,?)",
-            (new_id(), kind, ref, reason, now_ms()))
+            "INSERT INTO audit (id, kind, ref, reason, at, principal, card) VALUES (?,?,?,?,?,?,?)",
+            (new_id(), kind, ref, reason, now_ms(), WHO.get(), CARD.get() or None))
         await c.commit()

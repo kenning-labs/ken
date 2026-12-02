@@ -112,15 +112,29 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+# ponytail: in memory, per process: a token's last_used_at is written at most once a minute, so a busy
+# agent does not write on every call (a restart writes again at once). Ken Cloud runs one process per engine.
+_TOUCHED: dict[str, int] = {}             # token hash -> when its last_used_at was last written (ms)
+
+
 async def by_token(token: str) -> Principal | None:
-    """The principal a stored token belongs to, or None (unknown or revoked)."""
+    """The principal a stored token belongs to, or None (unknown or revoked). A match stamps the token's
+    last_used_at (at most once a minute); a failed one stamps nothing."""
     if not token:
         return None
+    h = _hash(token)
     async with _db.get_db() as c:
         row = await (await c.execute(
             "SELECT t.principal FROM tokens t JOIN principals p ON p.id = t.principal "
-            "WHERE t.hash=? AND t.revoked_at IS NULL AND p.revoked_at IS NULL", (_hash(token),))).fetchone()
-    return await resolve(row["principal"]) if row else None
+            "WHERE t.hash=? AND t.revoked_at IS NULL AND p.revoked_at IS NULL", (h,))).fetchone()
+    p = await resolve(row["principal"]) if row else None
+    now = now_ms()
+    if p is not None and not 0 <= now - _TOUCHED.get(h, now - 60_000) < 60_000:
+        _TOUCHED[h] = now
+        async with _db.get_db() as c:
+            await c.execute("UPDATE tokens SET last_used_at=? WHERE hash=?", (now, h))
+            await c.commit()
+    return p
 
 
 async def any_token() -> bool:
@@ -169,13 +183,20 @@ async def add(name: str, rights: list[str] | None) -> tuple[str, str]:
 
 
 async def listing() -> list[dict]:
-    """Every principal made with `ken token add`, with its rights and its tokens (short ids only)."""
+    """Every principal made with `ken token add`, with its rights and its tokens (short ids only). last_used_at
+    (ms epoch, None = never): when a token last authenticated; a principal's is its newest token's."""
     async with _db.get_db() as c:
         ps = await (await c.execute("SELECT * FROM principals ORDER BY created_at")).fetchall()
-        ts = await (await c.execute("SELECT hash, principal, created_at, revoked_at FROM tokens ORDER BY created_at")).fetchall()
-    return [{"id": p["id"], "rights": json.loads(p["rights"]), "revoked": bool(p["revoked_at"]),
-             "tokens": [{"id": t["hash"][:8], "revoked": bool(t["revoked_at"])} for t in ts if t["principal"] == p["id"]]}
-            for p in ps]
+        ts = await (await c.execute("SELECT hash, principal, created_at, revoked_at, last_used_at FROM tokens "
+                                    "ORDER BY created_at")).fetchall()
+    out = []
+    for p in ps:
+        mine = [{"id": t["hash"][:8], "revoked": bool(t["revoked_at"]), "last_used_at": t["last_used_at"]}
+                for t in ts if t["principal"] == p["id"]]
+        out.append({"id": p["id"], "rights": json.loads(p["rights"]), "revoked": bool(p["revoked_at"]),
+                    "last_used_at": max((t["last_used_at"] for t in mine if t["last_used_at"]), default=None),
+                    "tokens": mine})
+    return out
 
 
 async def revoke(name: str, token_id: str = "") -> bool:

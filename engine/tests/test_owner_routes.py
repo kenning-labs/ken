@@ -49,7 +49,6 @@ async def test_a_new_token_is_shown_once_and_stored_as_its_hash(client):
     assert new["id"] == hashlib.sha256(new["token"].encode()).hexdigest()[:8]
     listed = await client.get("/tokens", headers=OWNER)
     assert listed.json() == {"principals": [{"id": "coder", "rights": ["propose:tasks", "read:tasks"], "revoked": False,
-                                             "last_used_at": None,
                                              "tokens": [{"id": new["id"], "revoked": False, "last_used_at": None}]}]}
     full_hash = hashlib.sha256(new["token"].encode()).hexdigest()
     assert new["token"] not in listed.text and full_hash not in listed.text  # no secret, no hash

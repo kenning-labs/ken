@@ -502,13 +502,15 @@ async def tasks(filter: str = "", now: int | None = None, status: str = "open", 
     `since`: a local ISO date; closed rows only when closed (else created) at or after it.
     `owner`: only one owner's tasks — a principal id, a person's name, or 'me' (the user's own)."""
     now = now or now_ms()
-    want = " ".join(str(owner or "").split()).lower().removeprefix("principal:")
+    want = " ".join(str(owner or "").split()).lower()
 
     def owned(t) -> bool:
         if not want:
             return True
         if want in ("me", principals.OWNER_ID):
             return not t.owner
+        if want.startswith("principal:"):                    # an agent exactly, never a person of that name
+            return t.owner == want
         return (owner_label(t.owner) or "").lower() == want
 
     status = str(status or "open").strip().lower()
@@ -771,10 +773,14 @@ async def who_is(name: str) -> str:
         other = by_kind[lk["dst"] if lk["src"] == e.kind else lk["src"]]
         links.append({"rel": lk["rel"], "name": _title(other), "kind": _noun(other.kind.split(".", 1)[0]),
                       "text": link_sentence(_title(by_kind[lk["src"]]), lk["rel"], _title(by_kind[lk["dst"]]))})
-    history = [{"when": _iso(c.get("at")), **_who(c.get("who")), "what": "updated" if "prev" in c else "created",
-                "detail": c.get("note"), **({"card_id": c["card"]} if c.get("card") else {}),
-                **({"was": _clip(str(c["prev"]), NOTE_CAP)} if "prev" in c else {})}
-               for c in reversed(await store.changelog(e.kind))][:HISTORY_CAP]
+    me = await _viewer()
+    log = list(reversed(await store.changelog(e.kind)))[:HISTORY_CAP]
+    owners = await _as_owner(c.get("who") for c in log)
+    history = [{"when": _iso(c.get("at")), **_who(c.get("who"), owners, me),
+                "what": "updated" if "prev" in c else "created", "detail": c.get("note"),
+                **({"card_id": c["card"]} if c.get("card") and me in (None, c.get("who")) else {}),
+                **({"was": _clip(str(c["prev"]), NOTE_CAP)} if "prev" in c and me is None else {})}
+               for c in log]
     out = {"name": _title(e), "kind": _noun(e.kind.split(".", 1)[0]), "known": True,
            "note": e.content, "updated": _iso(e.updated_at),
            "evidence": _evidence(e.evidence, 5),
@@ -796,14 +802,28 @@ _AUDIT_CHANGES = {"task_added": "created", "completed": "done", "discarded": "dr
 ANSWER_WORDS = {"approved": "yes", "rejected": "no", "not_same": "not_same", "failed": "failed"}
 
 
-def _who(pid: str | None) -> dict:
-    """{who, by}: the principal a change belongs to, and whether it is the owner, an agent or Ken
-    itself (a stored ''). Both None on a row written before Ken kept who."""
+async def _viewer() -> str | None:
+    """Who may see which principal changed what: None = every principal (a caller that may decide);
+    else the caller's own id, and every other principal's id and card ids are hidden from it, as in
+    events(answers)."""
+    p = await _principal()
+    return None if principals.allowed(p, "decide") else (p.id if p else "")
+
+
+async def _as_owner(pids) -> frozenset:
+    """The principals among `pids` that act as the owner: the owner, and one with `as-owner` (a phone)."""
+    return frozenset({pid for pid in set(pids) if pid and principals.allowed(await principals.resolve(pid), "as-owner")})
+
+
+def _who(pid: str | None, owners: frozenset, me: str | None) -> dict:
+    """{who, by}: the principal a change belongs to, and whether it acts as the owner (`owners`), is an
+    agent, or is Ken itself (a stored ''). Both None on a row written before Ken kept who. With `me`
+    (a caller that may not decide), any principal but `me` reads as who: None."""
     if pid is None:
         return {"who": None, "by": None}
     if not pid:
         return {"who": "ken", "by": "ken"}
-    return {"who": pid, "by": "owner" if pid == principals.OWNER_ID else "agent"}
+    return {"who": pid if me in (None, pid) else None, "by": "owner" if pid in owners else "agent"}
 
 
 def _card_about(kind: str) -> tuple[str, str]:
@@ -829,11 +849,11 @@ async def changes(since: str = "", now: int | None = None) -> str:
         lo = local_ms(since) if str(since or "").strip() else _day_start(now)
     except (ValueError, TypeError):
         return json.dumps({"error": f"since must be a local ISO date or datetime, not {str(since)[:40]!r}"})
-    rows = []
+    rows = []                                                # pid, card: shown at the end, by who may see them
     for kind, c in await store.changelog_since(lo):
         rows.append({"entry": title_of(kind), "kind": kind.split(".", 1)[0],
-                     "change": "updated" if "prev" in c else "created", "at": c["at"], **_who(c.get("who")),
-                     **({"card_id": c["card"]} if c.get("card") else {})})
+                     "change": "updated" if "prev" in c else "created", "at": c["at"], "pid": c.get("who"),
+                     "card": c.get("card")})
     for a in await store.audit_since(lo, tuple(_AUDIT_CHANGES)):
         if a["task"] is not None:
             about = {"entry": a["task"], "kind": "tasks", "task_id": a["ref"]}
@@ -843,19 +863,28 @@ async def changes(since: str = "", now: int | None = None) -> str:
             about = {"entry": title_of(a["ref"]), "kind": a["ref"].split(".", 1)[0]}
         else:
             continue                                         # names nothing Ken still holds
-        rows.append({**about, "change": _AUDIT_CHANGES[a["kind"]], "at": a["at"], **_who(a["principal"]),
-                     **({"card_id": a["card"]} if a["card"] else {})})
-    mine = None if principals.allowed(await _principal(), "decide") else _caller()   # else only its own cards
-    answers, cut = await store.card_answers(lo, now, channel=mine)
+        rows.append({**about, "change": _AUDIT_CHANGES[a["kind"]], "at": a["at"], "pid": a["principal"],
+                     "card": a["card"]})
+    me = await _viewer()
+    answers, cut = await store.card_answers(lo, now, channel=None if me is None else _caller())   # else its own cards
     for a in answers:
         ns, entry = _card_about(a["kind"])
         rows.append({"entry": entry, "kind": ns, "change": "answered", "answer": ANSWER_WORDS.get(a["outcome"], a["outcome"]),
-                     "at": a["at"], **_who(a.get("decided_by")), "card_id": a["card_id"],
-                     **({} if mine else {"raised_by": principals.id_of_channel(a["channel"])})})
+                     "at": a["at"], "pid": a.get("decided_by"), "card": a["card_id"], "mine": True,
+                     **({} if me is not None else {"raised_by": principals.id_of_channel(a["channel"])})})
     rows = sorted((r for r in rows if _can(r["kind"])), key=lambda r: -r["at"])
-    out = {"since": _iso(lo), "changes": [{**r, "at": _iso(r["at"])} for r in rows[:CHANGES_MAX]],
-           "counts": {"by_kind": dict(Counter(r["kind"] for r in rows)),
-                      "by_who": dict(Counter(r["who"] or "unknown" for r in rows))}}
+    owners = await _as_owner(r["pid"] for r in rows)
+
+    def shown(r: dict) -> dict:
+        pid, card, mine = r.pop("pid"), r.pop("card", None), r.pop("mine", False)
+        # a card id only for a caller that may see it: one that may decide, or the card's own raiser
+        return {**r, **_who(pid, owners, me), "at": _iso(r["at"]),
+                **({"card_id": card} if card and (me is None or mine or pid == me) else {})}
+    out = {"since": _iso(lo), "changes": [shown(r) for r in rows]}
+    out["counts"] = {"by_kind": dict(Counter(r["kind"] for r in out["changes"]))}
+    if me is None:                                           # who changed what: for a caller that may decide
+        out["counts"]["by_who"] = dict(Counter(r["who"] or "unknown" for r in out["changes"]))
+    out["changes"] = out["changes"][:CHANGES_MAX]
     if len(rows) > CHANGES_MAX or cut:
         out["more"] = True                                   # the counts cover every row listed or cut here
     return json.dumps(out)
@@ -1280,11 +1309,12 @@ def build_server():
         "newest first. Each row: `entry` (its name or text), `kind` (tasks, events, people, projects, assets, "
         "preferences, facts; batch for a set-up batch card), `change` (created | updated | done | dropped | "
         "rescheduled | assigned | linked | unlinked | forgotten | answered), `who` (the principal id; 'ken' for "
-        "Ken itself; null for a change from before Ken kept it), `by` (owner | agent | ken), `at`, `card_id` when "
-        "it went through a card (an answered row also has `answer`: yes | no | not_same | failed), and `task_id` "
-        "for a commitment. `counts`: by_kind and by_who over every row; `more`: true when only the newest 200 "
-        "are listed. You see only the kinds you may read, and only the answers to your own cards unless you "
-        "may decide. Read-only."))
+        "Ken itself; null for a change from before Ken kept it), `by` (owner | agent | ken; a device that writes "
+        "as the owner reads owner), `at`, `card_id` when it went through a card (an answered row also has "
+        "`answer`: yes | no | not_same | failed), and `task_id` for a commitment. `counts`: by_kind and by_who "
+        "over every row; `more`: true when only the newest 200 are listed. You see only the kinds you may read. "
+        "Unless you may decide, you see only the answers to your own cards, `who` only for your own changes "
+        "(null for any other caller, with `by`), no other caller's card ids and no by_who. Read-only."))
     async def changes_tool(since: str = "") -> str:
         return await changes(since)
 

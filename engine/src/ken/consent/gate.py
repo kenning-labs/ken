@@ -854,16 +854,20 @@ async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = 
         return "no_pending"                    # silent: the real outcome was already posted
     if conversation_id is not None and p["conversation_id"] != conversation_id:
         return "no_pending"                    # a token resolves only its own conversation's ask
-    # what the card applies belongs to the principal that raised it, through this card (changes())
-    who, card = _db.WHO.set(id_of_channel(p["raised_by"]) or ""), _db.CARD.set(ask_id)
+    # what the card applies belongs to the principal that raised it, through this card (changes()); a
+    # value the decider rewrote is theirs (a batch: per item, below)
+    decider = _DECIDER.get() or _db.WHO.get()
+    mine = bool((edited or "").strip()) and p["ask_type"] != "batch"
+    who = _db.WHO.set(decider if mine else id_of_channel(p["raised_by"]) or "")
+    card = _db.CARD.set(ask_id)
     try:
-        return await _resolved(ask_id, p, approved=approved, author=author, edited=edited)
+        return await _resolved(ask_id, p, approved=approved, author=author, edited=edited, decider=decider)
     finally:
         _db.CARD.reset(card)
         _db.WHO.reset(who)
 
 
-async def _resolved(ask_id: str, p, *, approved: bool, author: str, edited: str | None) -> str:
+async def _resolved(ask_id: str, p, *, approved: bool, author: str, edited: str | None, decider: str) -> str:
     """resolve() past the lookup: apply or drop the open card `p`."""
     if p["ask_type"] == "identity":
         return await _resolve_identity(ask_id, p, approved=approved, edit=(edited or "").strip(), author=author)
@@ -965,13 +969,18 @@ async def _resolved(ask_id: str, p, *, approved: bool, author: str, edited: str 
                 if kind in existing and not own:
                     held.append(it["name"])
                     continue
-                await store.upsert_structured(StructuredEntry(
-                    id=kind, kind=kind, subject=it["name"], content=str(e.get("note") or it["note"]),
-                    evidence=[] if own else store.evidence_load(p["evidence"]),
-                    confidence=1.0 if own else 0.8,
-                    provenance=Provenance.USER_STATED if own else Provenance.USER_INSTRUCTED,
-                    url=it.get("url") or None),
-                    change_note=f"hydrated; approved by {author}", conn=c)
+                who = _db.WHO.set(decider) if own else None     # a rewritten item is the decider's
+                try:
+                    await store.upsert_structured(StructuredEntry(
+                        id=kind, kind=kind, subject=it["name"], content=str(e.get("note") or it["note"]),
+                        evidence=[] if own else store.evidence_load(p["evidence"]),
+                        confidence=1.0 if own else 0.8,
+                        provenance=Provenance.USER_STATED if own else Provenance.USER_INSTRUCTED,
+                        url=it.get("url") or None),
+                        change_note=f"hydrated; approved by {author}", conn=c)
+                finally:
+                    if who is not None:
+                        _db.WHO.reset(who)
                 kept.append(it["name"])
             for it in items:                           # links last: a batch-mate now exists (or was dropped)
                 if it["name"] in kept or it["name"] in held:

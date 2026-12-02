@@ -196,7 +196,8 @@ class Captures:
         if len(twins) == 1:
             return twins[0].kind, ""
         from .principals import OWNER_ID, resolve
-        if (p := await resolve(name.lower())) is not None:     # a person Ken holds wins over an agent's name
+        # an agent's name only when NO person Ken holds fits it (two twins stay the name as given)
+        if not twins and (p := await resolve(name.lower())) is not None:
             return (None, "") if p.id == OWNER_ID else (f"principal:{p.id}", "")
         return name, f" — Ken has no person '{name}', so the owner is the name as given"
 

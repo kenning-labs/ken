@@ -6,22 +6,27 @@
   `since` (default: the start of today, local), newest first. Each row has `entry`, `kind`, `change`
   (created, updated, done, dropped, rescheduled, assigned, linked, unlinked, forgotten, answered),
   `who` (the principal id; `ken` for Ken itself), `by` (owner, agent or ken), `at`, and `card_id`
-  when it went through a card; plus `counts` by kind and by who. A caller sees only the kinds it may
-  read, and without `decide` only the answers to its own cards. To know who, the engine now stamps
+  when it went through a card; plus `counts` by kind and by who. A principal with `as-owner` (a phone)
+  reads `by: owner`. A caller sees only the kinds it may read. Without `decide` it sees only the answers
+  to its own cards, `who` only for its own changes, no other caller's card ids, and no `by_who`; the
+  same rule hides `was` in `who_is` history. To know who, the engine now stamps
   the principal (and the card, when an approved card applies the write) on each audit row (new
   columns `audit.principal` and `audit.card`) and on each changelog entry (`who`, `card`). A write
-  that a card applies belongs to the principal that raised the card. New audit rows `task_added` and
+  that a card applies belongs to the principal that raised the card; a value the decider rewrote on
+  the card (`edited`) is the decider's. New audit rows `task_added` and
   `event_logged`. Rows from before this version have `who: null`.
 - `who_is` returns `history`: the record's changelog, newest first, at most 20 (`when`, `who`, `by`,
   `what`: created or updated, `detail`, `card_id`, `was`: the value it replaced, cut at 400 characters).
 - An agent can own a commitment by its name: `assign_task(owner="coder")` and `add_task(owner=…)`
-  store `principal:coder` when no person Ken holds has that name (a person wins). Free-text names and
-  existing owners stay as they are. `tasks(owner=…)` filters by owner (a principal id, a person's
-  name, or `me`), and every task row has `owner_type` (`person`, `agent`, or null for the user).
-- `GET /tokens` shows `last_used_at` (ms epoch, null = never) for each token and each principal (its
-  newest token). Ken sets it when a stored token authenticates, at most once a minute for each token
-  (in memory, for each process), never on a failed one. New column `tokens.last_used_at`. The owner
-  token and the agent tokens in config are not stored, so they have none.
+  store `principal:coder` when no person Ken holds fits that name (one or more people fit: as before).
+  Free-text names and existing owners stay as they are. `tasks(owner=…)` filters by owner (a person's
+  or an agent's name, `principal:<id>` for the agent only, or `me`), and every task row has
+  `owner_type` (`person`, `agent`, or null for the user).
+- `GET /tokens` shows `last_used_at` (ms epoch, null = never) for each token. Ken sets it when a
+  stored token authenticates, at most once a minute for each token (in memory, for each process),
+  never on a failed or revoked one; a write that fails (a locked database) is logged and the token
+  still works. New column `tokens.last_used_at`. The owner token and the agent tokens in config are
+  not stored, so they have none.
 - Owner-only HTTP routes, for Ken Cloud's Settings page and chat: `GET /tokens` (the principals made
   with `ken token add`, their rights and their tokens' short ids; no secret, no hash), `POST /tokens`
   `{name, rights: [...]}` (201 `{name, id, token}`: the token is in this answer only, Ken stores its

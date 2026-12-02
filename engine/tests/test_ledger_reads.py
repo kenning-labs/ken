@@ -1,6 +1,7 @@
 """The reads for the ledger screens: changes() (what changed, who changed it), an entry's history in
 who_is, agents as commitment owners with an owner filter, and a token's last-used time."""
 import json
+import sqlite3
 
 import httpx
 
@@ -158,25 +159,117 @@ async def test_a_token_says_when_it_was_last_used(tmp_path, monkeypatch):
     await _setup(tmp_path)
     token, _ = await principals.add("coder", ["read:tasks"])
     other, _ = await principals.add("grok", ["propose"])
+    gone, _ = await principals.add("old", ["read"])
+    await principals.revoke("old")
 
     async def used() -> dict:
-        return {p["id"]: (p["last_used_at"], [t["last_used_at"] for t in p["tokens"]]) for p in await principals.listing()}
-    assert await used() == {"coder": (None, [None]), "grok": (None, [None])}
+        return {p["id"]: [t["last_used_at"] for t in p["tokens"]] for p in await principals.listing()}
+    assert await used() == {"coder": [None], "grok": [None], "old": [None]}
     clock = [1_000_000]
     monkeypatch.setattr(principals, "now_ms", lambda: clock[0])
     assert (await principals.by_token(token)).id == "coder"
     clock[0] += 30_000                                       # within the minute: no second write
     await principals.by_token(token)
-    assert await used() == {"coder": (1_000_000, [1_000_000]), "grok": (None, [None])}
+    assert await used() == {"coder": [1_000_000], "grok": [None], "old": [None]}
     clock[0] += 31_000
     await principals.by_token(token)
-    assert (await used())["coder"] == (1_061_000, [1_061_000])
+    assert (await used())["coder"] == [1_061_000]
     assert await principals.by_token(other + "x") is None    # a failed auth stamps nothing
-    assert (await used())["grok"] == (None, [None])
+    assert await principals.by_token(gone) is None           # nor does a revoked token
+    assert (await used())["grok"] == [None] and (await used())["old"] == [None]
     monkeypatch.undo()
     app = mcp_server.http_app("owner-secret")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         assert (await c.get("/today", headers={"authorization": f"Bearer {other}"})).status_code == 403
+        assert (await c.get("/today", headers={"authorization": f"Bearer {gone}"})).status_code == 401
         listed = (await c.get("/tokens", headers={"authorization": "Bearer owner-secret"})).json()["principals"]
-    grok = next(p for p in listed if p["id"] == "grok")       # authenticated, then refused for its rights: still used
-    assert grok["last_used_at"] and grok["tokens"][0]["last_used_at"] == grok["last_used_at"]
+    used_at = {p["id"]: p["tokens"][0]["last_used_at"] for p in listed}
+    assert used_at["grok"] and used_at["old"] is None        # authenticated, then refused for its rights: still used
+
+
+async def test_a_locked_database_never_fails_a_good_token(tmp_path, monkeypatch):
+    await _setup(tmp_path)
+    token, _ = await principals.add("coder", ["read:tasks"])
+    monkeypatch.setattr(db, "_BUSY_TIMEOUT_MS", 100)
+    other = sqlite3.connect(str(tmp_path / "ken.db"))
+    other.execute("BEGIN IMMEDIATE")                        # another process holds the write lock
+    try:
+        assert (await principals.by_token(token)).id == "coder"
+    finally:
+        other.rollback()
+        other.close()
+
+
+async def test_each_action_writes_as_its_sender_and_nothing_leaks_after(tmp_path):
+    await _setup(tmp_path)
+    await principals.add("coder", ["read", "propose"])
+    for who, tool, args in ((OWNER, "add_task", {"text": "ship the notes"}), (CODER, "log_event", {"text": "coder shipped"}),
+                            (OWNER, "log_event", {"text": "owner met Ruth"})):
+        await bus.append_action(Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.TOOL, channel=who[1],
+                                       text=json.dumps({"tool": tool, "args": args}), at=now_ms(), principal=who[0]))
+    await Engine().pump_inbox()                              # back to back, in one pump
+    assert db.WHO.get() == "" and db.CARD.get() == ""
+    await db.audit("completed", "after", "a write after the pump, in the same task")
+    async with db.get_db() as c:
+        rows = [dict(r) for r in await (await c.execute(
+            "SELECT kind, ref, principal FROM audit WHERE kind IN ('task_added', 'event_logged', 'completed') ORDER BY rowid")).fetchall()]
+    assert [(r["kind"], r["principal"]) for r in rows] == [("task_added", "owner"), ("event_logged", "owner"),
+                                                           ("completed", "")]   # the coder's event waits on a card
+
+
+async def test_a_value_the_owner_rewrote_on_a_card_is_the_owners(tmp_path):
+    await _setup(tmp_path)
+    await principals.add("coder", ["read", "propose"])
+    await _send(CODER, "remember", kind="person", name="Nora Quist", note="Nora runs the docs team.")
+    (card,) = [c["card_id"] for c in await mcp_server.pending_cards()]
+    await bus.append_action(Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.ACTION_RESPONSE,
+                                   channel="mcp:user", token=f"approve:{card}", text="Nora runs the design team.",
+                                   at=now_ms(), principal="owner"))
+    await Engine().pump_inbox()
+    (entry,) = await store.changelog("people.nora_quist")
+    assert (entry["who"], entry["card"]) == ("owner", card)
+
+
+async def test_a_caller_that_cannot_decide_sees_no_other_callers(tmp_path):
+    await _ledger(tmp_path)
+    await principals.add("phone", ["read", "propose", "decide", "as-owner"])
+    await _send(("phone", "mcp:agent:phone"), "add_task", text="buy milk")
+    hr = principals.Principal("hr", frozenset({"read:people"}))
+    out = await _as(hr, "changes")
+    assert [(r["change"], r["who"], r["by"], "card_id" in r) for r in out["changes"]] == [("created", None, "agent", False)]
+    assert "by_who" not in out["counts"]
+    (h,) = (await _as(hr, "who_is", name="Nora Quist"))["history"]
+    assert (h["who"], h["by"], "card_id" in h) == (None, "agent", False)
+    await store.upsert_structured(StructuredEntry(id="people.nora_quist", kind="people.nora_quist", subject="Nora Quist",
+                                                  content="Nora runs design.", provenance=Provenance.USER_STATED),
+                                  change_note="moved")
+    assert "was" not in (await _as(hr, "who_is", name="Nora Quist"))["history"][0]     # the old value: decide only
+    assert json.loads(await mcp_server.who_is("Nora Quist"))["history"][0]["was"] == "Nora runs the docs team."
+    full = json.loads(await mcp_server.changes())
+    phone = next(r for r in full["changes"] if r["entry"] == "buy milk")
+    assert (phone["who"], phone["by"]) == ("phone", "owner")   # a device that writes as the owner reads owner
+
+
+async def test_owner_filters_reach_closed_rows_and_the_prefix_is_exact(tmp_path):
+    await _setup(tmp_path)
+    await principals.add("writer", ["read", "propose"])
+    await principals.add("ruth", ["read", "propose"])
+    ctx = Context(conversation_id=bus.MAIN, now=now_ms())
+    ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+    cap = Captures(ctx, provenance=Provenance.USER_INSTRUCTED)
+    await cap.add_task("agent job", owner="writer")                     # no person yet: the agent
+    for kind in ("people.writer", "people.ruth_smith", "people.ruth_jones"):
+        await store.upsert_structured(StructuredEntry(id=kind, kind=kind, subject="", content="a person",
+                                                      provenance=Provenance.USER_STATED), change_note="seed")
+    await cap.add_task("person job", owner="writer")
+    await cap.add_task("call the vet", owner="Ruth")                    # two people fit: the name as given
+    owners = {t.text: t.owner for t in await store.open_tasks()}
+    assert owners == {"agent job": "principal:writer", "person job": "people.writer", "call the vet": "Ruth"}
+    for t in await store.open_tasks():
+        await store.complete_task(t.id)
+
+    async def done(owner: str) -> set:
+        return {r["text"] for r in json.loads(await mcp_server.tasks(status="done", owner=owner))["tasks"]}
+    assert await done("principal:writer") == {"agent job"}
+    assert await done("writer") == {"agent job", "person job"}
+    assert await done("me") == set()

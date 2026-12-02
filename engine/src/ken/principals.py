@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import secrets
 import sqlite3
@@ -131,9 +132,12 @@ async def by_token(token: str) -> Principal | None:
     now = now_ms()
     if p is not None and not 0 <= now - _TOUCHED.get(h, now - 60_000) < 60_000:
         _TOUCHED[h] = now
-        async with _db.get_db() as c:
-            await c.execute("UPDATE tokens SET last_used_at=? WHERE hash=?", (now, h))
-            await c.commit()
+        try:
+            async with _db.get_db() as c:
+                await c.execute("UPDATE tokens SET last_used_at=? WHERE hash=?", (now, h))
+                await c.commit()
+        except Exception:  # bookkeeping (a locked database) must never fail a good token: logged
+            logging.getLogger("ken.principals").warning("last_used_at not written for %s", h[:8], exc_info=True)
     return p
 
 
@@ -183,20 +187,16 @@ async def add(name: str, rights: list[str] | None) -> tuple[str, str]:
 
 
 async def listing() -> list[dict]:
-    """Every principal made with `ken token add`, with its rights and its tokens (short ids only). last_used_at
-    (ms epoch, None = never): when a token last authenticated; a principal's is its newest token's."""
+    """Every principal made with `ken token add`, with its rights and its tokens (short ids only), each with
+    last_used_at (ms epoch, None = never): when it last authenticated."""
     async with _db.get_db() as c:
         ps = await (await c.execute("SELECT * FROM principals ORDER BY created_at")).fetchall()
         ts = await (await c.execute("SELECT hash, principal, created_at, revoked_at, last_used_at FROM tokens "
                                     "ORDER BY created_at")).fetchall()
-    out = []
-    for p in ps:
-        mine = [{"id": t["hash"][:8], "revoked": bool(t["revoked_at"]), "last_used_at": t["last_used_at"]}
-                for t in ts if t["principal"] == p["id"]]
-        out.append({"id": p["id"], "rights": json.loads(p["rights"]), "revoked": bool(p["revoked_at"]),
-                    "last_used_at": max((t["last_used_at"] for t in mine if t["last_used_at"]), default=None),
-                    "tokens": mine})
-    return out
+    return [{"id": p["id"], "rights": json.loads(p["rights"]), "revoked": bool(p["revoked_at"]),
+             "tokens": [{"id": t["hash"][:8], "revoked": bool(t["revoked_at"]), "last_used_at": t["last_used_at"]}
+                        for t in ts if t["principal"] == p["id"]]}
+            for p in ps]
 
 
 async def revoke(name: str, token_id: str = "") -> bool:

@@ -107,6 +107,10 @@ def test_every_card_kind_asks_in_plain_words():
     assert card_show("act:something_new:x", None, None)["yes"] == "Yes"                    # an unknown act still reads
     ident = card_show("identity:people.artem_kuzmich:people.artem_k", None, "Co-founder.")
     assert ident["question"] == "Is this Artem Kuzmich?" and ident["done"][1] == "Ken asks again, as a new record"   # No re-asks
+    assert (ident["yes"], ident["no"]) == ("Yes, the same", "No, someone else")
+    proj = card_show("identity:projects.ken:projects.ken_gtm", "Ken", "The engine.")       # a project is not "someone"
+    assert (proj["question"], proj["yes"], proj["no"]) == ("Same project as Ken?", "Yes, the same project", "No, a different project")
+    assert card_show("identity:assets.ledger:assets.the_ledger", None, "x")["no"] == "No, a different asset"
     assert card_show("links:projects.ken_gtm", "Ken gtm", None)["done"][0] == "Linked Ken gtm"   # links only, no note
     assert card_show("preferences.hours", None, "9 to 5")["question"] == "Update this preference?"
 

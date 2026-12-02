@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Name twins match on the words of a name, not on one shared word. "Ken GTM" is no longer "the
+  same name" as "Ken": `remember` raises a plain save card, not an identity card, `hydrate` keeps
+  both items, and a link to "Ken GTM" no longer resolves to "Ken". The same words in other case,
+  punctuation, spacing, plural or possessive ("Ken's", "Recipes") still match. A short name
+  inside a longer one ("Ann" and "Ann Lee") still asks, but only for a person, and the card note
+  says "one name is part of the other". One function (`util.name_twin`) serves the gate, `hydrate`,
+  links and task owners.
+- The identity card asks per kind. A person keeps "Is this <name>?" / "Yes, the same" / "No, someone
+  else". A project asks "Same project as <name>?" / "Yes, the same project" / "No, a different
+  project", and an asset or other kind the same form with its own noun.
 - Owner-only HTTP routes, for Ken Cloud's Settings page and chat: `GET /tokens` (the principals made
   with `ken token add`, their rights and their tokens' short ids; no secret, no hash), `POST /tokens`
   `{name, rights: [...]}` (201 `{name, id, token}`: the token is in this answer only, Ken stores its

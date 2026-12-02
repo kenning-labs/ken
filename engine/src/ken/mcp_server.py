@@ -323,9 +323,14 @@ def card_show(kind: str, subject: str | None, existing: str | None) -> dict:
     def out(q, yes, no, did_yes, did_no):
         return {"question": q, "yes": yes, "no": no, "done": [did_yes, did_no]}
     if kind.startswith("identity:"):                  # identity:<target kind>:<own kind>; No asks again, as a new record
-        other = display_name(kind.split(":", 2)[1])
-        return out(f"Is this {other}?", "Yes, the same", "No, someone else", f"Added it to {other}",
-                   "Ken asks again, as a new record")
+        target = kind.split(":", 2)[1]
+        other, ns = display_name(target), target.split(".", 1)[0]
+        if ns == "people":
+            return out(f"Is this {other}?", "Yes, the same", "No, someone else", f"Added it to {other}",
+                       "Ken asks again, as a new record")
+        noun = gate._NOUN.get(ns, "record")
+        return out(f"Same {noun} as {other}?", f"Yes, the same {noun}", f"No, a different {noun}",
+                   f"Added it to {other}", "Ken asks again, as a new record")
     if kind.startswith("links:"):                     # links only; the note stays as it is
         return out(f"Link {subject}?", "Yes, link it", "No, skip it", f"Linked {subject}", "Skipped it")
     noun = gate._NOUN.get(kind.split(".", 1)[0], "note")

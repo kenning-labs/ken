@@ -247,3 +247,84 @@ async def test_an_edit_row_keeps_the_evidence_that_its_diff_has_not(tmp_path):
     assert set(json.loads(done["diff"])) == {"status"}                          # no provenance, no evidence in it
     assert done["provenance"] == "user_instructed" and done["principal"] == "coder"
     assert [e["source"] for e in json.loads(done["evidence"])] == ["mcp:agent:coder"]
+
+
+async def _call(who: tuple[str, str], tool: str, **args) -> dict:
+    """One MCP tool call as `who` (principal, channel), through the tool's rights check."""
+    p = await principals.resolve(who[0])
+    tok, ptok = mcp_server._CALLER.set(who[1]), mcp_server._PRINCIPAL.set(p)
+    try:
+        res = await mcp_server.build_server().call_tool(tool, args)
+    finally:
+        mcp_server._PRINCIPAL.reset(ptok)
+        mcp_server._CALLER.reset(tok)
+    return json.loads(res.content[0].text if getattr(res, "content", None) else str(res))
+
+
+async def test_an_as_of_read_returns_the_value_from_before_a_change(tmp_path, monkeypatch):
+    """The T1 check: a record and a commitment as they were between two changes, on every read that takes as_of."""
+    await _setup(tmp_path)
+    clock = [local_ms("2020-01-01T09:00")]
+    monkeypatch.setattr(store, "now_ms", lambda: clock[0])
+    await _send(OWNER, "remember", kind="project", name="Docs Site", note="The public docs.")
+    await _yes()
+    await _send(OWNER, "add_task", text="ship the docs", project="Docs Site", deadline="2999-01-05")
+    clock[0] = local_ms("2020-01-10T09:00")
+    await _send(OWNER, "remember", kind="project", name="Docs Site", note="The docs and the blog.")
+    await _yes()
+    await _send(OWNER, "reschedule_task", task="ship the docs", deadline="2999-02-01")
+    await _send(OWNER, "add_task", text="write the intro")
+    (tid,) = [t.id for t in await store.open_tasks() if t.text == "ship the docs"]
+
+    then = {"as_of": "2020-01-05"}
+    who = await _call(OWNER, "who_is", name="Docs Site", **then)
+    assert who["note"] == "The public docs." and who["updated"].startswith("2020-01-01")
+    assert [h["what"] for h in who["history"]] == ["created"]
+    assert (await _call(OWNER, "who_is", name="Docs Site"))["note"] == "The docs and the blog."
+    rows = (await _call(OWNER, "tasks", status="all", **then))["tasks"]
+    assert [(r["text"], r["deadline"]) for r in rows] == [("ship the docs", "2999-01-05")]
+    assert len((await _call(OWNER, "tasks"))["tasks"]) == 2
+    assert (await _call(OWNER, "get_context", task_id=tid, **then))["task"]["deadline"] == "2999-01-05"
+    (project,) = (await _call(OWNER, "world", **then))["projects"]
+    assert project["note"] == "The public docs." and project["open"] == 1
+    found = await _call(OWNER, "find", query="docs", **then)
+    assert [b["note"] for b in found["beliefs"]] == ["The public docs."]
+    # before the record existed: nothing
+    assert (await _call(OWNER, "who_is", name="Docs Site", as_of="2019-12-31"))["known"] is False
+    assert (await _call(OWNER, "tasks", as_of="2019-12-31"))["tasks"] == []
+    assert list(tmp_path.glob("*.as-of.db")) == []                             # each copy is removed after its read
+
+
+async def test_as_of_needs_decide_and_never_brings_back_a_forgotten_record(tmp_path, monkeypatch):
+    await _setup(tmp_path)
+    clock = [local_ms("2020-01-01T09:00")]
+    monkeypatch.setattr(store, "now_ms", lambda: clock[0])
+    await _send(OWNER, "remember", kind="person", name="Ruth Lin", note="Ruth runs ops.")
+    await _yes()
+    clock[0] = local_ms("2020-01-10T09:00")
+    await _send(OWNER, "forget", kind="person", name="Ruth Lin")
+    await _yes()
+    then = {"as_of": "2020-01-05"}
+    assert (await _call(OWNER, "who_is", name="Ruth Lin", **then))["known"] is False
+    assert (await _call(OWNER, "world", **then))["people"] == []
+    assert "runs ops" not in json.dumps(await _call(OWNER, "find", query="Ruth ops", **then))
+    for tool, args in (("who_is", {"name": "Ruth Lin"}), ("world", {}), ("tasks", {}), ("find", {"query": "ops"})):
+        assert (await _call(CODER, tool, **args, **then))["outcome"] == "forbidden"     # read only: no past values
+    assert "outcome" not in await _call(CODER, "world")
+
+
+async def test_a_dated_write_happens_at_its_at(tmp_path, monkeypatch):
+    await _setup(tmp_path)
+    clock = [local_ms("2020-01-01T09:00")]
+    monkeypatch.setattr(store, "now_ms", lambda: clock[0])
+    await _send(OWNER, "add_task", text="ship it")
+    clock[0] = local_ms("2020-01-10T09:00")
+    await _send(OWNER, "complete_task", task="ship it", at="2020-01-03T10:00")
+    (task,) = await store.tasks_by_status(("done",))
+    done = local_ms("2020-01-03T10:00")
+    assert (task.completed_at, task.changed_at) == (done, done)
+    row = (await _rows("tasks", task.id))[-1]
+    assert (row["valid_from"], row["at"]) == (done, clock[0])
+    for as_of, status in (("2020-01-03T09:00", "open"), ("2020-01-03T11:00", "done")):
+        (r,) = (await _call(OWNER, "tasks", status="all", as_of=as_of))["tasks"]
+        assert r["status"] == status

@@ -38,6 +38,8 @@ CARD: ContextVar[str] = ContextVar("ken_card", default="")
 WHY: ContextVar[tuple[str | None, str | None]] = ContextVar("ken_why", default=(None, None))
 # when the writes in a block HAPPENED (a dated write's `at`, ms epoch); None = when they commit. See at().
 AT: ContextVar[int | None] = ContextVar("ken_at", default=None)
+# a copy of the database that get_db() opens instead (store.as_of: the ledger as it was at a time)
+SNAPSHOT: ContextVar[Path | None] = ContextVar("ken_snapshot", default=None)
 
 
 @contextmanager
@@ -383,7 +385,7 @@ async def get_db():
     """One connection, row access by name. A busy timeout lets a write wait for the
     other process (the CLI shares this WAL file) instead of failing at once with
     'database is locked'."""
-    p = db_path()
+    p = SNAPSHOT.get() or db_path()
     if not p.exists():                    # create it owner-only; SQLite's -wal/-shm copy this mode
         os.close(os.open(p, os.O_CREAT | os.O_RDWR, 0o600))
     conn = await aiosqlite.connect(p)

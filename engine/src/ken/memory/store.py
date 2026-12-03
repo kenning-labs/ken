@@ -4,8 +4,14 @@ a derived freshness signal, not a gated belief edit. (AGENTS.md)
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import sqlite3
+import tempfile
+from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
 
 from .. import db as _db
 from ..contracts import (
@@ -618,6 +624,59 @@ async def changes_between(lo: int, hi: int) -> list[dict]:
             "LEFT JOIN events e ON ch.tbl = 'events' AND e.id = ch.record "
             "WHERE ch.at BETWEEN ? AND ? ORDER BY ch.at DESC, ch.seq DESC", (lo, hi))
         return [_change(r) for r in await cur.fetchall()]
+
+
+_KEYS = {"links": ("src", "rel", "dst"), "task_deps": ("task", "depends_on")}   # a record's key columns
+
+
+def _rewind(src: Path, dst: Path, at: int) -> None:
+    """Copy the database at `src` to `dst`, then undo there, newest first, each change that became true after
+    `at`: a created row goes, an updated row gets its `was` values back, a removed dependency comes back. Only
+    a forget removes anything else, and a forget blanks its rows, so a forgotten record stays gone."""
+    live, snap = sqlite3.connect(src, timeout=_db._BUSY_TIMEOUT_MS / 1000), sqlite3.connect(dst)
+    try:
+        live.backup(snap)
+        snap.execute("PRAGMA journal_mode = DELETE")            # the copy leaves no -wal file behind
+        later = "COALESCE(valid_from, at) > ?"
+        for tbl, record, op, raw, when in snap.execute(
+                f"SELECT tbl, record, op, diff, at FROM changes WHERE {later} ORDER BY seq DESC", (at,)).fetchall():
+            cols = _KEYS.get(tbl, ("id",))
+            where = " AND ".join(f"{k}=?" for k in cols)
+            key = json.loads(record) if tbl in _KEYS else [record]
+            was = {f: v[0] for f, v in json.loads(raw or "{}").items() if f in _db.FIELDS[tbl]}
+            if op == "created":
+                snap.execute(f"DELETE FROM {tbl} WHERE {where}", key)
+            elif op == "updated" and was:
+                snap.execute(f"UPDATE {tbl} SET {', '.join(f'{f}=?' for f in was)} WHERE {where}", [*was.values(), *key])
+            elif op == "deleted" and tbl == "task_deps":
+                snap.execute("INSERT OR IGNORE INTO task_deps (task, depends_on, at) VALUES (?,?,?)", (*key, when))
+        snap.execute(f"DELETE FROM changes WHERE {later}", (at,))
+        # a record's time of its last change: from the rows left
+        snap.execute("UPDATE structured SET updated_at=COALESCE((SELECT max(COALESCE(valid_from, at)) FROM changes "
+                     "WHERE tbl='structured' AND record=structured.id), updated_at) WHERE updated_at > ?", (at,))
+        snap.commit()
+    finally:
+        live.close()
+        snap.close()
+
+
+@asynccontextmanager
+async def as_of(at: int):
+    """Every read in this block sees the ledger as it was at `at` (ms epoch, valid time): an owner-only copy of
+    the database next to it, rewound through the changes table (_rewind), and removed after the block.
+    ponytail: copies the whole file for each read; copy only the ledger tables if files grow large."""
+    fd, name = tempfile.mkstemp(suffix=".as-of.db", dir=_db.db_path().parent)
+    os.close(fd)
+    path = Path(name)
+    try:
+        await asyncio.to_thread(_rewind, _db.db_path(), path, at)
+        tok = _db.SNAPSHOT.set(path)
+        try:
+            yield
+        finally:
+            _db.SNAPSHOT.reset(tok)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 async def _unown(c, kind: str) -> None:

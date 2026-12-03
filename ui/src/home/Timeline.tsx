@@ -1,15 +1,13 @@
 // Since you left: one window, from your last visit to now, with a lane for each actor and one for you.
 // A gutter on each side holds what waited from before you left and what comes later today. A narrow
-// window shows the same items as a list. Nothing here changes height on a click: a lane is one row,
-// and a closer look opens in a popover over the page.
+// window shows the same items as a list. Under it, who read Ken. Nothing here changes height on a click:
+// a lane packs its chips once (up to 2 rows; yours 1), and a closer look opens in a popover over the page.
 import * as Popover from "@radix-ui/react-popover";
 import { useLayoutEffect, useRef, useState } from "react";
-import type { Card, Commitment } from "../api";
+import type { Card, Commitment, ReadsResult } from "../api";
 import { Face, Icon, State } from "../parts";
 import { dayKey, dur, hm, shortDate, sinceLabel } from "../time";
-import { type Axis, type Chip, GUT, type Item, LBL, type Lane, axis, chips } from "./model";
-
-const QUIET = 90 * 60_000;
+import { type Axis, type Chip, GUT, type Item, LBL, type Lane, QUIET, actorOf, axis, chips } from "./model";
 
 interface Props {
   lanes: Lane[];
@@ -20,6 +18,7 @@ interface Props {
   retry: () => void;
   onOpenCard: (card: Card) => void;
   onTick: (task: Commitment) => void;
+  reads?: ReadsResult;
 }
 
 export function Timeline(p: Props) {
@@ -62,6 +61,7 @@ export function Timeline(p: Props) {
           </>
         )}
       </div>
+      <Reads reads={p.reads} since={p.since} now={p.now} />
     </section>
   );
 }
@@ -84,18 +84,21 @@ function Lanes(p: Props & { ax: Axis; trk: number }) {
         <span className="fut" style={{ left: ax.xNow + 6 }} />
         <span className="now" style={{ left: ax.xNow }} />
       </div>
-      {p.lanes.map((lane) => (
-        <div className="lr" key={lane.key} data-lane={lane.key}>
-          <LaneHead lane={lane} />
-          <div className="trk">
-            {lane.items.length ? (
-              chips(lane.items, ax, trk).map((c) => <ChipPop key={c.items[0]!.key} chip={c} {...p} />)
-            ) : (
-              <span className="ynone" style={{ left: ax.ax0 + 8 }}>Nothing from you yet</span>
-            )}
+      {p.lanes.map((lane) => {
+        const cs = chips(lane.items, ax, trk, lane.key === "you" ? 1 : 2);
+        return (
+          <div className="lr" key={lane.key} data-lane={lane.key}>
+            <LaneHead lane={lane} />
+            <div className="trk" style={{ height: 44 * Math.max(1, ...cs.map((c) => c.row + 1)) }}>
+              {cs.length ? (
+                cs.map((c) => <ChipPop key={c.items[0]!.key} chip={c} {...p} />)
+              ) : (
+                <span className="ynone" style={{ left: ax.ax0 + 8 }}>Nothing from you yet</span>
+              )}
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
       <div className="lr">
         <span />
         <div className="hours" aria-hidden="true">
@@ -142,18 +145,20 @@ function ChipPop(p: Props & { chip: Chip; trk: number }) {
   const { chip: c } = p;
   const pos = c.right ? { right: Math.max(0, p.trk - c.at - 15) } : { left: Math.max(0, c.at - 15) };
   const first = c.items[0]!;
+  const more = c.items.length - 1;
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
-        <button type="button" className={`tc ${c.st}${c.right ? " ra" : ""}`} style={{ ...pos, maxWidth: c.gut ? GUT : undefined }}
-          aria-label={aria(c, p.now)}>
+        <button type="button" className={`tc ${c.st}${c.right ? " ra" : ""}`}
+          style={{ ...pos, top: 7 + c.row * 44, maxWidth: c.gut ? GUT : undefined }} aria-label={aria(c, p.now)}>
           <Face actor={first.actor} />
-          <span>{c.label}</span>
+          <span>{first.label}</span>
+          {more > 0 && <span className="mo">+{more}</span>}
           {c.st === "in" ? <Icon name="check" /> : c.st === "late" ? <Icon name="alert" /> : null}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content className="pop" side="bottom" align="start" sideOffset={6} collisionPadding={16} aria-label={c.label}>
+        <Popover.Content className="pop" side="bottom" align="start" sideOffset={6} collisionPadding={16} aria-label={first.label}>
           {c.items.map((it) => <PopItem key={it.key} it={it} {...p} />)}
           <Popover.Close className="cx" aria-label="Close"><Icon name="x" /></Popover.Close>
         </Popover.Content>
@@ -256,4 +261,35 @@ function List({ lanes, since, now, onOpenCard }: Props) {
   rows.push(<li key="now" className="nowl" aria-label={`Now, ${hm(now)}`}>now {hm(now)}</li>);
   if (later.length) rows.push(<li key="hl" className="vh2">Later today</li>, ...later.map(row));
   return <ol className="vl" aria-label="Since you left">{rows}</ol>;
+}
+
+// who read Ken since you left: the total, then each caller with its reads and the entry it asked for most
+function Reads({ reads, since, now }: { reads?: ReadsResult; since: number; now: number }) {
+  const total = reads?.agents.reduce((n, a) => n + a.reads, 0) ?? 0;
+  return (
+    <div className="reads">
+      <p className="proof">
+        <Icon name="rule" />
+        {!reads ? <span>Reads since {sinceLabel(since, now)}</span>
+          : total ? <span>Agents read Ken <b>{total} {total === 1 ? "time" : "times"}</b> since {sinceLabel(since, now)}</span>
+          : <span>No agent read Ken since {sinceLabel(since, now)}</span>}
+      </p>
+      {reads && reads.agents.length > 0 && (
+        <ul aria-label="Agents since you left">
+          {reads.agents.map((a) => (
+            <li key={a.who} className="rdi">
+              <Face actor={actorOf(a.who, "agent")} size={32} />
+              <span className="x">
+                <b>{a.who}</b>
+                <small>
+                  {a.reads} {a.reads === 1 ? "read" : "reads"}
+                  {a.top && <> · <b>{a.top.entry}</b> ×{a.top.count}</>}
+                </small>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }

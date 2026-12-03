@@ -12,7 +12,7 @@
 .dmk .si { width: 14px; height: 14px; }
 
 /* since you left: lanes per actor on one axis; quiet gaps fold into bands; a gutter on each side */
-.hero { padding: 16px 20px 8px; }
+.hero { padding: 16px 24px 8px; }
 .hero .hd { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 16px; }
 .hero h2 { margin: 0; font: 600 16px/22px var(--font); }
 .hero .hd > .dim { font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -25,7 +25,7 @@
 .lg .dmk .si { width: 10px; height: 10px; }
 .tl { position: relative; }
 .lr { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: start; }
-.lnl { display: flex; align-items: center; gap: 8px; min-width: 0; height: 44px; padding-right: 10px; font: 500 13px/18px var(--font); }
+.lnl { display: flex; align-items: center; gap: 8px; min-width: 0; height: 44px; padding-right: 12px; font: 500 13px/18px var(--font); }
 .lnl > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trk { position: relative; height: 44px; margin-top: -1px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .trk .ynone { position: absolute; top: 13px; font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; }
@@ -42,12 +42,13 @@
 }
 .tc.ra { flex-direction: row-reverse; padding: 0 3px 0 10px; }
 .tc > span:not(.fc) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tc > .mo { flex: none; min-width: auto; overflow: visible; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tc > .si { width: 12px; height: 12px; color: var(--ok); }
 .tc::after { content: ""; position: absolute; left: 0; right: 0; top: -7px; bottom: -7px; }   /* a 44 px hit area */
 .tc:hover, .tc[data-state="open"] { border-color: var(--faint); box-shadow: 0 1px 3px rgb(20 20 18 / 0.12); }
 .tc.wait { border: 1.5px dashed var(--accent); color: var(--accent-deep); }
 .tc.no { color: var(--muted); }
-.tc.no > span:not(.fc) { text-decoration: line-through; }
+.tc.no > span:not(.fc, .mo) { text-decoration: line-through; }
 .tc.no > .fc { opacity: 0.5; }
 .tc.late { border-color: color-mix(in srgb, var(--alarm) 50%, transparent); color: var(--alarm); }
 .tc.late > .si { color: var(--alarm); }
@@ -58,7 +59,7 @@
 .hours .nowt { transform: translateX(-100%); padding-right: 6px; color: var(--accent-deep); font-weight: 600; }
 /* a closer look at a chip, over the page (Radix Popover) */
 .pop {
-  position: relative; z-index: 30; width: 300px; max-width: calc(100vw - 32px); padding: 12px 14px;
+  position: relative; z-index: 30; width: 300px; max-width: calc(100vw - 32px); padding: 12px 16px;
   display: flex; flex-direction: column; gap: 12px; background: var(--card); border: 1px solid var(--line);
   border-radius: var(--r-lg); box-shadow: var(--shadow); outline: none; animation: popin 0.14s ease-out;
 }
@@ -69,14 +70,14 @@
 .pop .ps { margin: 0; font-size: 12px; line-height: 16px; color: var(--muted); }
 .pop .ps.w { color: var(--accent-deep); font-weight: 500; }
 .pop .cx {
-  position: absolute; right: 2px; top: 2px; width: 36px; height: 36px; display: grid; place-items: center;
+  position: absolute; right: 4px; top: 4px; width: 36px; height: 36px; display: grid; place-items: center;
   border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); cursor: pointer;
 }
 /* the list form: time, face, who and verb, the entry, its state; quiet gaps and the now line between */
 .vl { list-style: none; margin: 0; padding: 0; }
 .vl li {
-  display: grid; grid-template-columns: 44px 24px minmax(0, 1fr); column-gap: 10px; row-gap: 2px; align-items: start;
-  padding: 10px 0; border-top: 1px solid var(--line);
+  display: grid; grid-template-columns: 44px 24px minmax(0, 1fr); column-gap: 12px; row-gap: 4px; align-items: start;
+  padding: 12px 0; border-top: 1px solid var(--line);
 }
 .vl time { padding-top: 4px; font-size: 12px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .vl time small { display: block; font-size: 12px; }
@@ -102,18 +103,32 @@
 .vl li.nowl::after, .vl li.left::after { content: ""; flex: 1; height: 2px; border-radius: 1px; background: var(--accent); }
 .vl li.left::after { height: 1px; background: var(--line); }
 
-/* Needs you: the one place that asks. One card at a time, in a slot of fixed height: the answers sit at
-   its foot, a long card scrolls above them, and the next card takes the same place. */
+/* agents read: the total, then each caller (reads, its most-read entry) */
+.reads { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 24px; margin: 16px -24px 0; padding: 8px 24px 4px; border-top: 1px solid var(--line); }
+.reads .proof { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; font: 500 13px/18px var(--font); }
+.reads .proof .si { width: 14px; height: 14px; color: var(--accent-deep); }
+.reads .proof b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.reads ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; flex: 1; }
+.rdi { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 4px 0; }
+.rdi .x { display: flex; flex-direction: column; min-width: 0; }
+.rdi .x > b { font-weight: 600; font-size: 13px; line-height: 18px; }
+.rdi small { font-size: 12px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rdi small b { font-weight: 500; color: var(--ink); }
+
+/* Needs you: the one place that asks. Every card of the visit sits in one grid cell (.stk), so the cell
+   is as tall as the tallest card and an answer never changes its height. The answers sit at each card's
+   foot; the next card takes the same place. */
 .nh { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-height: 44px; margin: 0 0 12px; }
 .nh h2 { margin: 0; font: 600 16px/22px var(--font); }
 .nh .n { font-weight: 400; color: var(--muted); }
 .nh .sp { flex: 1; }
-.nslot { height: 400px; overflow: hidden; container-type: inline-size; }
-.nc { height: 100%; display: flex; flex-direction: column; outline: none; transition: background 0.2s; border-radius: inherit; }
+.nslot { padding: 0; overflow: hidden; container-type: inline-size; }
+.nslot > .stk { position: relative; min-height: 100%; }
+.nc { display: flex; flex-direction: column; outline: none; transition: background 0.2s; border-radius: inherit; }
 .nc:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .nc.flash { background: var(--accent-soft); }
-.ncb { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 24px 24px 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
-.nca { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 24px 20px; border-top: 1px solid var(--line); }
+.ncb { flex: 1; padding: 24px 24px 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.nca { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 24px 24px; border-top: 1px solid var(--line); }
 .tyl { display: inline-flex; align-items: center; gap: 6px; font: 500 12px/16px var(--font); color: var(--muted); }
 .tyl .si { width: 14px; height: 14px; }
 .nc .q { margin: -6px 0 0; font: 600 20px/26px var(--font); letter-spacing: -0.01em; overflow-wrap: anywhere; }
@@ -121,14 +136,14 @@
 /* Now → Proposed: solid is in the ledger, dashed is not yet */
 .ba { display: grid; grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr); align-items: stretch; align-self: stretch; }
 .ba.solo { grid-template-columns: minmax(0, 1fr); }
-.mini { min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--paper); }
-.mini.pend { padding: 11.5px 13.5px; border: 1.5px dashed var(--accent); background: none; }
+.mini { min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--paper); }
+.mini.pend { padding: 11.5px 15.5px; border: 1.5px dashed var(--accent); background: none; }
 .mini .ml { font-size: 12px; line-height: 16px; color: var(--muted); }
 .mini .mv { font: 600 16px/22px var(--font); overflow-wrap: anywhere; }
 .mini .mv.long { font: 400 14px/20px var(--font); }
 .mini .mf { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--muted); overflow-wrap: anywhere; }
 .ppl { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.ppl li { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ppl li { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .ppl li > span:last-child { display: flex; flex-direction: column; min-width: 0; }
 .ppl b { font-weight: 600; }
 .ppl small { font-size: 12px; line-height: 16px; color: var(--muted); overflow-wrap: anywhere; }
@@ -137,7 +152,7 @@
 .vs .si { width: 14px; height: 14px; }
 @container (max-width: 520px) {
   .ba { grid-template-columns: 1fr; }
-  .vs { justify-self: start; padding: 4px 14px; }
+  .vs { justify-self: start; padding: 4px 16px; }
   .vs .si { transform: rotate(90deg); }
 }
 .wy2 { display: flex; flex-direction: column; gap: 6px; align-self: stretch; }
@@ -148,12 +163,14 @@
 .a { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .a .btn { min-width: 72px; }
 .ctxb { margin-left: auto; }
-/* the slot's other states: loading, failed, nothing waits, all clear */
-.rcpt { height: 100%; display: flex; align-items: flex-start; gap: 12px 14px; padding: 24px; outline: none; }
+/* the cell's other states: loading, failed, nothing waits, all clear. All clear lies over the answered
+   cards, which keep the cell's height; a long list scrolls inside it. */
+.rcpt { display: flex; align-items: flex-start; gap: 12px 16px; padding: 24px; outline: none; }
+.rcpt.over { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--card); }
+.rcpt .pkl { margin-top: 12px; }
 .rcpt .x { flex: 1; min-width: 0; }
 .rcpt b { display: block; font: 600 16px/22px var(--font); }
 .rcpt p { margin: 2px 0 0; color: var(--muted); font-size: 13px; line-height: 18px; }
-.rcpt .nxt { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; color: var(--ink); }
 /* under the slot: one fixed line. Up next on the left, what you answered (a peek) on the right. */
 .upn { display: flex; align-items: center; gap: 0 12px; height: 44px; margin: 4px 0 0; overflow: hidden; white-space: nowrap; font-size: 13px; color: var(--muted); }
 .upn .lnk { flex: none; gap: 6px; color: var(--ink); }
@@ -163,13 +180,13 @@
 .upn .sp { flex: 1; }
 
 /* Due: the small rail. A week strip, then the chosen day in a box of fixed height */
-.due { padding: 18px 18px 10px; }
+.due.card { padding: 16px 16px 12px; }
 .due .hd { display: flex; align-items: baseline; gap: 8px; }
 .due h2 { margin: 0; font: 600 16px/22px var(--font); }
 .due .hd .dim { font-size: 13px; }
-.wk7 { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; margin: 12px -6px 6px; }
+.wk7 { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; margin: 12px -8px 8px; }
 .dc {
-  display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 60px; padding: 6px 0 4px; border: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 60px; padding: 8px 0 4px; border: 0;
   border-radius: var(--r-sm); background: none; color: var(--muted); font: 500 12px/16px var(--font); cursor: pointer;
 }
 .dc:hover { background: var(--soft); }
@@ -182,12 +199,12 @@
 .dc .dd i.k { background: var(--faint); }
 .dlst { height: 268px; overflow-y: auto; overscroll-behavior: contain; margin: 0 -4px; padding: 0 4px; }
 .dstk > .off { display: none; }
-.due h3 { display: flex; align-items: center; gap: 6px; margin: 12px 0 2px; font: 600 13px/18px var(--font); }
+.due h3 { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; font: 600 13px/18px var(--font); }
 .due h3 .n { font-weight: 400; color: var(--muted); }
 .due h3.late { color: var(--alarm); }
 .due h3 .si { width: 14px; height: 14px; }
 .due ul { list-style: none; margin: 0; padding: 0; }
-.du { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.du { display: flex; align-items: flex-start; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .due h3 + ul .du:first-child { border-top: 0; }
 .du .x { flex: 1; min-width: 0; }
 .du .tx { display: block; font-weight: 500; overflow-wrap: anywhere; }
@@ -202,7 +219,7 @@
 .chk[aria-checked="true"]::after { content: ""; width: 7px; height: 3.5px; border: solid #fff; border-width: 0 0 2px 2px; transform: rotate(-45deg) translate(1px, -1px); }
 .due .emp0 { margin: 12px 0 4px; font-size: 13px; }
 .due .nx {
-  margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; line-height: 20px; color: var(--muted);
+  margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; line-height: 20px; color: var(--muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .due .nx .tx { color: var(--ink); font-weight: 500; }
@@ -218,15 +235,16 @@
   .hh h1 { font-size: 20px; line-height: 26px; }
   .hh h1 > span:not(.sep) { display: block; }
   .hh h1 .sep { display: none; }
-  .hero { padding: 14px 14px 6px; }
+  .hero { padding: 16px 16px 8px; }
+  .reads { margin-inline: -16px; padding-inline: 16px; }
   .dlst { height: auto; overflow: visible; }
   .dstk > .off { display: block; }
 }
 @media (max-width: 600px) {
-  .nslot { height: 460px; }
   .ncb { padding: 16px 16px 8px; }
   .nca { padding: 12px 16px 16px; }
   .rcpt { padding: 16px; }
   .nc .q { font-size: 16px; line-height: 22px; }
   .wk7 { margin-inline: -4px; }
+  .upn .lnk.nx > span:not(.fc) { display: none; }   /* up next: the faces alone */
 }

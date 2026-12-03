@@ -1,6 +1,6 @@
 // Shared parts for every screen: icons, faces, the peek panel, toasts and the states of a block.
 import * as Dialog from "@radix-ui/react-dialog";
-import { type CSSProperties, type ReactNode, useRef, useSyncExternalStore } from "react";
+import { Component, type CSSProperties, type ReactNode, useRef, useSyncExternalStore } from "react";
 import { faceUri, useFacesReady } from "./faces";
 
 // ── icons: 16 px, one stroke ──
@@ -19,6 +19,11 @@ const PATHS = {
   rule: "M2.5 3h4A1.5 1.5 0 0 1 8 4.5v9A1.5 1.5 0 0 0 6.5 12h-4zM13.5 3h-4A1.5 1.5 0 0 0 8 4.5v9A1.5 1.5 0 0 1 9.5 12h4z",
   asset: "M4 2h5l3 3v9H4zM9 2v3h3",
   x: "M4 4l8 8M12 4l-8 8",
+  home: "M2.5 7.5 8 3l5.5 4.5V13a.5.5 0 0 1-.5.5h-3v-4h-4v4H3a.5.5 0 0 1-.5-.5z",
+  ledger: "M3.5 2.5h8a1 1 0 0 1 1 1v10h-8a1 1 0 0 1-1-1zM5.5 5.5h5M5.5 8h5",
+  chart: "M3 13.5h10M4.5 11V8M8 11V4.5M11.5 11V6.5",
+  agents: "M6 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM2 13c0-2 1.8-3.5 4-3.5S10 11 10 13M11 3.2a2 2 0 0 1 0 3.6M12 9.6c1.2.5 2 1.7 2 3.4",
+  settings: "M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6M10 3v3M6 10v3",
 };
 export type IconName = keyof typeof PATHS;
 
@@ -55,7 +60,7 @@ export type Actor = { key: string; kind: "agent" | "person" | "you" | "ken" | "u
 
 export function Face({ actor, size = 24 }: { actor: Actor; size?: number }) {
   useFacesReady();
-  const uri = actor.kind === "agent" ? faceUri("agent", actor.key)
+  const uri = actor.kind === "agent" ? faceUri("agent", actor.name)
     : actor.kind === "person" || actor.kind === "you" ? faceUri("person", actor.key) : null;
   const cls = actor.kind === "agent" ? "ag" : actor.kind === "ken" ? "jd" : actor.kind === "unknown" ? "un" : "hu";
   return (
@@ -140,6 +145,17 @@ export function Toasts() {
       ))}
     </div>
   );
+}
+
+// ── a part that fails to draw shows one plain line in its place; the rest of the page stays ──
+export class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? <State>This part could not show. Reload the page.</State> : this.props.children;
+  }
 }
 
 // ── the states of a block (rule 22): loading, empty, failed. Left aligned, plain words. ──

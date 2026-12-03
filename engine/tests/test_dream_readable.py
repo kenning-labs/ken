@@ -100,7 +100,8 @@ def test_every_card_kind_asks_in_plain_words():
     from ken.mcp_server import card_show
     assert card_show("people.michael", "Michael", "iOS lead.") == {
         "question": "Update what Ken knows about Michael?", "yes": "Yes, update", "no": "No, keep it",
-        "done": ["Updated Michael", "Kept Michael as it was"]}
+        "done": ["Updated Michael", "Kept Michael as it was"],
+        "effect": ["The new value replaces what Ken knows about Michael", "Michael stays as it is"]}
     assert card_show("act:discard:send the pr", None, None)["question"] == "Drop this task?"
     assert card_show("task:book tickets", None, None)["yes"] == "Yes, add it"
     assert card_show("people.nina", "Nina", None)["question"] == "Save this about Nina?"

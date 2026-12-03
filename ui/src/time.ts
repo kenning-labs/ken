@@ -1,4 +1,6 @@
 // Local times, as the engine writes them: "2026-12-02T12:30", no zone (the engine's local clock).
+// ponytail: the browser's zone is taken as the engine's zone. A browser in another zone shifts every
+// time by the difference; send the engine's offset with each read when an owner works across zones.
 
 export const MIN = 60_000;
 export const DAY = 86_400_000;
@@ -47,18 +49,22 @@ export function dur(ms: number): string {
 
 const VISIT = "ken-last-visit";
 let since: number | null = null;
+let seen: number | null = null; // the time of the snapshot this visit showed: the next visit starts there
 
-/** When the owner last left Ken, read once per page load; the start of today on a first visit.
- *  The page writes the time each time it is hidden or closed. */
+/** When the owner last left Ken, read once per page load; the start of today on a first visit. */
 export function lastVisit(now = Date.now()): number {
   if (since === null) {
     const v = Number(localStorage.getItem(VISIT));
     since = v > 0 && v < now ? v : startOfDay(now);
-    const leave = () => {
-      if (document.visibilityState === "hidden") localStorage.setItem(VISIT, String(Date.now()));
-    };
-    document.addEventListener("visibilitychange", leave);
-    window.addEventListener("pagehide", () => localStorage.setItem(VISIT, String(Date.now())));
+    const leave = () => seen !== null && localStorage.setItem(VISIT, String(seen));
+    document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && leave());
+    window.addEventListener("pagehide", leave);
   }
   return since;
+}
+
+/** The page showed what changed up to `ms` (when it asked): a page hidden or closed after this saves
+ *  it as the last visit, so the next visit starts there and skips no change. */
+export function markSeen(ms: number) {
+  seen = Math.max(seen ?? 0, ms);
 }

@@ -40,6 +40,12 @@ export function DueRail(p: Props) {
     .filter((t) => !done(t) && parseLocal(t.deadline!) >= days[6]! + 86_400_000)
     .sort((a, b) => parseLocal(a.deadline!) - parseLocal(b.deadline!))[0];
 
+  // today: the slot ("14:00") and the time it is due by ("by 17:00"); a date alone has no time
+  const when = (t: Commitment) => {
+    const by = t.deadline && !t.deadline.endsWith("T00:00") && dayKey(parseLocal(t.deadline)) === dayKey(p.now)
+      ? `by ${hm(parseLocal(t.deadline))}` : "";
+    return [t.slot && hm(parseLocal(t.slot.start)), by].filter(Boolean).join(" · ");
+  };
   const row = (t: Commitment, showDate: boolean) => {
     const owner = ownerOf(t);
     return (
@@ -53,8 +59,8 @@ export function DueRail(p: Props) {
             <span>{owner.name}</span>
             {showDate && t.deadline ? (
               <> · <span className={late(t) ? "late" : ""}>{dayLabel(parseLocal(t.deadline), p.now)}</span></>
-            ) : t.slot && !done(t) ? (
-              <> · <span>{hm(parseLocal(t.slot.start))}</span></>
+            ) : !done(t) && when(t) ? (
+              <> · <span>{when(t)}</span></>
             ) : null}
           </span>
         </span>

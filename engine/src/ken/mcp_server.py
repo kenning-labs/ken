@@ -318,51 +318,66 @@ async def today(now: int | None = None) -> str:
 DIGEST_CARDS = 8                 # a phone push stays under ~4 KB (ntfy's message cap) at this many
 
 
-_ACT_SHOW = {   # act:<verb>: question, yes, no, done if yes, done if no
-    "discard": ("Drop this task?", "Drop it", "Keep it", "Dropped the task", "Kept the task"),
-    "mark_done": ("Mark this task done?", "Mark it done", "Not yet", "Marked it done", "Left it open"),
-    "reschedule": ("Move this task?", "Move it", "Leave it", "Moved the task", "Left it where it was"),
-    "assign": ("Hand this task over?", "Hand it over", "Keep it", "Handed it over", "Kept it"),
-    "link_tasks": ("Link these tasks?", "Link them", "No", "Linked them", "Left them apart"),
+_ACT_SHOW = {   # act:<verb>: question, yes, no, done if yes, done if no, what a yes does, what a no does
+    "discard": ("Drop this task?", "Drop it", "Keep it", "Dropped the task", "Kept the task",
+                "Ken drops the task", "The task stays open"),
+    "mark_done": ("Mark this task done?", "Mark it done", "Not yet", "Marked it done", "Left it open",
+                  "Ken marks the task done", "The task stays open"),
+    "reschedule": ("Move this task?", "Move it", "Leave it", "Moved the task", "Left it where it was",
+                   "Ken moves the task", "The task stays where it is"),
+    "assign": ("Hand this task over?", "Hand it over", "Keep it", "Handed it over", "Kept it",
+               "The task goes to its new owner", "You keep the task"),
+    "link_tasks": ("Link these tasks?", "Link them", "No", "Linked them", "Left them apart",
+                   "Ken links the tasks", "The tasks stay apart"),
 }
 
 
 def card_show(kind: str, subject: str | None, existing: str | None) -> dict:
-    """What a card asks, in plain words, with buttons that name the action and the receipt each one gives:
-    {question, yes, no, done: [if yes, if no]}. Any client can show it as is (the web page, a chat, a bot)."""
-    def out(q, yes, no, did_yes, did_no):
-        return {"question": q, "yes": yes, "no": no, "done": [did_yes, did_no]}
+    """What a card asks, in plain words, with buttons that name the action, the receipt each one gives and
+    what each one does: {question, yes, no, done: [if yes, if no], effect: [a yes does, a no does]}. `done`
+    is past tense (after the answer), `effect` present tense (before it). Any client can show it as is."""
+    def out(q, yes, no, did_yes, did_no, eff_yes, eff_no):
+        return {"question": q, "yes": yes, "no": no, "done": [did_yes, did_no], "effect": [eff_yes, eff_no]}
     if kind.startswith("identity:"):                  # identity:<target kind>:<own kind>; No asks again, as a new record
         target = kind.split(":", 2)[1]
         other, ns = display_name(target), target.split(".", 1)[0]
         if ns == "people":
             return out(f"Is this {other}?", "Yes, the same", "No, someone else", f"Added it to {other}",
-                       "Ken asks again, as a new record")
+                       "Ken asks again, as a new record", f"Ken adds it to {other}", "Ken asks again, as a new record")
         noun = gate._NOUN.get(ns, "record")
         return out(f"Same {noun} as {other}?", f"Yes, the same {noun}", f"No, a different {noun}",
-                   f"Added it to {other}", "Ken asks again, as a new record")
+                   f"Added it to {other}", "Ken asks again, as a new record", f"Ken adds it to {other}",
+                   "Ken asks again, as a new record")
     if kind.startswith("links:"):                     # links only; the note stays as it is
-        return out(f"Link {subject}?", "Yes, link it", "No, skip it", f"Linked {subject}", "Skipped it")
+        return out(f"Link {subject}?", "Yes, link it", "No, skip it", f"Linked {subject}", "Skipped it",
+                   f"Ken links {subject}; its note stays", "Nothing changes")
     noun = gate._NOUN.get(kind.split(".", 1)[0], "note")
     if existing is not None:
         if not subject:                               # a topic or a preference: say what kind of thing changes
-            return out(f"Update this {noun}?", "Yes, update", "No, keep it", f"Updated the {noun}", f"Kept the {noun}")
+            return out(f"Update this {noun}?", "Yes, update", "No, keep it", f"Updated the {noun}", f"Kept the {noun}",
+                       f"The new value replaces the {noun}", f"The {noun} stays as it is")
         who = subject
-        return out(f"Update what Ken knows about {who}?", "Yes, update", "No, keep it", f"Updated {who}", f"Kept {who} as it was")
+        return out(f"Update what Ken knows about {who}?", "Yes, update", "No, keep it", f"Updated {who}",
+                   f"Kept {who} as it was", f"The new value replaces what Ken knows about {who}", f"{who} stays as it is")
     if kind.startswith("act:"):
         verb = kind.split(":", 2)[1]
-        return out(*_ACT_SHOW.get(verb, (gate._card_label(kind, None)[0], "Yes", "No", "Done", "Not done")))
+        return out(*_ACT_SHOW.get(verb, (gate._card_label(kind, None)[0], "Yes", "No", "Done", "Not done",
+                                         "Ken does it", "Nothing changes")))
     if kind.startswith("task:"):
-        return out("Add this task?", "Yes, add it", "No, skip it", "Added the task", "Skipped the task")
+        return out("Add this task?", "Yes, add it", "No, skip it", "Added the task", "Skipped the task",
+                   "Ken adds the task", "Nothing is added")
     if kind.startswith("event:"):
-        return out("Log this?", "Yes, log it", "No, skip it", "Logged it", "Skipped it")
+        return out("Log this?", "Yes, log it", "No, skip it", "Logged it", "Skipped it", "Ken logs it", "Nothing is logged")
     if kind.startswith("batch:"):
-        return out("Save these?", "Save them", "Drop them all", "Saved them", "Dropped them")
+        return out("Save these?", "Save them", "Drop them all", "Saved them", "Dropped them",
+                   "Ken saves them all", "Ken drops them all")
     if kind.startswith("retire:"):
-        return out("Forget this?", "Forget it", "Keep it", "Forgot it", "Kept it")
+        return out("Forget this?", "Forget it", "Keep it", "Forgot it", "Kept it", "Ken forgets it", "Ken keeps it")
     if subject:
-        return out(f"Save this about {subject}?", "Yes, save it", "No, skip it", f"Saved it to {subject}", "Skipped it")
-    return out(f"Save this {noun}?", "Yes, save it", "No, skip it", f"Saved the {noun}", "Skipped it")
+        return out(f"Save this about {subject}?", "Yes, save it", "No, skip it", f"Saved it to {subject}", "Skipped it",
+                   f"Ken saves it to {subject}", "Nothing is saved")
+    return out(f"Save this {noun}?", "Yes, save it", "No, skip it", f"Saved the {noun}", "Skipped it",
+               f"Ken saves the {noun}", "Nothing is saved")
 
 
 def render_card(c: dict) -> str:
@@ -423,26 +438,32 @@ async def pending_cards(conversation_id: str = bus.MAIN, *, channel: str | None 
     out = []
     for r in rows:
         meta = json.loads(r["meta"]) if r["meta"] else {}
-        # a judge-conflict card replaces a value that EXISTS: the client must show it
-        existing = gate._snapshot_content(r["existing_snapshot"])   # None when nothing was snapshotted
+        kind, about = r["kind"], _card_record(r["kind"])
+        # the value a yes changes, only for a caller that may read the record the card is about: a judge
+        # conflict's snapshot, else the record as Ken holds it (None: a new record)
+        seen = _can_record(about)
+        existing = gate._snapshot_content(r["existing_snapshot"]) if seen else None
+        current = existing if existing is not None else held.get(about) if seen else None
+        plain = ":" not in kind                       # a record write: a held value makes it an update
         # the same title + named subject the in-engine card carries: "Save person" / "Bram Okafor",
         # so a card about a person is never an anonymous description on any surface
-        title, derived = gate._card_label(r["kind"], existing)
-        card = {"card_id": r["ask_id"], "question": r["content"], "kind": r["kind"], "title": title,
+        title, derived = gate._card_label(kind, current if plain else existing)
+        who = principals.id_of_channel(r["raised_by"]) or "ken"   # as `who` in changes(): 'ken' = Ken itself
+        card = {"card_id": r["ask_id"], "question": r["content"], "kind": kind, "title": title,
                 "type": r["ask_type"] or "belief", "raised_by": r["author"], "existing": existing,
-                # the principal whose write raised it, as `who` in changes(); None: Ken itself (the maintainer)
-                "who": principals.id_of_channel(r["raised_by"]),
-                # the value in the ledger now that a yes would change (None: a new record, or a kind
-                # this caller may not read)
-                "current": existing if existing is not None else held.get(r["kind"]) if _can_record(r["kind"]) else None,
+                "who": who, "current": current,
                 "links": [{"rel": lk.get("rel"), "name": lk.get("name") or lk.get("dst")} for lk in meta.get("links") or []],
                 "url": meta.get("url"),
-                "task_id": meta.get("task_id"), "subject": meta.get("to") or derived,
+                # a topic or a preference has no heading of its own: its record name stands in
+                "task_id": meta.get("task_id"),
+                "subject": meta.get("to") or derived or (display_name(kind) if plain and "." in kind else None),
                 "note": meta.get("context"), "action_id": r["action_id"],
                 "evidence": _evidence(store.evidence_load(r["evidence"])),
                 "at": _iso(r["created_at"]),
                 "answer": "decide(card_id, approved=true|false, edited='')"}
-        card["show"] = card_show(r["kind"], card["subject"], existing)
+        card["show"] = card_show(kind, card["subject"], current if plain else existing)
+        if who not in ("ken", principals.OWNER_ID):         # the agent that asked reads the answer in its events
+            card["show"]["effect"][1] += f"; {who} is told"
         if r["ask_type"] == "batch":
             card["items"] = meta.get("items") or []
             card["answer"] = ("ask keep / edit / drop per item, then decide(card_id, true, edited="
@@ -854,6 +875,17 @@ def _card_about(kind: str) -> tuple[str, str]:
     return {"act": "tasks"}.get(head, "batch"), gate._card_label(kind, None)[0]
 
 
+def _card_record(kind: str) -> str:
+    """The record a card is about: the kind itself (people.ruth), the record a retire:, links: or identity:
+    card names (identity:<target>:<own> -> the target), else the namespace (tasks, events, batch)."""
+    head, _, rest = kind.partition(":")
+    if not rest:
+        return kind
+    if head in ("retire", "links", "identity"):
+        return rest.split(":", 1)[0]
+    return _card_about(kind)[0]
+
+
 async def changes(since: str = "", now: int | None = None) -> str:
     """What changed in the ledger since `since` (default: the start of today, local), newest first: each
     row's entry, kind, change, who (+ by: owner | agent | ken), when, and the card it went through. Built
@@ -903,6 +935,39 @@ async def changes(since: str = "", now: int | None = None) -> str:
     if len(rows) > CHANGES_MAX or cut:
         out["more"] = True                                   # the counts cover every row listed or cut here
     return json.dumps(out)
+
+
+async def reads(since: str = "", now: int | None = None) -> str:
+    """Who read Ken since `since` (default: the start of today, local), from the read log: each caller
+    (never the owner), how many reads, and the entry it asked for most (a name or a commitment) with
+    its count. Most reads first. For the owner (the tool needs `decide`)."""
+    now = now or now_ms()
+    try:
+        lo = local_ms(since) if str(since or "").strip() else _day_start(now)
+    except (ValueError, TypeError):
+        return json.dumps({"error": f"since must be a local ISO date or datetime, not {str(since)[:40]!r}"})
+    async with db.get_db() as c:
+        cur = await c.execute("SELECT principal, args FROM read_log WHERE at >= ? AND at <= ?", (lo, now))
+        rows = await cur.fetchall()
+    n: Counter = Counter()
+    asked: dict[str, Counter] = {}
+    for r in rows:
+        n[r["principal"]] += 1
+        try:
+            a = json.loads(r["args"] or "{}")
+        except ValueError:                                   # cut at 500 characters
+            continue
+        if entry := a.get("name") or a.get("task_id") or a.get("task"):
+            asked.setdefault(r["principal"], Counter())[str(entry)] += 1
+    out = []
+    for pid, count in n.most_common():
+        row: dict = {"who": pid, "reads": count}
+        if pid in asked:
+            entry, times = asked[pid].most_common(1)[0]
+            task = await store.task_by_id(entry)
+            row["top"] = {"entry": task.text if task else entry, "count": times}
+        out.append(row)
+    return json.dumps({"since": _iso(lo), "agents": out})
 
 
 WORLD_NOTE = 240                 # a list row carries the gist; who_is(name) has the whole note
@@ -1200,7 +1265,7 @@ async def decide(card_id: str, approved: bool, edited: str = "", timeout: float 
 TOOL_NAMES = frozenset({"tasks", "get_context", "who_is", "find", "add_task", "complete_task", "discard_task",
                         "reschedule_task", "log_event", "remember", "forget", "tell", "pending", "decide",
                         "hydrate", "world", "schedule_task", "assign_task", "link_tasks", "events", "chat_history",
-                        "inbox", "inbox_close", "inbox_apply", "inbox_chat", "changes"})
+                        "inbox", "inbox_close", "inbox_apply", "inbox_chat", "changes", "reads"})
 
 # The right each tool and each plain-HTTP route needs (principals.RIGHTS). `allowed()` checks it on
 # every call; a tool or route missing here fails at build time and in the table test.
@@ -1216,6 +1281,7 @@ REQUIRES = {
     "log_event": "propose:events",
     **{t: "propose:any" for t in ("remember", "forget", "tell")},
     "decide": "decide",
+    "reads": "decide",                                  # who read what: the owner's view, as who changed what
     **{t: "inbox" for t in ("inbox_chat", "inbox_apply", "inbox_close")},
 }
 ROUTE_REQUIRES = {"POST /": "propose:any", "GET /today": "read:tasks", "GET /pending": "read:any"}
@@ -1248,7 +1314,7 @@ TOOL_LABELS = {
     "tasks": ("List tasks", "read"), "events": ("List events", "read"), "get_context": ("Get the context of a task", "read"),
     "who_is": ("Look up a person or project", "read"), "world": ("Show everything Ken knows", "read"), "find": ("Search Ken", "read"),
     "chat_history": ("Read a chat thread with Ken", "read"), "pending": ("List questions for the user", "read"),
-    "inbox": ("List the Inbox", "read"), "changes": ("List what changed", "read"),
+    "inbox": ("List the Inbox", "read"), "changes": ("List what changed", "read"), "reads": ("List who read Ken", "read"),
     "add_task": ("Add a task", "write"), "complete_task": ("Mark a task done", "write"),
     "reschedule_task": ("Move a task's deadline", "write"), "assign_task": ("Give a task an owner", "write"),
     "link_tasks": ("Make a task wait on another", "write"), "schedule_task": ("Plan a time for a task", "write"),
@@ -1338,6 +1404,13 @@ def build_server():
         "(null for any other caller, with `by`), no other caller's card ids and no by_who. Read-only."))
     async def changes_tool(since: str = "") -> str:
         return await changes(since)
+
+    @tool(name="reads", description=(
+        "For the owner (a token that may decide): who read Ken since `since` (a local ISO date or datetime; default: the start of "
+        "today). Each row: `who` (a caller's principal id), `reads` (how many reads), `top` {entry, count} (the "
+        "name or commitment it asked for most). Most reads first."))
+    async def reads_tool(since: str = "") -> str:
+        return await reads(since)
 
     @tool(name="events", description=(
         "What happened in a date window, no word search: live events with their time, newest first. "
@@ -1527,13 +1600,14 @@ def build_server():
     @tool(name="pending", description=(
         "The open cards waiting for the user's decision (an agent token sees only the cards its own writes raised): "
         "`title` (the action, e.g. Save person), `subject` "
-        "(the named person/project when the question is only its description), `question`, `who` (the "
-        "principal whose write raised it, as in changes(); null = Ken itself), `current` (the value in the ledger "
-        "that a yes would change; null = a new record), and the "
-        "evidence [{ref, source}]: show the "
+        "(the record the card names: a person, a project, a topic), `question`, `who` (the "
+        "principal whose write raised it, as in changes(); 'ken' = Ken itself), `current` (the value in the ledger "
+        "that a yes would change; for a retire: or links: card, the record it names; null = a new record, or a "
+        "record this caller may not read), and the evidence [{ref, source}]: show the "
         "user where a card came from (the source tag, the ref as a link when it is a URL) before they decide. "
-        "`show` = {question, yes, no, done: [if yes, if no]}: the card in plain words, button labels that name the "
-        "action, and the receipt each answer gives. A client can show it as is."))
+        "`show` = {question, yes, no, done: [if yes, if no], effect: [a yes does, a no does]}: the card in plain "
+        "words, button labels that name the action, what each answer does (present tense) and the receipt it "
+        "gives (past tense). A client can show it as is."))
     async def pending_tool() -> str:
         # an agent token sees only the cards its own writes raised; the user's token sees every card
         mine = None if principals.allowed(await _principal(), "decide") else _caller()

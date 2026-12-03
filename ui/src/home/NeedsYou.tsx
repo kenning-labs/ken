@@ -1,21 +1,24 @@
-// Needs you: the one place that asks, one card at a time, in a slot of fixed height. A card shows its
-// type, the question, Now → Proposed, who asks and why, what each answer does, then the answers. An
-// answer brings the next card into the same slot; a closer look opens in the peek.
+// Needs you: the one place that asks, one card at a time. Every card of this visit sits in one grid
+// cell, stacked, so the cell is as tall as the tallest card and an answer never changes the page height:
+// the next card shows in the same place, the answered one stays in the cell, hidden, until the page
+// reloads. A card shows its type, the question, Now → Proposed, who asks, what each answer does, then
+// the answers, pinned at its foot. A closer look opens in the peek.
 import { useQuery } from "@tanstack/react-query";
-import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { type Card, type Commitment, api } from "../api";
+import { type Card, api } from "../api";
 import { Face, Icon, type IconName, Peek, State } from "../parts";
 import { dayKey, hm, parseLocal, shortDate } from "../time";
-import { type Answer, KEN, askerOf, cardLabel, iconOf, ownerOf } from "./model";
+import { type Answer, KEN, askerOf, cardLabel, iconOf } from "./model";
 
 interface Props {
-  queue: Card[]; // the open cards, the front one first
+  cards: Card[]; // every card of this visit, in a fixed order: the cell holds them all
+  queue: Card[]; // the open ones, the front one first
   answered: Answer[]; // what you answered on this page
+  busy: boolean; // an answer is on its way: the answer buttons wait
   loading: boolean;
   failed: boolean;
   retry: () => void;
-  next: Commitment | null; // the next slot today, for the receipt
   now: number;
   slot: RefObject<HTMLDivElement | null>;
   onAnswer: (card: Card, yes: boolean) => void;
@@ -23,7 +26,16 @@ interface Props {
   onFront: (id: string) => void;
 }
 
+const SETTLE = 400; // ms after a new card takes the front: a second click or key meant for the old one is dropped
+
 const isUrl = (ref: string) => /^https?:\/\//.test(ref);
+const host = (ref: string) => {
+  try {
+    return new URL(ref).host;
+  } catch {
+    return ref;
+  }
+};
 /** The evidence a person can read: links, and named sources. A bare action id from a channel
  *  ("mcp:agent:x" + a hex id) says nothing to a reader, so it is left out. */
 const readable = (card: Card) =>
@@ -33,27 +45,42 @@ const when = (at: string, now: number) => {
   return dayKey(m) === dayKey(now) ? hm(m) : `${shortDate(m)}, ${hm(m)}`;
 };
 
-/** The value in the ledger now that a yes would change; null: the card adds a new record. */
-const held = (card: Card) => card.current ?? card.existing ?? null;
+/** The value in the ledger now that a yes would change: a record write or an identity question.
+ *  null: the card adds a new record (a retire or a links card says it in its question). */
+const held = (card: Card) => (/^(identity:|[^:]*$)/.test(card.kind) ? card.current ?? card.existing ?? null : null);
 
 function typeIcon(card: Card): IconName {
   if (held(card) != null) return "pen";
   return iconOf(card.kind);
 }
 
+const said = (a: Answer) => a.card.show.done[a.yes ? 0 : 1];
+
 export function NeedsYou({ slot, ...p }: Props) {
   const [peek, setPeek] = useState<{ card: Card } | "done" | null>(null);
   const front = p.queue[0];
   const focusNext = useRef(false);
+  const shown = useRef<string | undefined>(undefined);
+  const settled = useRef(true);
 
-  // after an answer the button is gone: focus goes to what took the slot
   useEffect(() => {
-    if (!focusNext.current) return;
-    focusNext.current = false;
-    slot.current?.querySelector<HTMLElement>("[tabindex='-1']")?.focus({ preventScroll: true });
+    // after an answer the button is gone: focus goes to what took its place
+    if (focusNext.current) {
+      focusNext.current = false;
+      slot.current?.querySelector<HTMLElement>(".stk > [tabindex='-1']:not(.off)")?.focus({ preventScroll: true });
+    }
+    // a new card at the front: drop answers for a moment (the rest of a double click, a held key)
+    const first = shown.current === undefined;
+    shown.current = front?.card_id;
+    if (first) return;
+    settled.current = false;
+    const t = setTimeout(() => (settled.current = true), SETTLE);
+    return () => clearTimeout(t);
   }, [front?.card_id, slot]);
 
-  const answer = (card: Card, yes: boolean) => {
+  const answer = (card: Card, yes: boolean, e?: MouseEvent | KeyboardEvent) => {
+    if (p.busy || !settled.current) return;
+    if (e && ("repeat" in e ? e.repeat : e.detail > 1)) return;
     focusNext.current = true;
     setPeek(null);
     p.onAnswer(card, yes);
@@ -77,20 +104,23 @@ export function NeedsYou({ slot, ...p }: Props) {
       <div className="card nslot" ref={slot} aria-busy={p.loading}>
         {p.loading ? (
           <div className="rcpt"><State>Loading the cards…</State></div>
-        ) : p.failed ? (
+        ) : p.failed && !p.cards.length ? (
           <div className="rcpt"><State retry={p.retry}>Could not load the cards.</State></div>
-        ) : front ? (
-          <CardView key={front.card_id} card={front} now={p.now} canSkip={p.queue.length > 1} onAnswer={answer}
-            onSkip={p.onSkip} onContext={() => setPeek({ card: front })} />
-        ) : p.answered.length ? (
-          <Receipt answered={p.answered} next={p.next} />
-        ) : (
+        ) : !p.cards.length ? (
           <div className="rcpt" tabIndex={-1}>
             <Face actor={KEN} size={32} />
             <div className="x">
               <b>Nothing needs you</b>
               <p>When an agent proposes a change that Ken cannot settle alone, it waits here as a card.</p>
             </div>
+          </div>
+        ) : (
+          <div className="stk">
+            {p.cards.map((c) => (
+              <CardView key={c.card_id} card={c} active={c.card_id === front?.card_id} busy={p.busy} now={p.now}
+                canSkip={p.queue.length > 1} onAnswer={answer} onSkip={p.onSkip} onContext={() => setPeek({ card: c })} />
+            ))}
+            {!front && <Receipt answered={p.answered} />}
           </div>
         )}
       </div>
@@ -108,7 +138,7 @@ export function NeedsYou({ slot, ...p }: Props) {
           </>
         )}
         <span className="sp" />
-        {p.answered.length > 0 && (
+        {p.answered.length > 0 && front && (
           <button type="button" className="lnk dn" aria-haspopup="dialog" onClick={() => setPeek("done")}>
             <Icon name="check" />You answered · {p.answered.length}
           </button>
@@ -119,40 +149,47 @@ export function NeedsYou({ slot, ...p }: Props) {
         onOpenChange={(o) => !o && setPeek(null)}
         kicker={ctx ? ctx.title : "Needs you"}
         title={ctx ? "Context" : `You answered · ${p.answered.length}`}
-        fallback={() => slot.current?.querySelector<HTMLElement>("[tabindex='-1']") ?? null}
-        footer={ctx && open ? <Answers card={ctx} onAnswer={answer} /> : undefined}
+        fallback={() => slot.current?.querySelector<HTMLElement>(".stk > [tabindex='-1']:not(.off)") ?? null}
+        footer={ctx && open ? <Answers card={ctx} busy={p.busy} onAnswer={answer} /> : undefined}
       >
-        {ctx ? (
-          <Context card={ctx} now={p.now} />
-        ) : (
-          <ul className="pkl">
-            {p.answered.map(({ card, yes, at }) => (
-              <li key={card.card_id}>
-                <Face actor={askerOf(card)} />
-                <span className="x">
-                  <span>{card.show.done[yes ? 0 : 1]}</span>
-                  <small>{cardLabel(card)}</small>
-                </span>
-                <time>{hm(at)}</time>
-              </li>
-            ))}
-          </ul>
-        )}
+        {ctx ? <Context card={ctx} now={p.now} /> : <AnsweredList answered={p.answered} />}
       </Peek>
     </section>
   );
 }
 
-function Answers({ card, onAnswer, describe }: { card: Card; onAnswer: (c: Card, yes: boolean) => void; describe?: string }) {
+function AnsweredList({ answered }: { answered: Answer[] }) {
+  return (
+    <ul className="pkl">
+      {answered.map((a) => (
+        <li key={a.card.card_id}>
+          <Face actor={askerOf(a.card)} />
+          <span className="x">
+            <span>{said(a)}</span>
+            <small>{cardLabel(a.card)}</small>
+          </span>
+          <time>{hm(a.at)}</time>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Answers(p: {
+  card: Card;
+  busy: boolean;
+  onAnswer: (c: Card, yes: boolean, e: MouseEvent) => void;
+  describe?: string;
+}) {
   return (
     <>
-      <button type="button" className="btn sm" aria-describedby={describe} aria-keyshortcuts={describe && "Y"}
-        onClick={() => onAnswer(card, true)}>
-        {card.show.yes}
+      <button type="button" className="btn sm" disabled={p.busy} aria-describedby={p.describe}
+        aria-keyshortcuts={p.describe && "Y"} onClick={(e) => p.onAnswer(p.card, true, e)}>
+        {p.card.show.yes}
       </button>
-      <button type="button" className="btn sm" aria-describedby={describe} aria-keyshortcuts={describe && "N"}
-        onClick={() => onAnswer(card, false)}>
-        {card.show.no}
+      <button type="button" className="btn sm" disabled={p.busy} aria-describedby={p.describe}
+        aria-keyshortcuts={p.describe && "N"} onClick={(e) => p.onAnswer(p.card, false, e)}>
+        {p.card.show.no}
       </button>
     </>
   );
@@ -160,9 +197,11 @@ function Answers({ card, onAnswer, describe }: { card: Card; onAnswer: (c: Card,
 
 function CardView(p: {
   card: Card;
+  active: boolean;
+  busy: boolean;
   now: number;
   canSkip: boolean;
-  onAnswer: (c: Card, yes: boolean) => void;
+  onAnswer: (c: Card, yes: boolean, e: MouseEvent | KeyboardEvent) => void;
   onSkip: (id: string) => void;
   onContext: () => void;
 }) {
@@ -172,18 +211,20 @@ function CardView(p: {
   const asker = askerOf(card);
   const ev = readable(card);
   const via = ev.find((e) => !isUrl(e.ref))?.source || (card.who === "owner" ? "your own write" : "");   // a link has its chip
-  // keys on the card that has focus: Y yes, N no, S skip, D discuss in Ask
+  const effect = card.show.effect ?? card.show.done;
+  // keys on the card that has focus: Y yes, N no, S skip, D discuss in Ask. A held key is one press.
   const keys = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName)) return;
     const k = e.key.toLowerCase();
-    if (k === "y" || k === "n") p.onAnswer(card, k === "y");
-    else if (k === "s" && p.canSkip) p.onSkip(id);
+    if (k === "y" || k === "n") p.onAnswer(card, k === "y", e);
+    else if (k === "s" && p.canSkip && !e.repeat) p.onSkip(id);
     else if (k === "d") void navigate(`/ask?card=${id}`);
     else return;
     e.preventDefault();
   };
   return (
-    <div className="nc" data-card={id} tabIndex={-1} aria-labelledby={`q-${id}`} onKeyDown={keys}>
+    <div className={p.active ? "nc" : "nc off"} data-card={id} tabIndex={-1} aria-labelledby={`q-${id}`}
+      onKeyDown={keys} inert={!p.active} aria-hidden={!p.active}>
       <div className="ncb">
         <span className="tyl"><Icon name={typeIcon(card)} />{card.title}</span>
         <p className="q" id={`q-${id}`}>{card.show.question}</p>
@@ -196,7 +237,7 @@ function CardView(p: {
             <span className="dim">{[via, card.at && when(card.at, p.now)].filter(Boolean).join(" · ")}</span>
             {ev.filter((e) => isUrl(e.ref)).slice(0, 2).map((e) => (
               <a key={e.ref} className="chip" href={e.ref} target="_blank" rel="noreferrer">
-                <Icon name="out" /><span>{e.source || new URL(e.ref).host}</span>
+                <Icon name="out" /><span>{e.source || host(e.ref)}</span>
               </a>
             ))}
           </span>
@@ -204,11 +245,11 @@ function CardView(p: {
       </div>
       <div className="nca">
         <p className="eff" id={`eff-${id}`}>
-          <span><b>Yes:</b> {card.show.done[0]}.</span>
-          <span><b>No:</b> {card.show.done[1]}.</span>
+          <span><b>Yes:</b> {effect[0]}.</span>
+          <span><b>No:</b> {effect[1]}.</span>
         </p>
         <div className="a">
-          <Answers card={card} onAnswer={p.onAnswer} describe={`q-${id} eff-${id}`} />
+          <Answers card={card} busy={p.busy} onAnswer={p.onAnswer} describe={`q-${id} eff-${id}`} />
           <Link className="lnk" to={`/ask?card=${id}`} aria-keyshortcuts="D"><Icon name="chat" />Discuss in Ask</Link>
           <button type="button" className="lnk ctxb" aria-haspopup="dialog" onClick={p.onContext}>
             See context<Icon name="go" />
@@ -264,23 +305,20 @@ function NowProposed({ card }: { card: Card }) {
   );
 }
 
-function Receipt({ answered, next }: { answered: Answer[]; next: Commitment | null }) {
+/** All answered: what you answered on this visit, one line each, over the cards it answered (the cell
+ *  keeps their height; a long list scrolls inside it). Ken cannot undo an answer, so there is no Undo. */
+function Receipt({ answered }: { answered: Answer[] }) {
   const yes = answered.filter((a) => a.yes).length;
   const no = answered.length - yes;
-  const said = [yes && `yes to ${yes}`, no && `no to ${no}`].filter(Boolean).join(", ");
+  const counts = [yes && `yes to ${yes}`, no && `no to ${no}`].filter(Boolean).join(", ");
   const last = Math.max(...answered.map((a) => a.at));
   return (
-    <div className="rcpt" role="status" tabIndex={-1}>
+    <div className="rcpt over" role="status" tabIndex={-1}>
       <Face actor={KEN} size={32} />
       <div className="x">
-        <b>All clear · {hm(last)}</b>
-        <p>You said {said}.</p>
-        {next?.slot && (
-          <p className="nxt">
-            Next: <Face actor={ownerOf(next)} size={20} /><span>{next.text}</span>
-            <span className="dim">· {hm(parseLocal(next.slot.start))}</span>
-          </p>
-        )}
+        <b>All clear{answered.length ? ` · ${hm(last)}` : ""}</b>
+        {answered.length > 0 && <p>You said {counts}.</p>}
+        <AnsweredList answered={answered} />
       </div>
     </div>
   );

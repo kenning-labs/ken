@@ -11,19 +11,21 @@ export interface Answer {
   at: number;
 }
 export interface Session {
-  answers: Record<string, Answer>;
+  answers: Record<string, Answer>; // answers Ken took: applied, rejected or queued
   ticks: Record<string, number>;
+  gone: Record<string, Card>; // cards closed with no answer of yours: another client answered, or Ken asks again
 }
 
 export const YOU: Actor = { key: "you", kind: "you", name: "You" };
 export const KEN: Actor = { key: "ken", kind: "ken", name: "Ken" };
 const UNKNOWN: Actor = { key: "unknown", kind: "unknown", name: "Unknown" };
 
-/** A change's or a card's principal as a face: the owner is You, '' is Ken itself, any other is an agent. */
+/** A change's or a card's principal as a face: the owner is You, 'ken' is Ken itself, any other is an
+ *  agent. An agent's key is `agent:<id>`, so an agent named "ken", "you" or "due" keeps its own lane. */
 export function actorOf(who: string | null | undefined, by?: string | null): Actor {
-  if (by === "owner" || who === "owner") return YOU;
-  if (who === "ken") return KEN;
-  return who ? { key: who, kind: "agent", name: who } : UNKNOWN;
+  if (by === "owner" || (!by && who === "owner")) return YOU;
+  if (by === "ken" || (!by && who === "ken")) return KEN;
+  return who ? { key: `agent:${who}`, kind: "agent", name: who } : UNKNOWN;
 }
 
 /** Who asks on a card: the agent whose write raised it, else Ken (the judge, or the maintainer). */
@@ -32,11 +34,15 @@ export const askerOf = (card: Card): Actor => (card.who && card.who !== "owner" 
 /** A commitment's owner as a face: null is you. */
 export function ownerOf(t: Commitment): Actor {
   if (!t.owner) return YOU;
-  return t.owner_type === "agent" ? { key: t.owner, kind: "agent", name: t.owner } : { key: t.owner, kind: "person", name: t.owner };
+  return t.owner_type === "agent" ? { key: `agent:${t.owner}`, kind: "agent", name: t.owner } : { key: `person:${t.owner}`, kind: "person", name: t.owner };
 }
 
-/** A card's short name, for a chip: the named record, else the proposed text. */
-export const cardLabel = (c: Card) => c.subject || c.question;
+/** A card's short name, for a chip: the named record ("X post format"), else the record its kind
+ *  names ("retire:facts.rent" is "rent"), else the proposed text. Names keep their case. */
+export const cardLabel = (c: Card) => {
+  const rec = /^(?:(?:retire|links|identity):)?[a-z]+\.([^:]+)/.exec(c.kind)?.[1];
+  return c.subject || rec?.replace(/_/g, " ") || c.question;
+};
 
 /** The icon of a kind: a namespace ("people") or a card's kind ("task:…", "people.nina"). */
 export function iconOf(kind: string): IconName {
@@ -81,6 +87,9 @@ const ANSWER: Record<string, [string, string]> = {
   not_same: ["said not the same to", "Ken asks again, as a new record"], failed: ["said yes to", "Nothing could do it"],
 };
 
+/** "You said yes · 07:30": an answer on its card's own item, as a change row or as given on this page. */
+const said = (yes: boolean, at: number) => `You said ${yes ? "yes" : "no"} · ${hm(at)}`;
+
 export function buildLanes(a: {
   changes: Change[];
   cards: Card[];
@@ -93,21 +102,27 @@ export function buildLanes(a: {
   const zone = (m: number): Zone => (m < a.since ? "before" : m > a.now ? "later" : "axis");
   const add = (it: Omit<Item, "zone">) => items.push({ ...it, zone: zone(it.m) });
 
+  // an answer goes on the item its card wrote or raised, not on a second chip: "You said yes · 07:30"
+  const writes = new Set(a.changes.filter((c) => c.change !== "answered" && c.card_id).map((c) => c.card_id));
+  const answers = new Map(a.changes.filter((c) => c.change === "answered" && c.card_id).map((c) => [c.card_id, c]));
   a.changes.forEach((c, i) => {
+    if (c.change === "answered" && c.card_id && writes.has(c.card_id)) return;
     const actor = actorOf(c.who, c.by);
     const ans = c.change === "answered" ? ANSWER[c.answer ?? ""] ?? [`answered ${c.answer}`, ""] : null;
     const no = c.change === "dropped" || c.change === "forgotten" || c.answer === "no";
+    const via = c.change !== "answered" && c.card_id ? answers.get(c.card_id) : undefined;
     add({
       key: `c${i}`, lane: actor.key, m: parseLocal(c.at), actor, label: c.entry, entry: c.entry, icon: iconOf(c.kind),
       st: no ? "no" : "in",
       verb: ans ? ans[0] : VERB[c.change] ?? c.change,
-      status: ans ? ans[1] : c.change === "dropped" ? "Dropped" : c.change === "forgotten" ? "Forgotten" : "In the ledger",
+      status: via ? said(via.answer !== "no", parseLocal(via.at))
+        : ans ? ans[1] : c.change === "dropped" ? "Dropped" : c.change === "forgotten" ? "Forgotten" : "In the ledger",
     });
   });
 
   // the cards that wait, and the ones you answered here: a wait turns solid (yes) or struck (no) in place
   const answered = Object.values(a.session.answers);
-  const cards = [...a.cards.filter((c) => !a.session.answers[c.card_id]), ...answered.map((x) => x.card)];
+  const cards = [...a.cards.filter((c) => !a.session.answers[c.card_id] && !a.session.gone[c.card_id]), ...answered.map((x) => x.card)];
   for (const card of cards) {
     if (!card.at) continue;
     const ans = a.session.answers[card.card_id];
@@ -116,14 +131,7 @@ export function buildLanes(a: {
       key: `k${card.card_id}`, lane: actor.key, m: parseLocal(card.at), actor, label: cardLabel(card),
       entry: cardLabel(card), icon: iconOf(card.kind),
       st: !ans ? "wait" : ans.yes ? "in" : "no", verb: actor === KEN ? "asks about" : "proposed",
-      status: !ans ? "Waits for you" : ans.yes ? "You said yes" : "You said no", card: ans ? undefined : card,
-    });
-  }
-  for (const { card, yes, at } of answered) {
-    add({
-      key: `y${card.card_id}`, lane: "you", m: Math.min(at, a.now), actor: YOU, label: cardLabel(card),
-      entry: cardLabel(card), icon: iconOf(card.kind),
-      st: yes ? "in" : "no", verb: yes ? "said yes to" : "said no to", status: "By you",
+      status: !ans ? "Waits for you" : said(ans.yes, ans.at), card: ans ? undefined : card,
     });
   }
 
@@ -141,10 +149,12 @@ export function buildLanes(a: {
       });
     } else if (t.lane === "today" && (t.slot || t.deadline)) {
       const s = parseLocal(t.slot?.start ?? t.deadline!);   // when you work on it, else by when
+      const timed = !!t.slot || !t.deadline!.endsWith("T00:00");   // a date alone: due all day
       add({
-        key: `d${t.id}`, lane: "due", m: s, actor, label: s > a.now && !done ? hm(s) : t.text,   // later today: the time is what fits the gutter
+        key: `d${t.id}`, lane: "due", m: s, actor, label: s > a.now ? hm(s) : t.text,   // later today: the time is what fits the gutter
         entry: t.text, icon: "commitment",
-        st: done ? "in" : "due", verb: "due today", status: done ? "Marked done" : `Due today, ${t.slot ? "slot" : "by"} ${hm(s)}`,
+        st: done ? "in" : "due", verb: "due today",
+        status: done ? "Marked done" : timed ? `Due today, ${t.slot ? "slot" : "by"} ${hm(s)}` : "Due today",
         task: done ? undefined : t,
       });
     }
@@ -162,7 +172,7 @@ export function buildLanes(a: {
   // lanes: Ken, the agents by name, unknown, You (always), Due
   const by = new Map<string, Item[]>();
   for (const it of items) by.set(it.lane, [...(by.get(it.lane) ?? []), it]);
-  const agents = [...by.keys()].filter((k) => !["ken", "unknown", "you", "due"].includes(k)).sort();
+  const agents = [...by.keys()].filter((k) => k.startsWith("agent:")).sort();
   const order = ["ken", ...agents, "unknown", "you", "due"];
   return order
     .filter((k) => k === "you" || by.has(k))
@@ -176,7 +186,7 @@ export function buildLanes(a: {
 // each side holds what came before you left and what comes later today. Sizes in px. ──
 export const LBL = 96; // the lane label column
 export const GUT = 96; // each gutter
-const QUIET = 90 * 60_000;
+export const QUIET = 90 * 60_000;
 const BAND = 28;
 const PAD = 20;
 
@@ -234,42 +244,53 @@ export function axis(times: number[], since: number, now: number, w: number): Ax
   };
 }
 
-/** A chip on a lane: one or more items that would touch, joined ("Card API +1"), so a lane is one row
- *  and never grows on a click. Its face sits on its time: `at`. Near the end it is drawn leftwards. */
+/** A chip on a lane: one item, or items that would touch, joined ("Card API" +1). Its face sits on its
+ *  time (`at`); near the end it is drawn leftwards. A lane packs its chips into up to 2 rows (yours: 1). */
 export interface Chip {
   at: number;
   right: boolean;
   w: number; // estimated, for the touch test
   gut: boolean;
-  label: string;
+  row: number;
   st: St;
   items: Item[];
 }
 
 const RANK: St[] = ["wait", "late", "due", "in", "no"];
-const width = (label: string, st: St, gut: boolean) =>
-  Math.min(gut ? GUT : 248, 46 + label.length * 6.4 + (st === "in" || st === "late" ? 16 : 0));
+// the width never depends on the state (a check is always counted), so an answer never re-packs a lane
+const width = (label: string, more: number, gut: boolean) =>
+  Math.min(gut ? GUT : 248, 62 + label.length * 6.4 + (more ? 12 + String(more).length * 7 : 0));
 
-export function chips(items: Item[], ax: Axis, w: number): Chip[] {
-  // a chip's face sits on its time; near the end of the track it is drawn leftwards from there
+export function chips(items: Item[], ax: Axis, w: number, rows = 2): Chip[] {
   const span = (c: Chip) => {
     const l = c.right ? c.at + 15 - c.w : c.at - 15;
     return [l, l + c.w] as const;
   };
-  const place = (c: Chip) => ({ ...c, right: !c.gut && c.at - 15 + c.w > w });
-  const out: Chip[] = [];
+  const place = (c: Chip): Chip => ({ ...c, right: !c.gut && c.at - 15 + c.w > w });
+  const touch = (c: Chip, prev: Chip | undefined) => !!prev && span(c)[0] < span(prev)[1] + 8;
+  const lines: Chip[][] = Array.from({ length: rows }, () => []);
+  // grow the chip at `i` of a line by `more`; if it now flips leftwards onto the chip before it, join that too
+  const join = (line: Chip[], i: number, more: Item[]) => {
+    const old = line[i]!;
+    const its = [...old.items, ...more];
+    const c = place({ ...old, items: its, st: RANK.find((s) => its.some((x) => x.st === s))!, w: width(its[0]!.label, its.length - 1, old.gut) });
+    line[i] = c;
+    if (touch(c, line[i - 1])) {
+      line.splice(i, 1);
+      join(line, i - 1, c.items);
+    }
+  };
   for (const it of items) {
     const gut = it.zone !== "axis";
     const at = it.zone === "before" ? 15 : it.zone === "later" ? w - GUT + 15 : ax.x(it.m);
-    const c = place({ at, right: false, w: width(it.label, it.st, gut), gut, label: it.label, st: it.st, items: [it] });
-    const prev = out[out.length - 1];
-    if (prev && span(c)[0] < span(prev)[1] + 8) {
-      prev.items.push(it);
-      prev.label = `${prev.items[0]!.label} +${prev.items.length - 1}`;
-      prev.st = RANK.find((s) => prev.items.some((x) => x.st === s))!;
-      prev.w = width(prev.label, prev.st, prev.gut);
-      out[out.length - 1] = place(prev);
-    } else out.push(c);
+    const c = place({ at, right: false, w: width(it.label, 0, gut), gut, row: 0, st: it.st, items: [it] });
+    const free = lines.find((l) => !touch(c, l[l.length - 1]));
+    if (free) free.push(c);
+    else {
+      // no row has room: join the latest chip, the one nearest in time
+      const line = lines.reduce((b, l) => (l[l.length - 1]!.at > b[b.length - 1]!.at ? l : b));
+      join(line, line.length - 1, [it]);
+    }
   }
-  return out;
+  return lines.flatMap((l, row) => l.map((c) => ({ ...c, row })));
 }

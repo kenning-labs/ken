@@ -46,7 +46,8 @@ export interface Card {
   links?: { rel: string; name: string }[];
   evidence?: Evidence[];
   items?: { kind: string; name: string; note: string }[];
-  show: { question: string; yes: string; no: string; done: [string, string] };
+  // done: the receipt after each answer (past tense); effect: what each answer does (present tense)
+  show: { question: string; yes: string; no: string; done: [string, string]; effect?: [string, string] };
 }
 
 /** One row of `changes`: who changed what, and when. */
@@ -66,6 +67,12 @@ export interface ChangesResult {
   since: string;
   changes: Change[];
   more?: boolean;
+}
+
+/** Who read Ken since a time: each caller, its reads, the entry it asked for most. The owner's view. */
+export interface ReadsResult {
+  since: string;
+  agents: { who: string; reads: number; top?: { entry: string; count: number } }[];
 }
 
 /** What a write did: the engine's own word, never inferred. */
@@ -123,6 +130,7 @@ export const api = {
   pending: () => callTool<Card[]>("pending"),
   tasks: (filter = "") => callTool<TasksResult>("tasks", { filter }),
   changes: (since: string) => callTool<ChangesResult>("changes", { since }),
+  reads: (since: string) => callTool<ReadsResult>("reads", { since }),
   decide: (card_id: string, approved: boolean) => callTool<Outcome>("decide", { card_id, approved }),
   // the owner's own tick: provenance user, so it lands without a card
   completeTask: (task_id: string) =>

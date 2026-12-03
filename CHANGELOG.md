@@ -4,6 +4,13 @@
 
 - Home: when Needs you and Due sit side by side (1100 px and wider), their cards' top edges now align.
   The Needs you heading has its own row over the left column; Due starts on the next row.
+- Fix: forgetting a person no longer makes the owner of their commitments "you". The commitments keep the
+  person's name: the record's subject, else its title (`ruth lin`). A saved record's subject is often
+  "you" (the gate's word for a record about the user), and the forget wrote that word as the owner. Ken
+  does not repair commitments that a forget already gave the owner "you"; the PR lists how to find them.
+- Ledger board: a closed commitment is never overdue. A commitment done in the last 7 days sits in the
+  lane of the day it closed (Today or This week), drawn as done. Each lane counts its open commitments only.
+  A lane shows 8 cards, open ones first, then a "Show N more" button that opens the rest in place.
 - Web UI: empty states with Ken's character (a calm face) and next steps from your own ledger, with no
   model call. An empty Ask shows Ken, the box and up to 4 questions in the middle of the page (what is
   overdue, the busiest person and project, what changed today; plain questions on an empty ledger); a

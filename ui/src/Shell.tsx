@@ -1,11 +1,12 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { Fragment, useMemo } from "react";
 import { NavLink, Outlet, useLocation, useMatch } from "react-router";
-import { api, logout } from "./api";
-import { Boundary, Icon, type IconName } from "./parts";
+import { Unauthorized, api, logout, tokens } from "./api";
+import { Boundary, Icon, type IconName, KenMark, Platforms, toast } from "./parts";
 
-// tab: on a phone, the page sits in the bottom tab bar; the others are icons in the top bar
+// tab: on a phone, the page sits in the bottom tab bar; the others are icons in the top bar.
+// In the sidebar, Settings sits apart, at the foot.
 const NAV: { to: string; label: string; icon: IconName; tab: boolean }[] = [
   { to: "/", label: "Home", icon: "home", tab: true },
   { to: "/ask", label: "Ask", icon: "chat", tab: true },
@@ -26,10 +27,20 @@ export function applyTheme(theme = localStorage.getItem(THEME_KEY) as Theme | nu
   else delete document.documentElement.dataset.theme;
 }
 
-/** Saves a theme in this browser and pins it (the account menu and Settings). */
+/** Saves a theme in this browser and pins it (Settings). */
 export function saveTheme(theme: Theme) {
   localStorage.setItem(THEME_KEY, theme);
   applyTheme(theme);
+}
+
+/** A full page load: no owner data stays in memory. An object, so a test can watch it. */
+export const nav = { assign: (url: string) => window.location.assign(url) };
+
+/** Every failed query: no session goes to /login, else a toast. The tokens list is quiet: on most pages it
+ * only adds the faces' badges, and Agents shows its own error. */
+export function onQueryError(error: Error, query: { queryKey: readonly unknown[] }) {
+  if (error instanceof Unauthorized) nav.assign("/login");
+  else if (query.queryKey[0] !== "tokens") toast(error.message);
 }
 
 export function Shell() {
@@ -37,71 +48,72 @@ export function Shell() {
   // sends an owner with no session to /login.
   const cards = useQuery({ queryKey: ["pending"], queryFn: api.pending });
   const open = cards.data?.length ?? 0;
+  const badge = open > 0 && (
+    <>
+      <span className="badge" aria-hidden="true">{open}</span>
+      <span className="sr-only">{open} open cards</span>
+    </>
+  );
+  // the agents' platforms: the badge on each agent's face, on every page. One query, shared with Agents.
+  const agents = useQuery({ queryKey: ["tokens"], queryFn: tokens.list, staleTime: 60_000 });
+  const platforms = useMemo(() => new Map((agents.data ?? []).map((p) => [p.id, p.platform])), [agents.data]);
   const home = useMatch({ path: "/", end: true });     // Home is wide: its timeline spans the window
   const location = useLocation();   // a page that broke shows its message; another page draws again
   return (
     <div className="app">
       <aside className="side">
-        <div className="brand">
-          <span className="logo" aria-hidden="true">K</span>
-          Ken
-        </div>
-        <nav className="nav" aria-label="Main">
-          {NAV.map(({ to, label }) => (
-            <NavLink key={to} to={to} end={to === "/"}>
-              {label}
-              {to === "/" && open > 0 && (
-                <span className="badge" aria-label={`${open} open cards`}>
-                  {open}
-                </span>
-              )}
-            </NavLink>
-          ))}
-        </nav>
+        <AccountMenu />
         <nav className="tops" aria-label="More">
           {NAV.filter((n) => !n.tab).map(({ to, label, icon }) => (
             <NavLink key={to} to={to} aria-label={label}><Icon name={icon} /></NavLink>
           ))}
         </nav>
-        <AccountMenu />
+        <nav className="nav" aria-label="Main">
+          {NAV.map(({ to, label, icon }) => (
+            <Fragment key={to}>
+              {to === "/settings" && <span className="sp" />}
+              <NavLink to={to} end={to === "/"}>
+                <Icon name={icon} />
+                {label}
+                {to === "/" && badge}
+              </NavLink>
+            </Fragment>
+          ))}
+        </nav>
       </aside>
       <nav className="tabs" aria-label="Pages">
         {NAV.filter((n) => n.tab).map(({ to, label, icon }) => (
           <NavLink key={to} to={to} end={to === "/"}>
             <Icon name={icon} />
             <span>{label}</span>
-            {to === "/" && open > 0 && <span className="badge" aria-label={`${open} open cards`}>{open}</span>}
+            {to === "/" && badge}
           </NavLink>
         ))}
       </nav>
       <main className={home ? "page wide" : "page"}>
-        <Boundary key={location.pathname}><Outlet /></Boundary>
+        <Platforms value={platforms}>
+          <Boundary key={location.pathname}><Outlet /></Boundary>
+        </Platforms>
       </main>
     </div>
   );
 }
 
+/** The account: the Ken mark and the ledger, as v10 draws it. Its menu holds Log out only: the theme is in Settings. */
 function AccountMenu() {
-  const [theme, setTheme] = useState<Theme>(storedTheme);
-  const pick = (value: string) => {
-    saveTheme(value as Theme);
-    setTheme(value as Theme);
-  };
   return (
-    <Menu.Root onOpenChange={(o) => o && setTheme(storedTheme())}>
-      <Menu.Trigger className="ghost">Account</Menu.Trigger>
+    <Menu.Root>
+      <Menu.Trigger className="ws">
+        <span className="logo"><KenMark /></span>
+        <span className="x"><b>Ken</b><small>Your ledger</small></span>
+      </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Content className="menu" side="top" align="start" sideOffset={6}>
-          <Menu.Label className="menu-label">Theme</Menu.Label>
-          <Menu.RadioGroup value={theme} onValueChange={pick}>
-            {(["system", "light", "dark"] as const).map((t) => (
-              <Menu.RadioItem key={t} value={t} className="menu-item">
-                {t[0]!.toUpperCase() + t.slice(1)}
-              </Menu.RadioItem>
-            ))}
-          </Menu.RadioGroup>
-          <Menu.Separator className="menu-sep" />
-          <Menu.Item className="menu-item" onSelect={() => void logout().then(() => window.location.assign("/login"))}>
+        <Menu.Content className="menu" side="bottom" align="start" sideOffset={6}>
+          <Menu.Label className="menu-label">Signed in with the owner's token</Menu.Label>
+          <Menu.Item className="menu-item" onSelect={() => void logout().then(
+            () => nav.assign("/login"),
+            () => toast("Log out did not work. Try again."),
+          )}>
             Log out
           </Menu.Item>
         </Menu.Content>

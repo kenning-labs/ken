@@ -1,6 +1,6 @@
 // Shared parts for every screen: icons, faces, the peek panel, toasts and the states of a block.
 import * as Dialog from "@radix-ui/react-dialog";
-import { Component, type CSSProperties, type ReactNode, useRef, useSyncExternalStore } from "react";
+import { Component, type CSSProperties, type ReactNode, createContext, useContext, useRef, useSyncExternalStore } from "react";
 import { faceUri, hash, useFacesReady } from "./faces";
 
 // ── icons: 16 px, one stroke ──
@@ -22,11 +22,12 @@ const PATHS = {
   rule: "M2.5 3h4A1.5 1.5 0 0 1 8 4.5v9A1.5 1.5 0 0 0 6.5 12h-4zM13.5 3h-4A1.5 1.5 0 0 0 8 4.5v9A1.5 1.5 0 0 1 9.5 12h4z",
   asset: "M4 2h5l3 3v9H4zM9 2v3h3",
   x: "M4 4l8 8M12 4l-8 8",
-  home: "M2.5 7.5 8 3l5.5 4.5V13a.5.5 0 0 1-.5.5h-3v-4h-4v4H3a.5.5 0 0 1-.5-.5z",
-  ledger: "M3.5 2.5h8a1 1 0 0 1 1 1v10h-8a1 1 0 0 1-1-1zM5.5 5.5h5M5.5 8h5",
-  chart: "M3 13.5h10M4.5 11V8M8 11V4.5M11.5 11V6.5",
-  agents: "M6 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM2 13c0-2 1.8-3.5 4-3.5S10 11 10 13M11 3.2a2 2 0 0 1 0 3.6M12 9.6c1.2.5 2 1.7 2 3.4",
-  settings: "M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6M10 3v3M6 10v3",
+  // the shell's pages, as v10 draws them
+  home: "M2.5 7.2 8 2.8l5.5 4.4v6a.5.5 0 0 1-.5.5H9.6V10H6.4v3.7H3a.5.5 0 0 1-.5-.5z",
+  ledger: "M3.5 2.5h8a1.5 1.5 0 0 1 1.5 1.5v9.5h-8A1.5 1.5 0 0 1 3.5 12zM3.5 12A1.5 1.5 0 0 1 5 10.5h8M6.5 5.5h4",
+  chart: "M2.5 13.5h11M4.5 11V8.5M8 11V4.5M11.5 11V7",
+  agents: "M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM1.5 13.5c0-2.4 2-4 4.5-4s4.5 1.6 4.5 4M10.8 2.7a2.4 2.4 0 0 1 0 4.6M12.3 9.7c1.4.5 2.2 1.8 2.2 3.8",
+  settings: "M2.5 4.5h6.2M11.8 4.5h1.7M2.5 11.5h1.7M7.3 11.5h6.2M10.2 3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM5.8 10a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z",
   // the platforms an agent runs on: its face's badge
   terminal: "M3 4.5 6.5 8 3 11.5M8 12h5",
   brackets: "M5.5 3.5 2 8l3.5 4.5M10.5 3.5 14 8l-3.5 4.5",
@@ -87,13 +88,18 @@ const SEALS: [ReactNode, number][] = [
   [<polygon points={poly(32, 18.6, 0, 16.4)} />, -10],
 ];
 
+/** Each agent's platform, by name, from the tokens list (the Shell's one query). A name with no token is not in it. */
+export const Platforms = createContext<ReadonlyMap<string, string | null>>(new Map());
+
+/** `platform`: the badge; leave it out to take the agent's platform from `Platforms`, null for no badge. */
 export function Face({ actor, size = 24, platform, off = false }: { actor: Actor; size?: number; platform?: string | null; off?: boolean }) {
   useFacesReady();
+  const known = useContext(Platforms);
   const letter = actor.name.charAt(0).toUpperCase() || "?";
   if (actor.kind === "agent") {
     const uri = faceUri("agent", actor.name);
     const [shape, tilt] = SEALS[hash(actor.name) % SEALS.length]!;
-    const badge = platformIcon(platform);
+    const badge = platformIcon(platform === undefined ? known.get(actor.name) : platform);
     return (
       <span className={`fc ag${off ? " zz" : ""}`} style={{ "--s": `${size}px` } as CSSProperties} aria-hidden="true">
         <span className="fi">

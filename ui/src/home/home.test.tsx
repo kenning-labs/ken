@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 // Home with the engine's tools mocked: the card flow, your lane on the timeline, and the Done tick.
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Card, type Commitment, api } from "../api";
+import { type Card, type Commitment, api, tokens } from "../api";
 import { Home } from "../pages/Home";
 import { Toasts } from "../parts";
+import { Shell, onQueryError } from "../Shell";
 import { isoLocal } from "../time";
 import { type Item, axis, buildLanes, chips } from "./model";
 
@@ -16,6 +17,7 @@ vi.mock("../api", async (real) => ({
     pending: vi.fn(), tasks: vi.fn(), changes: vi.fn(), reads: vi.fn(), decide: vi.fn(), completeTask: vi.fn(),
     context: vi.fn(), whoIs: vi.fn(),
   },
+  tokens: { list: vi.fn() },
 }));
 const mock = vi.mocked(api);
 
@@ -48,6 +50,23 @@ beforeEach(() => {
 });
 const EMPTY = { answers: {}, ticks: {}, gone: {} };
 afterEach(cleanup);
+
+describe("in the shell", () => {
+  it("still draws Home, with no toast, when the tokens list fails", async () => {
+    mock.pending.mockResolvedValue([card("c1", "nina")]);
+    vi.mocked(tokens).list.mockRejectedValue(new Error("the engine answered 403"));
+    const onError = vi.fn(onQueryError);
+    const qc = new QueryClient({ queryCache: new QueryCache({ onError }), defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter><Routes><Route element={<Shell />}><Route index element={<Home />} /></Route></Routes><Toasts /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Add nina?")).toBeTruthy();
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.any(Error), expect.objectContaining({ queryKey: ["tokens"] })));
+    expect(document.querySelector(".toast")).toBeNull();
+  });
+});
 
 describe("Needs you", () => {
   it("answers the front card and shows the next one in the same slot", async () => {

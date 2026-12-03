@@ -6,8 +6,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
 import { Unauthorized } from "./api";
-import { Toasts, toast } from "./parts";
-import { Shell, applyTheme } from "./Shell";
+import { Toasts } from "./parts";
+import { Shell, applyTheme, onQueryError } from "./Shell";
 import { AgentPage, Agents } from "./pages/Agents";
 import { Analytics } from "./pages/Analytics";
 import { Ask } from "./pages/Ask";
@@ -19,12 +19,7 @@ import { PlugIn } from "./pages/PlugIn";
 import { Settings } from "./pages/Settings";
 
 const queryClient = new QueryClient({
-  queryCache: new QueryCache({
-    onError: (error) => {
-      if (error instanceof Unauthorized) window.location.assign("/login");
-      else toast(error.message);
-    },
-  }),
+  queryCache: new QueryCache({ onError: onQueryError }),
   defaultOptions: {
     queries: { retry: (count, error) => !(error instanceof Unauthorized) && count < 2 },
   },

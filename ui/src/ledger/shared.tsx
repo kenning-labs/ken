@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import { api } from "../api";
+import { api, tokens } from "../api";
 import { Face, Icon, toast } from "../parts";
 import { DAY, isoLocal, parseLocal, shortDate, startOfDay } from "../time";
 import { type Kind, type Ruling, type Task, entryPath, keyOf, kindOfNoun, ledger, person, readersOf } from "./data";
@@ -15,8 +15,8 @@ export function useReads() {
   const [since] = useState(() => isoLocal(startOfDay(Date.now() - 30 * DAY)));
   return { since, ...useQuery({ queryKey: ["reads", "ledger", since], queryFn: () => ledger.reads(since), staleTime: 60_000 }) };
 }
-/** The agents and their rights, from the owner's token list. */
-export const useAgents = () => useQuery({ queryKey: ["agents", "tokens"], queryFn: ledger.agents, staleTime: 60_000 });
+/** The agents and their rights, from the owner's token list: the Shell's query, shared. */
+export const useAgents = () => useQuery({ queryKey: ["tokens"], queryFn: tokens.list, staleTime: 60_000 });
 
 /** Mark a commitment done: your own tick, so it lands without a card. The row stays where it is. */
 export function useDone() {

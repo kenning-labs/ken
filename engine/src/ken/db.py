@@ -12,7 +12,7 @@ import os
 import re
 import sqlite3
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -36,6 +36,19 @@ WHO: ContextVar[str] = ContextVar("ken_who", default="")
 CARD: ContextVar[str] = ContextVar("ken_card", default="")
 # the provenance and the evidence (json) of the write being applied: the gate sets it, each change row keeps it
 WHY: ContextVar[tuple[str | None, str | None]] = ContextVar("ken_why", default=(None, None))
+# when the writes in a block HAPPENED (a dated write's `at`, ms epoch); None = when they commit. See at().
+AT: ContextVar[int | None] = ContextVar("ken_at", default=None)
+
+
+@contextmanager
+def at(ms: int | None):
+    """The writes in this block happened at `ms`: their change rows' valid_from, and the times a record keeps
+    (a commitment's changed_at and completed_at, a record's updated_at). None = when they commit."""
+    tok = AT.set(ms)
+    try:
+        yield
+    finally:
+        AT.reset(tok)
 
 # the fields of each ledger table that a change row records, as stored. The times Ken keeps for itself
 # (created_at, changed_at, completed_at, updated_at) and the old structured changelog are not facts of a
@@ -127,7 +140,9 @@ CREATE TABLE IF NOT EXISTS changes (
   provenance  TEXT,                               -- the write's provenance (WHY): user_stated | ... | world
   evidence    TEXT,                               -- json [{ref, source}]: the evidence the write came with (WHY)
   note        TEXT,                               -- how a record's save came about ("approved by you; proposed by kip")
-  at          INTEGER NOT NULL                    -- when it was committed (ms epoch)
+  at          INTEGER NOT NULL,                   -- when it was committed (ms epoch)
+  valid_from  INTEGER                             -- when it became true: a dated write's `at`, else `at`.
+                                                  -- NULL on rows from before this column: read as `at`
 );
 CREATE INDEX IF NOT EXISTS idx_changes_at ON changes(at);
 CREATE INDEX IF NOT EXISTS idx_changes_record ON changes(tbl, record);
@@ -433,6 +448,7 @@ async def init_db() -> None:
         await _add_column(conn, "audit", "card", "TEXT")          # the card it went through (CARD)
         await _add_column(conn, "tokens", "last_used_at", "INTEGER")  # when the token last authenticated
         await _add_column(conn, "principals", "platform", "TEXT")     # where a caller runs, set when it is made
+        await _add_column(conn, "changes", "valid_from", "INTEGER")   # NULL on older rows: their `at`
         # the connector layer is gone (agents fetch through their own tools), and so are the
         # chat-client tables nothing read and the Today panel's `views`; drop them on a DB that
         # still has them. Idempotent.

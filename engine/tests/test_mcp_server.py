@@ -230,7 +230,8 @@ async def test_a_slot_is_not_a_deadline_and_an_ended_slot_reads_as_missed(tmp_pa
     row = {t["id"]: t for t in out["tasks"]}
     assert row[tid]["lane"] not in ("today", "overdue")               # lanes follow the deadline only
     assert row[tid]["slot"] == {"start": f"{noon:%Y-%m-%d}T11:30", "minutes": 90}
-    assert row[tid]["deadline"] == mcp_server._iso(friday) and "missed_slot" not in row[tid]
+    assert row[tid]["deadline"] == f"{noon + timedelta(days=3):%Y-%m-%d}"   # a day (09:00) reads as a date
+    assert "missed_slot" not in row[tid]
     assert row[old]["lane"] != "overdue" and "missed_slot" not in row[old]   # a missed slot is never overdue
     assert row[old]["slot"] == {"start": f"{noon:%Y-%m-%d}T09:00", "minutes": 60, "missed": True}
     assert out["today_slots"] == [old, tid]

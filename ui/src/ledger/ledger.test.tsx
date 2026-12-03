@@ -5,19 +5,20 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api } from "../api";
+import { type Principal, api, tokens } from "../api";
 import { Ledger } from "../pages/Ledger";
 import { Toasts } from "../parts";
 import { DAY, isoLocal } from "../time";
-import { type Agent, type Reader, type Ruling, type Task, type World, dueLabel, keyOf, laneOf, ledger, readersOf, splitWhy } from "./data";
+import { type Reader, type Ruling, type Task, type World, dueLabel, keyOf, laneOf, ledger, readersOf, splitWhy } from "./data";
 
 vi.mock("../api", async (real) => ({
   ...(await real<typeof import("../api")>()),
   api: { pending: vi.fn(), completeTask: vi.fn(), changes: vi.fn() },
+  tokens: { list: vi.fn() },
 }));
 vi.mock("./data", async (real) => ({
   ...(await real<typeof import("./data")>()),
-  ledger: { world: vi.fn(), tasks: vi.fn(), reads: vi.fn(), entry: vi.fn(), reschedule: vi.fn(), assign: vi.fn(), agents: vi.fn() },
+  ledger: { world: vi.fn(), tasks: vi.fn(), reads: vi.fn(), entry: vi.fn(), reschedule: vi.fn(), assign: vi.fn() },
 }));
 const mapi = vi.mocked(api);
 const mock = vi.mocked(ledger);
@@ -46,7 +47,9 @@ const TASKS: Task[] = [
   task("t2", "Send the deck", { lane: "overdue", deadline: day(-2), owner: "writer", owner_type: "agent", who: "writer", by: "agent" }),
   task("t3", "Ship the page", { status: "done", lane: undefined, completed: isoLocal(NOW - DAY), deadline: day(-1) }),
 ];
-const agent = (id: string, rights: string[], live = true): Agent => ({ id, rights, revoked: false, tokens: [{ id: "ab12cd34", revoked: !live }] });
+const agent = (id: string, rights: string[], live = true): Principal => ({
+  id, rights, revoked: false, platform: null, created_at: 0, revoked_at: null, tokens: [{ id: "ab12cd34", revoked: !live, last_used_at: null }],
+});
 
 function open(path: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -68,7 +71,7 @@ beforeEach(() => {
     { who: "writer", reads: 3, named: { no_video: 3 } },
     { who: "builder", reads: 1 },
   ] });
-  mock.agents.mockResolvedValue([
+  vi.mocked(tokens).list.mockResolvedValue([
     agent("writer", ["read:decisions", "read:preferences"]), agent("builder", ["read", "propose"]),
     agent("coder", ["read", "propose"], false), agent("grok", ["propose"]),
   ]);

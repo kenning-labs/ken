@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The web UI shell, from the v10 design. Each page in the sidebar has its icon. Settings sits apart, at
+  the foot of the sidebar. The top of the sidebar is the account: the Ken mark and "Your ledger". A click
+  opens its menu, which holds Log out only. The theme is in Settings only. At 720 px and less, a top bar
+  holds the account, Analytics and Settings, and a bottom tab bar holds Home, Ask, Ledger and Agents.
+  The top bar stays on screen when the page scrolls; Ask's pinned card sits under it. An agent's face
+  shows its platform badge on every page (one cached query of the token list). A name with no token
+  gets no badge.
 - Security: a call with an Authorization header is judged on that header only. Before, a bad token next to
   a live web UI session cookie (and the `X-Ken-UI` header) counted as the owner. A proxy that kept the
   cookie could turn a stranger's junk token into the owner.

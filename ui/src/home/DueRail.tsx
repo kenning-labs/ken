@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import type { Commitment } from "../api";
 import { Face, Icon, State } from "../parts";
-import { dayKey, dayLabel, hm, parseLocal, shortDate } from "../time";
+import { dateOnly, dayKey, dayLabel, hm, parseLocal, shortDate } from "../time";
 import { ownerOf } from "./model";
 
 interface Props {
@@ -42,7 +42,7 @@ export function DueRail(p: Props) {
 
   // today: the slot ("14:00") and the time it is due by ("by 17:00"); a date alone has no time
   const when = (t: Commitment) => {
-    const by = t.deadline && !t.deadline.endsWith("T00:00") && dayKey(parseLocal(t.deadline)) === dayKey(p.now)
+    const by = t.deadline && !dateOnly(t.deadline) && dayKey(parseLocal(t.deadline)) === dayKey(p.now)
       ? `by ${hm(parseLocal(t.deadline))}` : "";
     return [t.slot && hm(parseLocal(t.slot.start)), by].filter(Boolean).join(" · ");
   };

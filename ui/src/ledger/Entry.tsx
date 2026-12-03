@@ -5,12 +5,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link, Navigate, useParams } from "react-router";
 import { type Change, api } from "../api";
-import { actorOf, cardLabel } from "../home/model";
+import { YOU, actorOf, cardLabel } from "../home/model";
 import { type Actor, Face, Icon, Peek, State, toast } from "../parts";
-import { dayLabel, hm, parseLocal, shortDate } from "../time";
+import { dateOnly, dayLabel, hm, parseLocal, shortDate } from "../time";
 import { type Entry, type Kind, KINDS, type Link as Lk, type Row, type Ruling, type Task, type World, affecting,
-  changer, dueLabel, entryPath, kindOf, kindOfNoun, laneOf, ledger, ownerActor, person } from "./data";
-import { AffectChips, Readers, useDone, useTasks, useWorld } from "./shared";
+  changer, dueLabel, entryPath, kindOf, kindOfNoun, laneOf, ledger, ownerActor, person, splitWhy } from "./data";
+import { AffectChips, Readers, useAgents, useDone, useTasks, useWorld } from "./shared";
 
 export function EntryPage() {
   const { kind, key = "" } = useParams();
@@ -104,7 +104,7 @@ function RulingChips({ rs }: { rs: Ruling[] }) {
   );
 }
 
-/** One line of History: a face, what happened, an optional line under it, when. */
+/** One row of History: a face, what happened, an optional line under it, when. */
 interface Line { key: string; actor: Actor; title: string; sub?: string; at: string | null }
 function History({ lines, now, more }: { lines: Line[]; now: number; more?: boolean }) {
   return (
@@ -177,15 +177,17 @@ function RecordEntry({ k, name }: { k: Kind; name: string }) {
     if (assets.length) facts.push(["Assets", <LinkChips links={assets} k={kindOf("assets")!} />, true]);
   }
   if (k.seg === "assets") {
-    if (e.url) facts.push(["Link", <a href={e.url} target="_blank" rel="noreferrer">{e.url}</a>, true]);
+    if (e.url) facts.push(["Link", /^https?:\/\//i.test(e.url) ? <a href={e.url} target="_blank" rel="noreferrer">{e.url}</a> : e.url, true]);
     const pj = links(["part_of"], "projects");
     if (pj.length) facts.push(["Part of", <LinkChips links={pj} k={KINDS[1]!} />]);
   }
+  const [what, why] = k.seg === "decisions" ? splitWhy(e.note) : [e.note, ""];
   if (k.seg === "decisions" && row) {
     if (row.owner) facts.push(["Decided by", <Link className="who" to={entryPath(KINDS[2]!, row.owner)}><Face actor={person(row.owner)} size={24} /><span>{row.owner}</span></Link>]);
-    facts.push(["Affects", <AffectChips r={row as Ruling} />, true], ["Read by", <Readers name={e.name} ns="decisions" />, true]);
+    if (why) facts.push(["Why", why]);
+    facts.push(["Affects", <AffectChips r={row as Ruling} />, true], ["Read by", <Readers id={row.id} name={e.name} ns="decisions" />, true]);
   }
-  if (k.seg === "rules" && row) facts.push(["Affects", <AffectChips r={row as Ruling} />, true], ["Read by", <Readers name={e.name} ns="preferences" />, true]);
+  if (k.seg === "rules" && row) facts.push(["For", <AffectChips r={row as Ruling} />, true], ["Read by", <Readers id={row.id} name={e.name} ns="preferences" />, true]);
   if (rulings.length) facts.push(["Affected by", <RulingChips rs={rulings} />, true]);
   facts.push(["Changed by", <Who a={by} />], ["Updated", updated ? when(updated, now) : "Not known"]);
 
@@ -199,7 +201,7 @@ function RecordEntry({ k, name }: { k: Kind; name: string }) {
   return (
     <>
       <Back k={k} />
-      <Head k={k} name={e.name} note={e.note} face={k.seg === "people" ? person(e.name) : undefined} />
+      <Head k={k} name={e.name} note={what} face={k.seg === "people" ? person(e.name) : undefined} />
       {counts && (
         <nav className="cnts" aria-label={`In ${e.name}`}>
           {counts.map(([x, n, one, many]) => (
@@ -210,13 +212,12 @@ function RecordEntry({ k, name }: { k: Kind; name: string }) {
       <AskAbout id={row?.id ?? `${k.ns}:${e.name}`} />
       <Waiting name={e.name} />
       <Facts items={facts} />
-      <History now={now} lines={(e.history ?? []).map((h, i) => {
+      <History now={now} lines={(e.history ?? []).flatMap((h, i) => {
         const a = actorOf(h.who, h.by);
-        return {
-          key: String(i), actor: a, at: h.when,
-          title: `${h.what === "created" ? "Added" : "Changed"} by ${named(a)}`,
-          sub: [h.card_id && "You said yes on its card", h.was && `Was: ${h.was}`].filter(Boolean).join(" · ") || undefined,
-        };
+        const change: Line = { key: `${i}`, actor: a, at: h.when, title: `${h.what === "created" ? "Added" : "Changed"} by ${named(a)}`,
+          sub: h.was ? `Was: ${h.was}` : undefined };
+        // it went through a card: your yes is its own row, above the change it let in
+        return h.card_id ? [{ key: `${i}y`, actor: YOU, at: h.when, title: "You said yes" }, change] : [change];
       })} />
     </>
   );
@@ -249,7 +250,9 @@ function CommitmentEntry({ id }: { id: string }) {
   const lane = laneOf(t, now);
   const owner = ownerActor(t);
   const deadline = dueLabel(t, now);
-  const late = t.status === "open" && lane === "overdue" && !isDone;
+  const wasLate = lane === "overdue";                       // the deadline passed: the line under the title stays
+  const late = t.status === "open" && wasLate && !isDone;
+  const open = t.status === "open" && !isDone;
   const mine = (changes.data?.changes ?? []).filter((c) => c.task_id === id);
   const cards = new Set(mine.map((c) => c.card_id).filter(Boolean));
   const rows: Change[] = (changes.data?.changes ?? []).filter((c) => c.task_id === id || (c.change === "answered" && cards.has(c.card_id)));
@@ -257,7 +260,7 @@ function CommitmentEntry({ id }: { id: string }) {
     const a = actorOf(c.who, c.by);
     return {
       key: String(i), actor: a, at: c.at,
-      title: c.change === "answered" ? `You said ${c.answer === "no" ? "no" : "yes"} on its card` : `${VERB[c.change] ?? "Changed"} by ${named(a)}`,
+      title: c.change === "answered" ? `You said ${c.answer === "no" ? "no" : "yes"}` : `${VERB[c.change] ?? "Changed"} by ${named(a)}`,
     };
   });
   const status = isDone ? "Done" : t.status === "dropped" ? "Dropped" : late ? "Overdue" : lane === "today" ? "Due today"
@@ -267,16 +270,17 @@ function CommitmentEntry({ id }: { id: string }) {
     <>
       <Back k={k} />
       <Head k={k} name={t.text}>
-        {late && <p className="stl latei"><Icon name="alert" />Overdue. It was due {deadline}.</p>}
-        {isDone && <p className="stl dim">Done{t.completed ? ` on ${shortDate(parseLocal(t.completed))}` : ""}.</p>}
+        {wasLate && (isDone ? <p className="stl dim"><Icon name="check" />Done. It was due {deadline}.</p>
+          : t.status === "open" && <p className="stl latei"><Icon name="alert" />Overdue. It was due {deadline}.</p>)}
       </Head>
       <AskAbout id={t.id}>
-        {t.status === "open" && !isDone && (
+        {(t.status === "open" || isDone) && (
+          // after Mark done the actions stay where they are, off: a click never moves the page
           <>
             <span className="vr" aria-hidden="true" />
-            <button type="button" className="lnk" onClick={() => tick(t)}><Icon name="check" />Mark done</button>
-            <button type="button" className="lnk" aria-haspopup="dialog" onClick={() => setForm("date")}>Change deadline</button>
-            <button type="button" className="lnk" aria-haspopup="dialog" onClick={() => setForm("owner")}>Reassign</button>
+            <button type="button" className="lnk" disabled={!open} onClick={() => tick(t)}><Icon name="check" />{isDone ? "Done" : "Mark done"}</button>
+            <button type="button" className="lnk" disabled={!open} aria-haspopup="dialog" onClick={() => setForm("date")}>Change deadline</button>
+            <button type="button" className="lnk" disabled={!open} aria-haspopup="dialog" onClick={() => setForm("owner")}>Reassign</button>
           </>
         )}
       </AskAbout>
@@ -298,70 +302,81 @@ function CommitmentEntry({ id }: { id: string }) {
   );
 }
 
-/** Your own edit, applied at once: the engine's own words come back as a toast. */
+/** Your own edit. Only the outcome `ok` counts as done; queued and pending say what happens next. Any
+ *  other outcome keeps the panel open with the engine's own reason. */
 function useEdit(onClose: () => void) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const run = (p: Promise<{ outcome: string; text?: string }>, ok: string) => {
+  const [err, setErr] = useState("");
+  const run = (p: Promise<{ outcome: string; text?: string }>, ok: string, said: string) => {
     setBusy(true);
+    setErr("");
     p.then((r) => {
-      if (r.outcome === "queued") toast("Ken saves it when its engine runs.");
-      else if (["invalid", "stale", "no_task", "forbidden", "slot_held"].includes(r.outcome)) throw new Error(r.text || r.outcome);
-      else toast(ok);
+      if (r.outcome === ok) toast(said);
+      else if (r.outcome === "queued") toast("Ken saves it when its engine runs.");
+      else if (r.outcome === "pending") toast("Ken asks you first: see Home.");
+      else throw new Error(r.text || r.outcome);
       onClose();
-    }).catch((e: Error) => toast(`Ken did not take it: ${e.message}`))
+    }).catch((e: Error) => setErr(`Ken did not take it: ${e.message}`))
       .finally(() => {
         setBusy(false);
         void qc.invalidateQueries({ queryKey: ["tasks"] });
         void qc.invalidateQueries({ queryKey: ["changes"] });
       });
   };
-  return { busy, run };
+  return { busy, err, run };
+}
+
+function Buttons({ busy, ok, err, onSave, onCancel }: { busy: boolean; ok: boolean; err: string; onSave: () => void; onCancel: () => void }) {
+  return (
+    <>
+      {err && <p className="perr" role="alert">{err}</p>}
+      <div className="pkb">
+        <button type="button" className="btn sm pri" disabled={busy || !ok} onClick={onSave}>Save</button>
+        <button type="button" className="btn sm" onClick={onCancel}>Cancel</button>
+      </div>
+    </>
+  );
 }
 
 function DeadlineForm({ t, open, onClose }: { t: Task; open: boolean; onClose: () => void }) {
   const [date, setDate] = useState(t.deadline?.slice(0, 10) ?? "");
-  const [time, setTime] = useState(t.deadline && !t.deadline.endsWith("T00:00") ? t.deadline.slice(11, 16) : "");
-  const { busy, run } = useEdit(onClose);
+  const [time, setTime] = useState(t.deadline && !dateOnly(t.deadline) ? t.deadline.slice(11, 16) : "");
+  const { busy, err, run } = useEdit(onClose);
   return (
-    <Peek open={open} onOpenChange={(o) => !o && onClose()} kicker={t.text} title="Change deadline"
-      footer={<>
-        <button type="button" className="btn sm pri" disabled={busy || !date}
-          onClick={() => run(ledger.reschedule(t.id, time ? `${date}T${time}` : date), `Deadline moved to ${shortDate(parseLocal(date))}`)}>Save</button>
-        <button type="button" className="btn sm" onClick={onClose}>Cancel</button>
-      </>}>
+    <Peek open={open} onOpenChange={(o) => !o && onClose()} kicker={t.text} title="Change deadline">
       <label className="fld">By which day<input className="field" type="date" value={date} required onChange={(e) => setDate(e.target.value)} /></label>
       <label className="fld">By what time (optional)<input className="field" type="time" value={time} onChange={(e) => setTime(e.target.value)} /></label>
-      <p className="dim">A deadline is by when it must be done. When you work on it is its slot.</p>
+      <Buttons busy={busy} ok={!!date} err={err} onCancel={onClose}
+        onSave={() => run(ledger.reschedule(t.id, time ? `${date}T${time}` : date), "rescheduled", `Deadline moved to ${shortDate(parseLocal(date))}`)} />
     </Peek>
   );
 }
 
 function OwnerForm({ t, open, onClose }: { t: Task; open: boolean; onClose: () => void }) {
   const world = useWorld();
+  const agents = useAgents().data ?? [];
   const tasks = useTasks().data?.tasks ?? [];
   const [who, setWho] = useState("");
-  const { busy, run } = useEdit(onClose);
+  const { busy, err, run } = useEdit(onClose);
   const people = (world.data?.people ?? []).map((p) => p.name);
-  const agents = [...new Set(tasks.filter((x) => x.owner_type === "agent").map((x) => x.owner!))];
+  const bots = [...new Set([...agents.filter((a) => !a.revoked).map((a) => a.id),
+    ...tasks.filter((x) => x.owner_type === "agent").map((x) => x.owner!)])].sort();
+  const name = who === "me" ? "you" : who;
   return (
-    <Peek open={open} onOpenChange={(o) => !o && onClose()} kicker={t.text} title="Reassign"
-      footer={<>
-        <button type="button" className="btn sm pri" disabled={busy || !who.trim()}
-          onClick={() => run(ledger.assign(t.id, who.trim()), who.trim() === "me" ? "It is yours now" : `Given to ${who.trim()}`)}>Save</button>
-        <button type="button" className="btn sm" onClick={onClose}>Cancel</button>
-      </>}>
+    <Peek open={open} onOpenChange={(o) => !o && onClose()} kicker={t.text} title="Reassign">
       <p className="note">Now: <b>{ownerActor(t).name}</b></p>
       <label className="fld">
         Give it to
-        <input className="field" list="owners" value={who} placeholder="A person or an agent" onChange={(e) => setWho(e.target.value)} />
+        <select className="sel" value={who} onChange={(e) => setWho(e.target.value)}>
+          <option value="" disabled>Choose a person or an agent</option>
+          {t.owner && <option value="me">You</option>}
+          {people.length > 0 && <optgroup label="People">{people.map((p) => <option key={p} value={p}>{p}</option>)}</optgroup>}
+          {bots.length > 0 && <optgroup label="Agents">{bots.map((a) => <option key={a} value={a}>{a}</option>)}</optgroup>}
+        </select>
       </label>
-      <datalist id="owners">
-        <option value="me">You</option>
-        {people.map((p) => <option key={p} value={p}>person</option>)}
-        {agents.map((a) => <option key={a} value={a}>agent</option>)}
-      </datalist>
-      <p className="dim">A person Ken holds wins over an agent of the same name. "me" gives it back to you.</p>
+      <Buttons busy={busy} ok={!!who} err={err} onCancel={onClose}
+        onSave={() => run(ledger.assign(t.id, who), "assigned", who === "me" ? "It is yours now" : `Given to ${name}`)} />
     </Peek>
   );
 }

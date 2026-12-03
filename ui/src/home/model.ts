@@ -2,7 +2,7 @@
 // (pending), what is due (tasks), plus what you did on this page. Pure functions: the screens draw them.
 import type { Card, Change, Commitment } from "../api";
 import type { Actor, IconName } from "../parts";
-import { dayKey, dayLabel, hm, parseLocal } from "../time";
+import { dateOnly, dayKey, dayLabel, hm, parseLocal } from "../time";
 
 /** What you did on this page: your answers and your ticks. Kept until the page reloads. */
 export interface Answer {
@@ -149,7 +149,7 @@ export function buildLanes(a: {
       });
     } else if (t.lane === "today" && (t.slot || t.deadline)) {
       const s = parseLocal(t.slot?.start ?? t.deadline!);   // when you work on it, else by when
-      const timed = !!t.slot || !t.deadline!.endsWith("T00:00");   // a date alone: due all day
+      const timed = !!t.slot || !dateOnly(t.deadline!);   // a date alone: due all day
       add({
         key: `d${t.id}`, lane: "due", m: s, actor, label: s > a.now ? hm(s) : t.text,   // later today: the time is what fits the gutter
         entry: t.text, icon: "commitment",

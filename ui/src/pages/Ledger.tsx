@@ -5,11 +5,11 @@
 import { useState } from "react";
 import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router";
 import { type Kind, KINDS, LANES, RECENT, type Row, type Ruling, type Task, type World, affecting, changer, changers,
-  dueLabel, entryPath, kindOf, laneOf, ownerActor, person } from "../ledger/data";
+  dueLabel, entryPath, kindOf, laneOf, ownerActor, person, splitWhy } from "../ledger/data";
 import { EntryPage } from "../ledger/Entry";
 import "../ledger/ledger.css";
 import { AffectChips, Empty, Readers, useDone, useTasks, useWorld } from "../ledger/shared";
-import { Boundary, Face, Icon, State } from "../parts";
+import { type Actor, Boundary, Face, Icon, State } from "../parts";
 import { hm, parseLocal, shortDate } from "../time";
 
 export function Ledger() {
@@ -52,19 +52,10 @@ function KindPage() {
         </select>
       </div>
       {k.seg === "commitments" ? (
-        <Boundary><Commitments scope={params.get("scope") === "open" ? "open" : ""} /></Boundary>
+        <Boundary><Commitments scope={params.get("scope") === "open" ? "open" : ""} by={by} setBy={setBy} /></Boundary>
       ) : (
         <>
-          <div className="lfil2">
-            <label>
-              Changed by
-              <select className="sel" value={by} onChange={(e) => setBy(e.target.value)}>
-                <option value="">Anyone</option>
-                {who.map((a) => <option key={a.key} value={a.key}>{a.name}</option>)}
-                {by && !who.some((a) => a.key === by) && <option value={by}>{by.replace(/^agent:/, "")}</option>}
-              </select>
-            </label>
-          </div>
+          <div className="lfil2"><ChangedBy who={who} by={by} setBy={setBy} /></div>
           <Boundary>
             {world.isPending ? <State>Loading the ledger…</State>
               : world.isError ? <State retry={() => void world.refetch()}>Could not load the ledger.</State>
@@ -76,8 +67,33 @@ function KindPage() {
   );
 }
 
+/** Who changed the rows last: you, each agent, Ken. */
+function ChangedBy({ who, by, setBy }: { who: Actor[]; by: string; setBy: (v: string) => void }) {
+  return (
+    <label>
+      Changed by
+      <select className="sel" value={by} onChange={(e) => setBy(e.target.value)}>
+        <option value="">Anyone</option>
+        {who.map((a) => <option key={a.key} value={a.key}>{a.name}</option>)}
+        {by && !who.some((a) => a.key === by) && <option value={by}>{by.replace(/^agent:/, "")}</option>}
+      </select>
+    </label>
+  );
+}
+
+/** No row of a kind matches the filter: say so, and a way back. */
+function NoMatch({ label, by, who, onShowAll }: { label: string; by: string; who: Actor[]; onShowAll: () => void }) {
+  const name = who.find((a) => a.key === by)?.name ?? by.replace(/^agent:/, "");
+  return (
+    <p className="card emp">
+      Nothing in {label} was changed by {name === "You" ? "you" : name}.
+      <button type="button" className="lnk" onClick={onShowAll}>Show all</button>
+    </p>
+  );
+}
+
 // ── commitments: a board by lane. All = open, and closed in the last week; Open = open only ──
-function Commitments({ scope }: { scope: "" | "open" }) {
+function Commitments({ scope, by, setBy }: { scope: "" | "open"; by: string; setBy: (v: string) => void }) {
   const tasks = useTasks();
   const { done, tick } = useDone();
   const [now] = useState(() => Date.now());
@@ -86,7 +102,8 @@ function Commitments({ scope }: { scope: "" | "open" }) {
   const recent = (t: Task) => t.status === "done" && !!t.completed && parseLocal(t.completed) >= now - RECENT;
   const all = tasks.data.tasks.filter((t) => t.status === "open" || recent(t));
   const open = all.filter((t) => t.status === "open");
-  const shown = scope === "open" ? open : all;
+  const who = changers(all);
+  const shown = (scope === "open" ? open : all).filter((t) => !by || changer(t).key === by);
   const k = KINDS[0]!;
   const order = (a: Task, b: Task) => (a.deadline ?? "9").localeCompare(b.deadline ?? "9") || a.text.localeCompare(b.text);
   return (
@@ -100,9 +117,12 @@ function Commitments({ scope }: { scope: "" | "open" }) {
             Open <span className="n">{open.length}</span>
           </Link>
         </nav>
+        <ChangedBy who={who} by={by} setBy={setBy} />
       </div>
       {!all.length ? (
         <Empty k={k}>When you or an agent adds one, it shows here in its deadline lane.</Empty>
+      ) : by && !shown.length ? (
+        <NoMatch label="commitments" by={by} who={who} onShowAll={() => setBy("")} />
       ) : (
         <div className="board">
           {LANES.map(([lane, label]) => {
@@ -110,7 +130,7 @@ function Commitments({ scope }: { scope: "" | "open" }) {
             const late = lane === "overdue";
             return (
               <section key={lane} className={`bcol${late ? " late" : ""}`} aria-label={label}>
-                <h2>{late && <Icon name="alert" />}{label} <span className="n">{g.filter((t) => !done(t)).length}</span></h2>
+                <h2>{late && <Icon name="alert" />}{label} <span className="n">{g.length}</span></h2>
                 {g.length ? (
                   <ul>{g.map((t) => <CommitmentCard key={t.id} t={t} now={now} done={done(t)} late={late} onTick={tick} />)}</ul>
                 ) : (
@@ -160,15 +180,7 @@ function Records({ k, world, by, onShowAll }: { k: Kind; world: World; by: strin
       </Empty>
     );
   }
-  if (!rows.length) {
-    const name = changers(all).find((a) => a.key === by)?.name ?? by.replace(/^agent:/, "");
-    return (
-      <p className="card emp">
-        Nothing in {k.label.toLowerCase()} was changed by {name === "You" ? "you" : name}.
-        <button type="button" className="lnk" onClick={onShowAll}>Show all</button>
-      </p>
-    );
-  }
+  if (!rows.length) return <NoMatch label={k.label.toLowerCase()} by={by} who={changers(all)} onShowAll={onShowAll} />;
   if (k.seg === "projects") return <Projects rows={rows as World["projects"]} world={world} />;
   if (k.seg === "people") return <People rows={rows as World["people"]} />;
   return k.seg === "decisions" ? <Decisions rows={rows as Ruling[]} /> : <Rules rows={rows as Ruling[]} />;
@@ -237,14 +249,15 @@ function Decisions({ rows }: { rows: Ruling[] }) {
     <ul className="dlist">
       {rows.map((d) => {
         const who = d.owner ? person(d.owner) : changer(d);
+        const [what, why] = splitWhy(d.note);
         return (
           <li key={d.id} className="drow">
             <div>
               <Link className="dn2" to={entryPath(KINDS[3]!, d.name)}>{d.name}</Link>
-              {d.note && <p className="wy">{d.note}</p>}
+              {(why || what) && <p className="wy">{why || what}</p>}
             </div>
             <div><span className="lab">Affects</span><AffectChips r={d} /></div>
-            <div><span className="lab">Read by</span><Readers name={d.name} ns="decisions" /></div>
+            <div><span className="lab">Read by</span><Readers id={d.id} name={d.name} ns="decisions" /></div>
             <div className="dm4">
               <span className="lab">{d.owner ? "Decided" : "Added"}</span>
               <span className="who"><Face actor={who} size={20} /><span>{who.name}</span></span>
@@ -265,10 +278,10 @@ function Rules({ rows }: { rows: Ruling[] }) {
           <b>{r.name}</b>
           {r.note && <span className="gist">{r.note}</span>}
           <span className="rtm">
-            {r.affects.length > 0 && (
-              <><span>Affects</span><span className="aff">{r.affects[0]!.name}{r.affects.length > 1 ? ` +${r.affects.length - 1}` : ""}</span><span className="sep" aria-hidden="true" /></>
-            )}
-            <span>Read</span><Readers name={r.name} ns="preferences" compact />
+            <span>For</span>
+            <span className="aff">{r.affects.length ? `${r.affects[0]!.name}${r.affects.length > 1 ? ` +${r.affects.length - 1}` : ""}` : "every agent"}</span>
+            <span className="sep" aria-hidden="true" />
+            <span>Read</span><Readers id={r.id} name={r.name} ns="preferences" compact />
           </span>
         </Link>
       ))}

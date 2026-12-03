@@ -159,7 +159,7 @@ def _task_row(t, now: int | None = None, deps: dict | None = None, **extra) -> d
     """One task on the wire, the same shape on every read: id, text, deadline, slot, project, owner
     (None = the user) and owner_type (person | agent), depends_on + blocked (when it waits on others),
     evidence."""
-    return {"id": t.id, "text": t.text, "deadline": _iso(t.deadline), **_slot(t, now or now_ms()),
+    return {"id": t.id, "text": t.text, "deadline": _deadline(t.deadline), **_slot(t, now or now_ms()),
             "project": title_of(t.project) if t.project else None, "owner": owner_label(t.owner),
             "owner_type": _owner_type(t.owner), **_deps(t, deps), "evidence": _evidence(t.evidence), **extra}
 
@@ -263,10 +263,15 @@ LANES = ("overdue", "today", "this week", "someday")
 
 
 def _date_only(ms: int) -> bool:
-    """A task due at local midnight carries a DAY, not a time (the date-only convention): it is
-    due for that whole day, not overdue from 00:00."""
+    """A task due at local 00:00 or 09:00 carries a DAY, not a time (the date-only convention, as
+    util.gone(): a date alone is stored at 09:00 for the morning nudge): due for that whole day."""
     d = datetime.fromtimestamp(ms / 1000)  # noqa: DTZ006 — local wall clock, by design
-    return d.hour == 0 and d.minute == 0
+    return (d.hour, d.minute, d.second) in ((0, 0, 0), (9, 0, 0))
+
+
+def _deadline(ms: int | None) -> str | None:
+    """A deadline on the wire: a date alone ("2026-12-03") for a day, else a local ISO datetime."""
+    return None if not ms else _iso(ms)[:10] if _date_only(ms) else _iso(ms)
 
 
 def _lanes(tasks, now: int) -> dict[str, list]:
@@ -454,7 +459,8 @@ async def pending_cards(conversation_id: str = bus.MAIN, *, channel: str | None 
         card = {"card_id": r["ask_id"], "question": r["content"], "kind": kind, "title": title,
                 "type": r["ask_type"] or "belief", "raised_by": r["author"], "existing": existing,
                 "who": who, "current": current,
-                "links": [{"rel": lk.get("rel"), "name": lk.get("name") or lk.get("dst")} for lk in meta.get("links") or []],
+                "links": [{"rel": lk.get("rel"), "name": lk.get("name") or lk.get("dst")} for lk in meta.get("links") or []
+                          if _can_record(str(lk.get("dst") or ""))],   # never the name of a record it may not read
                 "url": meta.get("url"),
                 # a topic or a preference has no heading of its own: its record name stands in
                 "task_id": meta.get("task_id"),
@@ -538,7 +544,8 @@ async def tasks(filter: str = "", now: int | None = None, status: str = "open", 
     questions wait for the user. `filter`: a lane name, or a substring of the text or the project.
     `status`: open (default) | done | dropped | all — closed rows carry status, completed, drop_reason.
     `since`: a local ISO date; closed rows only when closed (else created) at or after it.
-    `owner`: only one owner's tasks — a principal id, a person's name, or 'me' (the user's own)."""
+    `owner`: only one owner's tasks — a principal id, a person's name, or 'me' (the user's own).
+    With status=all, each row also has who changed it last (`who`, `by`, as in changes())."""
     now = now or now_ms()
     want = " ".join(str(owner or "").split()).lower()
 
@@ -591,6 +598,12 @@ async def tasks(filter: str = "", now: int | None = None, status: str = "open", 
             rows.append(_task_row(t, now, deps, status=t.status, completed=_iso(t.completed_at),
                                   created=_iso(t.created_at),
                                   **({"drop_reason": t.drop_reason} if t.status == "dropped" else {})))
+    if status == "all":                                      # the ledger's view: who changed each one last
+        tk = ("task_added", "completed", "discarded", "rescheduled", "assigned", "linked", "unlinked")
+        last, me = await store.last_audit_who([r["id"] for r in rows], tk), await _viewer()
+        owners = await _as_owner(last.values())
+        for r in rows:
+            r.update(_who(last.get(r["id"]), owners, me))
     # the day page's view: today's slots, by start (ahead, in progress or missed)
     day = datetime.fromtimestamp(now / 1000).strftime("%Y-%m-%d")  # noqa: DTZ006 — local, by design
     slotted = sorted((r for r in rows if (r.get("slot") or {}).get("start", "").startswith(day)),
@@ -755,7 +768,7 @@ async def get_context(task_id: str, now: int | None = None, budget_chars: int = 
     cards = [c for c in await pending_cards(channel=mine)
              if c.get("task_id") == task.id or text_l in (c["question"] or "").lower()]
     out = {
-        "task": {"id": task.id, "text": task.text, "status": task.status, "deadline": _iso(task.deadline),
+        "task": {"id": task.id, "text": task.text, "status": task.status, "deadline": _deadline(task.deadline),
                  **_slot(task, now), "owner": owner_label(task.owner), "owner_type": _owner_type(task.owner),
                  **_deps(task, await store.deps_map()),
                  "created": _iso(task.created_at),
@@ -791,6 +804,8 @@ async def who_is(name: str, kind: str = "") -> str:
     entities = [e for e in everything if e.kind.split(".", 1)[0] in ("people", "projects")]
     named = lambda e: e.kind.split(".", 1)[-1] == key or _title(e).lower() == name.strip().lower()
     want = next((ns for ns, noun in NOUN.items() if str(kind).strip().lower() in (ns, noun)), None) if kind else None
+    if kind and want is None:
+        return json.dumps({"error": f"unknown kind {str(kind)[:40]!r}: use {', '.join(sorted(set(NOUN.values()) - {'note'}))}"})
     hits = [e for e in everything if e.kind.split(".", 1)[0] == want and named(e)] if want else \
         [e for e in entities if named(e)]
     for ns in () if want else ("assets", "decisions", "preferences", "facts"):
@@ -945,9 +960,8 @@ async def changes(since: str = "", now: int | None = None) -> str:
 async def reads(since: str = "", now: int | None = None) -> str:
     """Who read Ken since `since` (default: the start of today, local), from the read log: each caller
     (never the owner), how many reads, the entry it asked for most (a name or a commitment) with its
-    count, how many were world() reads (each lists every record of the kinds it may read), those kinds
-    (None = every kind) and each name it looked up. Most reads first. For the owner (the tool needs
-    `decide`)."""
+    count, and each name it looked up, keyed as Ken keys a record (slug: "Post-Format" -> post_format).
+    Most reads first. For the owner (the tool needs `decide`)."""
     now = now or now_ms()
     try:
         lo = local_ms(since) if str(since or "").strip() else _day_start(now)
@@ -957,12 +971,10 @@ async def reads(since: str = "", now: int | None = None) -> str:
         cur = await c.execute("SELECT principal, what, args FROM read_log WHERE at >= ? AND at <= ?", (lo, now))
         rows = await cur.fetchall()
     n: Counter = Counter()
-    lists: Counter = Counter()
     asked: dict[str, Counter] = {}
     names: dict[str, Counter] = {}
     for r in rows:
         n[r["principal"]] += 1
-        lists[r["principal"]] += r["what"] == "world"
         try:
             a = json.loads(r["args"] or "{}")
         except ValueError:                                   # cut at 500 characters
@@ -970,11 +982,10 @@ async def reads(since: str = "", now: int | None = None) -> str:
         if entry := a.get("name") or a.get("task_id") or a.get("task"):
             asked.setdefault(r["principal"], Counter())[str(entry)] += 1
         if a.get("name"):
-            names.setdefault(r["principal"], Counter())[str(a["name"]).strip().lower()] += 1
+            names.setdefault(r["principal"], Counter())[slug(str(a["name"]))] += 1
     out = []
     for pid, count in n.most_common():
-        kinds = principals.readable(await principals.resolve(pid))
-        row: dict = {"who": pid, "reads": count, "world": lists[pid], "kinds": None if kinds is None else sorted(kinds)}
+        row: dict = {"who": pid, "reads": count}
         if pid in asked:
             entry, times = asked[pid].most_common(1)[0]
             task = await store.task_by_id(entry)
@@ -1414,7 +1425,9 @@ def build_server():
         "`filter` narrows by lane (overdue, today, this week, someday) or a substring of the text or the project. "
         "Each row has `owner` (null = the user) and, when it waits on other commitments, `depends_on` [{id, text, status}] "
         "and `blocked` (true while one is open). `status`: open (default) | done | dropped | all — closed rows "
-        "carry status, completed, drop_reason. `since`: a local ISO date; closed rows only from then on "
+        "carry status, completed, drop_reason; with status=all each row also has `who` and `by` (who changed it "
+        "last, as in changes()). A `deadline` that is a date alone (2026-12-04) is due all that day. "
+        "`since`: a local ISO date; closed rows only from then on "
         "(status=done since=<two weeks ago> = what got done lately). `owner`: only one owner's commitments: an "
         "agent's principal id, a person's name, or 'me' (the user's own). Each row's `owner_type` says who the "
         "owner is: person | agent (null with owner null: the user)."))
@@ -1438,9 +1451,8 @@ def build_server():
     @tool(name="reads", description=(
         "For the owner (a token that may decide): who read Ken since `since` (a local ISO date or datetime; default: the start of "
         "today). Each row: `who` (a caller's principal id), `reads` (how many reads), `top` {entry, count} (the "
-        "name or commitment it asked for most), `world` (how many were world() reads: each lists every record "
-        "of the kinds it may read), `kinds` (the kinds it may read; null = every kind) and `named` {name: count} "
-        "(each name it looked up). Most reads first."))
+        "name or commitment it asked for most) and `named` {key: count} (each name it looked up, keyed as Ken "
+        "keys a record: lowercase, other characters as _). Most reads first."))
     async def reads_tool(since: str = "") -> str:
         return await reads(since)
 

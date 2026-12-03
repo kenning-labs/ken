@@ -107,13 +107,14 @@ class Captures:
     its token's ceiling by the engine)."""
 
     def __init__(self, ctx, *, judge=None, message: str = "", evidence: list | None = None,
-                 provenance: Provenance | None = None, parse_when=None) -> None:
+                 provenance: Provenance | None = None, parse_when=None, rels: tuple = RELS) -> None:
         self.ctx = ctx
         self.judge = judge
         self.message = message
         self.evidence = evidence if evidence is not None else [Evidence(ref=message, source="user")]
         self.provenance = provenance
         self._parse_when = parse_when
+        self.rels = rels                     # the link rels this caller may write (kip: no `affects` yet)
 
     def _may(self, kind: str | None) -> CaptureResult | None:
         """None when the caller may propose this kind (None = every kind, a batch); else the refusal.
@@ -532,8 +533,8 @@ class Captures:
             lk = lk if isinstance(lk, dict) else {}
             kind, name, rel = (str(lk.get(k) or "").strip() for k in ("kind", "name", "rel"))
             ns = _NS.get(kind.lower())
-            if ns is None or not name or rel not in RELS:
-                notes.append(f"link to '{name or '?'}' dropped: needs kind ({_KINDS}), name, rel ({', '.join(RELS)})")
+            if ns is None or not name or rel not in self.rels:
+                notes.append(f"link to '{name or '?'}' dropped: needs kind ({_KINDS}), name, rel ({', '.join(self.rels)})")
                 continue
             target = f"{ns}.{slug(name)}"
             if ns not in cache:

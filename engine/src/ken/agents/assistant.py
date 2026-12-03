@@ -38,13 +38,14 @@ def _calendar(base: datetime) -> str:
 # narrate as a plain "saved": collapsed (a duplicate — nothing new stored), conflict (a
 # confirm card is up, not yet saved), and judge_error (the check failed, so nothing was
 # written). The judge NEVER drops a write, so there is no "filtered" outcome.
+KIP_RELS = tuple(r for r in RELS if r != "affects")
 _LINKS_SCHEMA = {"type": "array", "description": "records this one is connected to, that Ken already has",
                  "items": {"type": "object", "properties": {
                      "kind": {"type": "string", "enum": ["person", "project", "asset"]},
                      "name": {"type": "string"},
                      # kip links people, projects and assets: `affects` (a decision's or a rule's) stays
                      # with the typed remember until `ken eval reconcile` covers it
-                     "rel": {"type": "string", "enum": [r for r in RELS if r != "affects"]}},
+                     "rel": {"type": "string", "enum": list(KIP_RELS)}},
                      "required": ["kind", "name", "rel"]}}
 
 _SYSTEM = (
@@ -342,7 +343,7 @@ async def _chat(ctx, msg, llm, judge):
     # honestly — and so the turn's result is data (ReconcileResult), never model prose.
     results: list[dict] = []
     cap = Captures(ctx, judge=judge, message=msg, evidence=evidence,
-                   provenance=getattr(ctx, "provenance", None), parse_when=_parse_when)
+                   provenance=getattr(ctx, "provenance", None), parse_when=_parse_when, rels=KIP_RELS)
     if ctx.task_id:
         # a report on a task: what happened is evidence FOR that task (ref = task id)
         evidence.append(Evidence(ref=ctx.task_id, source="report"))

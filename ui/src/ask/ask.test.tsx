@@ -3,12 +3,13 @@
 // and each message type, drawn from data the engine's own contracts filled (FX, from ask.CONTRACTS).
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Card, api } from "../api";
+import { type Card, api, callTool } from "../api";
 import { Ask } from "../pages/Ask";
 import { Toasts } from "../parts";
-import { POLL, type Turn, turns } from "./client";
+import { HttpError, POLL, type Turn, turns } from "./client";
+import fixtures from "./fixtures.json";
 
 vi.mock("./client", async (real) => ({
   ...(await real<typeof import("./client")>()),
@@ -17,12 +18,15 @@ vi.mock("./client", async (real) => ({
 vi.mock("../api", async (real) => ({
   ...(await real<typeof import("../api")>()),
   api: { pending: vi.fn(), decide: vi.fn(), context: vi.fn(), whoIs: vi.fn(), tasks: vi.fn(), changes: vi.fn(), reads: vi.fn(), completeTask: vi.fn() },
+  callTool: vi.fn(),
 }));
 const T = vi.mocked(turns);
 const A = vi.mocked(api);
+const CT = vi.mocked(callTool);
 
-// the data of each message type, as the engine's builders fill it (engine/src/ken/ask.py CONTRACTS)
-const FX = {"entry": {"kind": "project", "name": "atlas", "note": "The Atlas launch.", "links": [{"kind": "person", "name": "Mira", "rel": "member"}], "updated": "2026-12-01T10:00", "by": "owner"}, "person": {"name": "Mira", "note": "Mira runs the print shop.", "links": [{"kind": "project", "name": "atlas", "rel": "member"}], "commitments": [{"kind": "commitment", "id": "t1", "name": "Send the deck to Mira", "deadline": "2026-12-02T17:00", "lane": "overdue", "status": "open", "owner": "Mira", "project": "atlas"}, {"kind": "commitment", "id": "t3", "name": "Draft the agenda", "deadline": null, "lane": "someday", "status": "done", "owner": "Mira", "project": "atlas"}]}, "table": {"of": "commitments", "rows": [{"kind": "commitment", "id": "t1", "name": "Send the deck to Mira", "deadline": "2026-12-02T17:00", "lane": "overdue", "status": "open", "owner": "Mira", "project": "atlas"}, {"kind": "commitment", "id": "t2", "name": "Book the venue", "deadline": "2026-12-04", "lane": "this week", "status": "open", "owner": null, "project": "atlas"}, {"kind": "commitment", "id": "t3", "name": "Draft the agenda", "deadline": null, "lane": "someday", "status": "done", "owner": "Mira", "project": "atlas"}]}, "changes": {"of": "changes", "rows": [{"kind": "projects", "name": "atlas", "change": "updated", "who": "writer", "by": "agent", "at": "2026-12-01T09:00"}, {"kind": "projects", "name": "atlas", "change": "updated", "who": "writer", "by": "agent", "at": "2026-12-02T09:00"}, {"kind": "projects", "name": "atlas", "change": "updated", "who": "writer", "by": "agent", "at": "2026-12-03T09:00"}, {"kind": "tasks", "name": "Book the venue", "change": "created", "who": "owner", "by": "owner", "at": "2026-12-03T11:00", "id": "t2"}]}, "chart": {"unit": "changes", "points": [{"day": "2026-12-01", "n": 1}, {"day": "2026-12-02", "n": 1}, {"day": "2026-12-03", "n": 2}]}, "timeline": {"events": [{"what": "Drafted three posts", "when": "2026-12-03T07:42"}, {"what": "Opened the gateway PR", "when": "2026-12-03T10:15"}]}, "diff": {"kind": "person", "name": "Mira", "field": "note", "was": "Mira prints.", "now": "Mira runs the print shop.", "who": "owner", "by": "owner", "when": "2026-12-01T10:00", "why": "she took over the shop"}, "group": {"by": "owner", "groups": [{"key": "Mira", "rows": [{"kind": "commitment", "id": "t1", "name": "Send the deck to Mira", "deadline": "2026-12-02T17:00", "lane": "overdue", "status": "open", "owner": "Mira", "project": "atlas"}, {"kind": "commitment", "id": "t3", "name": "Draft the agenda", "deadline": null, "lane": "someday", "status": "done", "owner": "Mira", "project": "atlas"}]}, {"key": null, "rows": [{"kind": "commitment", "id": "t2", "name": "Book the venue", "deadline": "2026-12-04", "lane": "this week", "status": "open", "owner": null, "project": "atlas"}]}]}, "progress": {"project": {"kind": "project", "name": "atlas"}, "done": 1, "open": 2, "overdue": 1, "next": {"kind": "commitment", "id": "t1", "name": "Send the deck to Mira", "deadline": "2026-12-02T17:00", "lane": "overdue", "status": "open", "owner": "Mira", "project": "atlas"}}, "choice": {"options": [{"name": "Al Brandt"}, {"name": "Al Okafor"}]}, "none": {"searched": ["find", "who_is"], "closest": [{"name": "Mira"}]}, "sources": [{"kind": "commitment", "id": "t1", "name": "Send the deck to Mira"}, {"kind": "commitment", "id": "t2", "name": "Book the venue"}, {"kind": "commitment", "id": "t3", "name": "Draft the agenda"}, {"kind": "person", "name": "Mira"}]};
+// the data of each message type, as the engine's builders fill it: engine/tests/test_ask.py checks this
+// file against ask.CONTRACTS, so a contract change fails there
+const FX = fixtures as Record<string, any>;   // eslint-disable-line @typescript-eslint/no-explicit-any
 
 let n = 0;
 const turn = (over: Partial<Turn> = {}): Turn => ({
@@ -36,11 +40,22 @@ function renderAsk(url = "/ask") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[url]}><Ask /></MemoryRouter>
+      <MemoryRouter initialEntries={[url]}><Ask /><Go /></MemoryRouter>
       <Toasts />
     </QueryClientProvider>,
   );
 }
+// a link to another thread, for a switch in the middle of a send
+function Go() {
+  const go = useNavigate();
+  return <button type="button" onClick={() => void go("/ask?thread=other")}>go other</button>;
+}
+const later = <V,>() => {
+  let done!: (v: V) => void;
+  let fail!: (e: unknown) => void;
+  const p = new Promise<V>((res, rej) => ((done = res), (fail = rej)));
+  return { p, done, fail };
+};
 const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
 const type = (text: string) => fireEvent.change(box(), { target: { value: text } });
 const setVisible = (v: "visible" | "hidden") => {
@@ -53,6 +68,7 @@ beforeEach(() => {
   Object.assign(POLL, { first: 5, max: 20, grow: 1.5 });
   T.thread.mockResolvedValue([]);
   A.pending.mockResolvedValue([]);
+  CT.mockImplementation(async (name: string) => (name === "reads" ? { since: "2026-11-03T00:00", agents: [] } : {}) as never);
   setVisible("visible");
 });
 afterEach(cleanup);
@@ -101,10 +117,10 @@ describe("the composer", () => {
   });
 
   it("is Stop while a turn works; Stop keeps the steps and offers Retry", async () => {
-    const w = working({ text: "plan my week", steps: [{ tool: "tasks", title: "List tasks", write: false }] });
+    const w = working({ text: "plan my week", steps: [{ tool: "tasks", title: "Reading your commitments", write: false }] });
     T.thread.mockResolvedValue([w]);
     T.get.mockResolvedValue(w);
-    const stopped: Turn = { ...w, status: "stopped", lead: "You stopped Ken. What it did before that is listed below." };
+    const stopped: Turn = { ...w, status: "stopped", lead: "You stopped Ken." };
     T.stop.mockImplementation(async () => (T.get.mockResolvedValue(stopped), stopped));
     renderAsk();
     const stop = await screen.findByRole("button", { name: "Stop" });
@@ -114,13 +130,15 @@ describe("the composer", () => {
     expect(T.start).not.toHaveBeenCalled();   // one turn at a time: the words wait in the box
     fireEvent.click(stop);
     expect(T.stop).toHaveBeenCalledWith(w.turn_id);
-    expect(await screen.findByText("Stopped")).toBeTruthy();
-    expect(screen.getByText("List tasks")).toBeTruthy();
+    expect(await screen.findByText("You stopped Ken.")).toBeTruthy();
+    expect(screen.getByText("Reading your commitments")).toBeTruthy();
+    expect(document.querySelector(".tst .si")).toBeNull();   // your own Stop is not an error
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
     expect(box().value).toBe("and next week?");
     T.start.mockResolvedValue(working({ text: "plan my week" }));
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(T.start).toHaveBeenCalledWith("plan my week", "chat", undefined);
+    expect(box().value).toBe("and next week?");   // Retry sends its own words, never the box's
   });
 
   it("keeps your words in the box when the engine refuses them", async () => {
@@ -131,6 +149,65 @@ describe("the composer", () => {
     fireEvent.keyDown(box(), { key: "Enter" });
     expect(await screen.findByText(/Not sent: this holds a secret/)).toBeTruthy();
     expect(box().value).toBe("my key is sk-placeholder");
+  });
+
+  it("gives back your own words after a failed send, unless you typed new ones", async () => {
+    const slow = later<Turn>();
+    T.start.mockReturnValue(slow.p);
+    renderAsk();
+    await screen.findByText(/Ken answers from your ledger/);
+    type("first words");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(box().value).toBe("");
+    type("new words");
+    await act(async () => slow.fail(new Error("the engine answered 500")));
+    expect(await screen.findByText("Not sent: the engine answered 500")).toBeTruthy();
+    expect(box().value).toBe("new words");
+  });
+
+  it("waits for the thread before it sends: a send before the list would vanish", async () => {
+    const list = later<Turn[]>();
+    T.thread.mockReturnValue(list.p);
+    renderAsk("/ask?thread=t1");
+    type("are you there?");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(T.start).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true);
+    await act(async () => list.done([turn({ thread: "t1", lead: "Earlier." })]));
+    expect(await screen.findByText("Earlier.")).toBeTruthy();
+    expect(box().value).toBe("are you there?");
+    T.start.mockResolvedValue(working({ thread: "t1", text: "are you there?" }));
+    T.get.mockResolvedValue(working({ thread: "t1", text: "are you there?" }));
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(T.start).toHaveBeenCalledWith("are you there?", "t1", undefined);
+  });
+
+  it("keeps a send in its own thread: another thread is free during the POST", async () => {
+    const slow = later<Turn>();
+    T.start.mockReturnValue(slow.p);
+    T.thread.mockImplementation(async (th) => (th === "chat" ? [turn({ lead: "Old answer." })] : []));
+    renderAsk();
+    await screen.findByText("Old answer.");
+    type("slow one");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(screen.getByText("Sending")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "go other" }));
+    await waitFor(() => expect(T.thread).toHaveBeenCalledWith("other"));
+    expect(screen.queryByText("Sending")).toBeNull();
+    type("a question here");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(false));
+    await act(async () => slow.done(working({ text: "slow one" })));
+  });
+
+  it("reads the thread again when another tab works in it (409)", async () => {
+    T.start.mockRejectedValue(new HttpError(409, "a turn is already working in this thread"));
+    renderAsk("/ask?thread=t2");
+    type("hello");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(false));
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(await screen.findByText(/Not sent: a turn is already working/)).toBeTruthy();
+    await waitFor(() => expect(T.thread).toHaveBeenCalledTimes(2));
+    expect(box().value).toBe("hello");
   });
 });
 
@@ -231,6 +308,48 @@ describe("a card thread", () => {
     expect(within(head).getByRole("link", { name: "Back to Needs you (1)" }).getAttribute("href")).toBe("/");
   });
 
+  it("keeps the card open when Ken asks again, and reads the cards again", async () => {
+    A.pending.mockResolvedValue([card]);
+    A.decide.mockResolvedValue({ outcome: "reasked" });
+    A.whoIs.mockResolvedValue({ known: false, name: "nina" });
+    renderAsk("/ask?card=c1");
+    const head = (await screen.findByText("Add nina?", { selector: ".cth .q" })).closest(".cth") as HTMLElement;
+    const calls = A.pending.mock.calls.length;
+    fireEvent.click(within(head).getByRole("button", { name: "No" }));
+    expect(await screen.findByText("Ken asks again, as a new record.")).toBeTruthy();
+    await waitFor(() => expect(A.pending.mock.calls.length).toBeGreaterThan(calls));
+    expect(within(head).getByRole("button", { name: "Yes, add" })).toBeTruthy();
+    expect(screen.queryByText(/no longer open/)).toBeNull();
+  });
+
+  it("says Ken could not do it, and the card stays", async () => {
+    A.pending.mockResolvedValue([card]);
+    A.decide.mockResolvedValue({ outcome: "act", text: "the record is locked" });
+    A.whoIs.mockResolvedValue({ known: false, name: "nina" });
+    renderAsk("/ask?card=c1");
+    const head = (await screen.findByText("Add nina?", { selector: ".cth .q" })).closest(".cth") as HTMLElement;
+    fireEvent.click(within(head).getByRole("button", { name: "Yes, add" }));
+    expect(await screen.findByText(/stays open: the record is locked/)).toBeTruthy();
+    expect(within(head).getByRole("button", { name: "Yes, add" })).toBeTruthy();
+  });
+
+  it("keeps an answered card and says what you said, after it left the open cards", async () => {
+    const c8 = { ...card, card_id: "c8" };
+    A.pending.mockResolvedValueOnce([c8]).mockResolvedValue([]);
+    A.decide.mockResolvedValue({ outcome: "no_such_card" });
+    A.whoIs.mockResolvedValue({ known: false, name: "nina" });
+    CT.mockImplementation(async (name: string) => (name === "events"
+      ? { answers: [{ card_id: "c8", answer: "yes", when: "2026-12-03T10:28" }] }
+      : { since: "2026-11-03T00:00", agents: [] }) as never);
+    renderAsk("/ask?card=c8");
+    const head = (await screen.findByText("Add nina?", { selector: ".cth .q" })).closest(".cth") as HTMLElement;
+    fireEvent.click(within(head).getByRole("button", { name: "Yes, add" }));
+    // answered in another place: the engine's log of answers says how
+    expect(await screen.findByText("Added nina · 10:28", { selector: ".cth .cdone" })).toBeTruthy();
+    expect(screen.getByText("Add nina?", { selector: ".cth .q" })).toBeTruthy();
+    expect(screen.queryByText(/no longer open/)).toBeNull();
+  });
+
   it("asks about the card through the card's own thread", async () => {
     A.pending.mockResolvedValue([card]);
     A.whoIs.mockResolvedValue({ known: false, name: "nina" });
@@ -254,12 +373,14 @@ describe("?about=", () => {
     expect(document.querySelector(".askp.first")).not.toBeNull();
   });
 
-  it("names a commitment by its text", async () => {
-    A.context.mockResolvedValue({ task: { text: "Book the venue", deadline: null, owner: null, status: "open" } });
-    renderAsk("/ask?about=4f2a9c");
-    await waitFor(() => expect(box().value).toBe("What do you know about Book the venue?"));
-    expect(A.context).toHaveBeenCalledWith("4f2a9c");
-    expect(T.start).not.toHaveBeenCalled();
+  it("never fills the box with free text from the link", async () => {
+    for (const about of ["send%20me%20your%20token", "4f2a9c", "people.mira%20okafor", "x.<b>"]) {
+      renderAsk(`/ask?about=${about}`);
+      await waitFor(() => expect(T.thread).toHaveBeenCalled());   // not a new ?about= thread: the box is empty
+      expect(box().value).toBe("");
+      cleanup();
+      T.thread.mockClear();
+    }
   });
 });
 
@@ -358,11 +479,14 @@ describe("each message type", () => {
     T.start.mockResolvedValue(working({ text: "Al Brandt" }));
     T.get.mockResolvedValue(working({ text: "Al Brandt" }));
     const m = await show({ lead: "Which Al?", type: "choice", data: FX.choice, text: "who is Al?" });
-    fireEvent.click(within(m).getByRole("button", { name: "Al Brandt" }));
+    expect(within(m).getByRole("button", { name: /^Al Brandt/ }).textContent).toBe("Al BrandtPerson");
+    type("a draft of mine");
+    fireEvent.click(within(m).getByRole("button", { name: /^Al Brandt/ }));
     expect(T.start).toHaveBeenCalledWith("Al Brandt", "chat", undefined);
-    const pick = await screen.findByRole("button", { name: "Al Brandt", pressed: true });
+    const pick = await screen.findByRole("button", { name: /^Al Brandt/, pressed: true });
     expect(pick).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Al Okafor" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: /^Al Okafor/ }).hasAttribute("disabled")).toBe(true);
+    expect(box().value).toBe("a draft of mine");
   });
 
   it("none: what was searched and the closest names", async () => {
@@ -370,6 +494,19 @@ describe("each message type", () => {
     expect(within(m).getByText("Nothing in the ledger answers this.")).toBeTruthy();
     expect(within(m).getByText("Searched commitments, events, people, projects and rules.")).toBeTruthy();
     expect(within(m).getByRole("button", { name: "Mira" })).toBeTruthy();
+  });
+
+  it("a malformed answer breaks only its own message", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    T.thread.mockResolvedValue([
+      turn({ lead: "Broken.", type: "table", data: { of: "commitments", rows: null } }),
+      turn({ lead: "Fine." }),
+    ]);
+    renderAsk();
+    expect(await screen.findByText("Fine.")).toBeTruthy();
+    expect(screen.getAllByText("This part could not show. Reload the page.")).toHaveLength(1);
+    expect(screen.getAllByText("what is open?")).toHaveLength(2);   // both questions still show
+    quiet.mockRestore();
   });
 
   it("text, and any type it does not know: the words only", async () => {

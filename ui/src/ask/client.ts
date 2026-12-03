@@ -15,6 +15,7 @@ export interface Row extends Ref {
   lane: string | null;
   status: string;
   owner: string | null;
+  owner_type?: "person" | "agent" | null;
   project: string | null;
 }
 
@@ -56,6 +57,13 @@ export interface Turn {
   done_at: string | null;
 }
 
+/** The engine said no: its status (409: a turn works in this thread) and its words. */
+export class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const post = body !== undefined;
   const res = await fetch(path, {
@@ -66,7 +74,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
   });
   if (res.status === 401) throw new Unauthorized("log in to see this");
   const out = (await res.json().catch(() => ({}))) as { error?: string };
-  if (!res.ok) throw new Error(out.error ?? `the engine answered ${res.status}`);
+  if (!res.ok) throw new HttpError(res.status, out.error ?? `the engine answered ${res.status}`);
   return out as T;
 }
 

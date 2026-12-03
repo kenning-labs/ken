@@ -1,7 +1,7 @@
 // One turn of a thread: what you asked, then Ken's answer. An answer is a lead line, the rest of the
 // words, one element (the type Jev or a rule picked), the writes Ken did, then a footer: the sources the
 // element does not show and the thumbs. While the turn works: quiet dots and the tool steps so far.
-import { useContext } from "react";
+import { memo, useContext } from "react";
 import { Boundary, Face, Icon } from "../parts";
 import { KEN } from "../home/model";
 import type { Step, Turn } from "./client";
@@ -18,14 +18,15 @@ export interface TurnProps {
 
 const FOLD = 600; // characters of words under the lead; more fold, and Show all opens them in the peek
 
-export function TurnView(p: TurnProps) {
+// memo: a key in the box or a poll of the working turn draws only what changed (turns keep their identity)
+export const TurnView = memo(function TurnView(p: TurnProps) {
   return (
     <>
       <div className="mu">{p.turn.text}</div>
-      <Answer {...p} />
+      <Boundary><Answer {...p} /></Boundary>
     </>
   );
-}
+});
 
 function Steps({ steps, writes }: { steps: Step[]; writes?: boolean }) {
   const shown = writes ? steps.filter((s) => s.write) : steps;
@@ -82,19 +83,18 @@ function Answer({ turn, last, next, busy, onSend, onThumb }: TurnProps) {
             Show all
           </button>
         )}
-        {done && (
-          <Boundary>
-            <Element type={turn.type} data={turn.data} picked={picked} busy={busy || !last} onPick={onSend} />
-          </Boundary>
-        )}
+        {done && <Element type={turn.type} data={turn.data} picked={picked} busy={busy || !last} onPick={onSend} />}
         <Steps steps={turn.steps} writes={done} />
-        {!done && (
-          <p className="tst">
+        {turn.status === "failed" && (
+          <p className="tst bad">
             <Icon name="alert" />
-            <span>{turn.status === "stopped" ? "Stopped" : "Not finished"}</span>
-            {last && (
-              <button type="button" className="lnk in" disabled={busy} onClick={() => onSend(turn.text)}>Retry</button>
-            )}
+            <span>Not finished</span>
+            {last && <button type="button" className="lnk in" disabled={busy} onClick={() => onSend(turn.text)}>Retry</button>}
+          </p>
+        )}
+        {turn.status === "stopped" && last && (   // your own Stop is not an error: no alert, only Retry
+          <p className="tst">
+            <button type="button" className="lnk in" disabled={busy} onClick={() => onSend(turn.text)}>Retry</button>
           </p>
         )}
         {(src.length > 0 || done) && (

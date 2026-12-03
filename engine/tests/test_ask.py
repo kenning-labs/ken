@@ -110,7 +110,7 @@ async def test_jev_picks_a_table_filled_from_the_tool_results(client, monkeypatc
     assert sorted(r["name"] for r in t["data"]["rows"]) == ["book the venue", "draft the agenda", "send the deck to Mira"]
     assert all(r["kind"] == "commitment" and r["id"] for r in t["data"]["rows"])   # refs for peeks
     assert len(t["sources"]) == 3 and "evidence" not in json.dumps(t["data"])
-    assert t["steps"] == [{"tool": "tasks", "title": "List tasks", "write": False}]
+    assert t["steps"] == [{"tool": "tasks", "title": "Reading your commitments", "write": False}]
     q = seen[0]
     assert _options(seen) == ["text", "table"] and q["state"]["question"] == "what is open?"
     assert q["state"]["found"] == {"commitment": 3}
@@ -166,9 +166,10 @@ def ken_project():
 
 async def test_code_shows_choice_and_none_without_jev():
     client, seen = _jev({"choice": "text", "confidence": 0.9})
-    unsure = [("who_is", {"name": "Al", "known": False, "similar": ["Al Brandt", "Al Okafor"]})]
+    unsure = [("who_is", {"name": "Al", "known": False, "similar": ["Al Brandt", "Al Okafor"],
+                          "similar_kinds": {"Al Brandt": "person", "Al Okafor": "project"}})]
     assert await ask.pick(client, "who is Al?", unsure) == (
-        "choice", {"options": [{"name": "Al Brandt"}, {"name": "Al Okafor"}]}, None)
+        "choice", {"options": [{"kind": "person", "name": "Al Brandt"}, {"kind": "project", "name": "Al Okafor"}]}, None)
     empty = [("find", {"beliefs": [], "tasks": [], "events": []}), ("tasks", {"tasks": []})]
     kind, data, jev = await ask.pick(client, "the boat?", empty)
     assert (kind, data["searched"], jev) == ("none", ["find", "tasks"], None) and seen == []
@@ -287,6 +288,8 @@ async def test_a_write_from_ask_is_the_owners(client, monkeypatch):
     t = await _ask(client, text="add: call the printer")
     p.cancel()
     assert t["steps"][0]["write"] and t["steps"][0]["ok"], t["steps"]
+    assert t["steps"][0]["title"] == "Adding a commitment" and t["steps"][0]["text"] in (
+        "Added a commitment", "Adding a commitment: sent, Ken still applies it")      # plain words, not the tool's
     async with db.get_db() as c:
         row = await (await c.execute("SELECT channel, principal, meta FROM inbox")).fetchone()
     assert (row["channel"], row["principal"]) == ("mcp:user", principals.OWNER_ID)
@@ -389,7 +392,7 @@ async def test_stop_before_a_write_is_sent_says_not_done(client, monkeypatch):
     llm = FakeLLM("Ok.")
     _use(monkeypatch, llm)
     await _ask(client, text="did you add it?")
-    assert "[tried earlier, NOT done: Add a task: not sent]" in llm.seen[0]["messages"][1]["content"]
+    assert "[tried earlier, NOT done: Adding a commitment: not sent]" in llm.seen[0]["messages"][1]["content"]
 
 
 async def test_stop_after_a_write_is_sent_says_ken_still_applies_it(client, monkeypatch):
@@ -511,3 +514,77 @@ async def test_the_server_stop_closes_the_model_client(tmp_path, monkeypatch):
     assert (await from_app.get())["type"] == "lifespan.shutdown.complete"
     await task
     assert closed == [True] and "llm" not in ask._MODEL
+
+
+def test_sources_keep_only_what_the_reply_or_the_element_names():
+    rows = [{"id": f"t{i}", "text": f"task {i}", "lane": "today"} for i in range(3)]
+    gtm = {"name": "Ken GTM", "kind": "project", "known": True}
+    results = [("tasks", {"tasks": rows}), ("who_is", gtm)]
+    assert len(ask._sources(results)) == 4                                     # Jev's state: all it read
+    assert ask._sources(results, "Ken GTM is on track.") == [{"kind": "project", "name": "Ken GTM"}]
+    shown = ask._sources(results, "Two are late.", {"rows": [{"name": "task 1"}]})
+    assert shown == [{"kind": "commitment", "id": "t1", "name": "task 1"}]
+    assert ask._sources(results, "Nothing to add.") == []
+
+
+def test_a_write_receipt_is_plain_words_and_keeps_the_tools_own():
+    r = ask._receipt({"outcome": "applied", "text": "added - scheduled for Fri 11am - project: atlas"}, "add_task")
+    assert (r["ok"], r["text"], r["said"]) == (True, "Added a commitment", "added - scheduled for Fri 11am - project: atlas")
+    assert ask._receipt({"outcome": "pending", "cards": ["c1"]}, "remember")["text"] == "Saving a change: Ken asks you first, on Home"
+    assert ask._receipt({"outcome": "forbidden"}, "add_task")["text"] == "Adding a commitment: not done"
+
+
+# The UI's Ask tests draw each message type from ui/src/ask/fixtures.json. This test builds the same data
+# with the real contracts, so a contract change that the file does not follow fails here. To write the
+# file again: KEN_UI_FIXTURE=write pytest -k ui_fixture
+def _ui_fixture() -> dict:
+    rows = [
+        {"id": "t1", "text": "Send the deck to Mira", "deadline": "2026-12-02T17:00", "lane": "overdue", "project": "atlas",
+         "owner": "Mira", "owner_type": "person", "status": "open"},
+        {"id": "t2", "text": "Book the venue", "deadline": "2026-12-04", "lane": "this week", "project": "atlas",
+         "owner": None, "owner_type": None, "status": "open"},
+        {"id": "t3", "text": "Draft the agenda", "deadline": None, "lane": "someday", "project": "atlas",
+         "owner": "writer", "owner_type": "agent", "status": "done"},
+    ]
+    mira = {"name": "Mira", "kind": "person", "known": True, "note": "Mira runs the print shop.",
+            "links": [{"rel": "member", "name": "atlas", "kind": "project", "text": "Mira is a member of atlas"}],
+            "history": [{"when": "2026-12-01T10:00", "who": "owner", "by": "owner", "what": "updated", "was": "Mira prints.",
+                         "detail": "she took over the shop"}]}
+    atlas = {"name": "atlas", "kind": "project", "known": True, "note": "The Atlas launch.", "updated": "2026-12-01T10:00",
+             "links": [{"rel": "member", "name": "Mira", "kind": "person"}], "history": [{"who": "owner", "what": "created"}]}
+    changes = [{"entry": "atlas", "kind": "projects", "change": "updated", "who": "writer", "by": "agent",
+                "at": f"2026-12-0{d}T09:00"} for d in (1, 2, 3)] + [
+        {"entry": "Book the venue", "kind": "tasks", "change": "created", "who": "owner", "by": "owner",
+         "at": "2026-12-03T11:00", "task_id": "t2"}]
+    events = {"events": [{"what": "Drafted three posts", "when": "2026-12-03T07:42"},
+                         {"what": "Opened the gateway PR", "when": "2026-12-03T10:15"}]}
+    unsure = {"name": "Al", "known": False, "similar": ["Al Brandt", "Al Okafor"],
+              "similar_kinds": {"Al Brandt": "person", "Al Okafor": "project"}}
+    C = ask.CONTRACTS
+    return {
+        "entry": C["entry"].fill([("who_is", atlas)]),
+        "person": C["person"].fill([("tasks", {"tasks": rows}), ("who_is", mira)]),
+        "table": C["table"].fill([("tasks", {"tasks": rows})]),
+        "changes": C["table"].fill([("changes", {"changes": changes})]),
+        "chart": C["chart"].fill([("changes", {"changes": changes})]),
+        "timeline": C["timeline"].fill([("events", events)]),
+        "diff": C["diff"].fill([("who_is", mira)]),
+        "group": C["group"].fill([("tasks", {"tasks": rows})]),
+        "progress": C["progress"].fill([("tasks", {"tasks": rows})]),
+        "choice": C["choice"].fill([("who_is", unsure)]),
+        "none": C["none"].fill([("find", {"beliefs": [], "tasks": [], "events": []}),
+                                ("who_is", {"known": False, "similar": ["Mira"]})]),
+        "sources": ask._sources([("tasks", {"tasks": rows}), ("who_is", mira)], "Mira took over the shop; book the venue."),
+    }
+
+
+def test_ui_fixture_matches_the_contracts():
+    import os
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "ui" / "src" / "ask" / "fixtures.json"
+    want = _ui_fixture()
+    if os.environ.get("KEN_UI_FIXTURE") == "write":
+        path.write_text(json.dumps(want, indent=1, ensure_ascii=False) + "\n")
+    if not path.exists():
+        pytest.skip("no ui/ checkout")
+    assert json.loads(path.read_text()) == want, "the UI's Ask fixture drifted: KEN_UI_FIXTURE=write pytest -k ui_fixture"

@@ -1,7 +1,8 @@
 // The composer: one pill with a round Send inside. Enter sends, Shift+Enter adds a line. The box grows
 // upward to 8 lines, then scrolls inside; it hangs from a 0 px sticky dock, so the messages keep their
-// place. While a turn works, Send is Stop; you can type the next question meanwhile.
-import { useEffect, useLayoutEffect, useRef } from "react";
+// place. While a turn works, Send is Stop; you can type the next question meanwhile. The words live here,
+// so a key draws the box only, never the thread.
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Glyph } from "./elements";
 
 const LINE = 24;
@@ -18,18 +19,20 @@ function grow(t: HTMLTextAreaElement) {
 }
 
 export function Composer(p: {
-  value: string;
-  onChange: (v: string) => void;
-  onSend: () => void;
+  prefill: string; // the box's words until you type (?about=)
+  onSend: (text: string) => Promise<boolean>; // false: not sent, so your words come back
   onStop: () => void;
   working: boolean; // a turn works: Send is Stop
+  canSend: boolean;
   canStop: boolean;
   placeholder: string;
 }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const value = draft ?? p.prefill;
   const ta = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     if (ta.current) grow(ta.current);
-  }, [p.value]);
+  }, [value]);
   useEffect(() => {
     const t = ta.current;
     if (!t) return;
@@ -40,22 +43,30 @@ export function Composer(p: {
     if (window.matchMedia?.("(pointer: fine)").matches) t.focus({ preventScroll: true });   // not on a phone: no keyboard pops up
     return () => window.removeEventListener("resize", again);
   }, []);
+  const send = () => {
+    const text = value;
+    if (p.working || !p.canSend || !text.trim()) return;
+    setDraft("");
+    void p.onSend(text).then((ok) => {
+      if (!ok) setDraft((d) => d || text);   // not sent: your own words come back, unless you typed new ones
+    });
+  };
   return (
-    <form className="dock" onSubmit={(e) => { e.preventDefault(); if (!p.working) p.onSend(); }}>
+    <form className="dock" onSubmit={(e) => { e.preventDefault(); send(); }}>
       <div className="cbox">
-        <textarea ref={ta} rows={1} autoComplete="off" value={p.value} aria-label={p.placeholder} placeholder={p.placeholder}
-          onChange={(e) => p.onChange(e.target.value)}
+        <textarea ref={ta} rows={1} autoComplete="off" value={value} aria-label={p.placeholder} placeholder={p.placeholder}
+          onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
-            if (!p.working) p.onSend();
+            send();
           }} />
         {p.working ? (
           <button type="button" className="sendb" aria-label="Stop" disabled={!p.canStop} onClick={p.onStop}>
             <span className="sq" />
           </button>
         ) : (
-          <button type="submit" className="sendb" aria-label="Send" disabled={!p.value.trim()}>
+          <button type="submit" className="sendb" aria-label="Send" disabled={!value.trim() || !p.canSend}>
             <Glyph name="send" />
           </button>
         )}

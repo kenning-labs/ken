@@ -1,0 +1,263 @@
+{
+ "entry": {
+  "kind": "project",
+  "name": "atlas",
+  "note": "The Atlas launch.",
+  "links": [
+   {
+    "kind": "person",
+    "name": "Mira",
+    "rel": "member"
+   }
+  ],
+  "updated": "2026-12-01T10:00",
+  "by": "owner"
+ },
+ "person": {
+  "name": "Mira",
+  "note": "Mira runs the print shop.",
+  "links": [
+   {
+    "kind": "project",
+    "name": "atlas",
+    "rel": "member"
+   }
+  ],
+  "commitments": [
+   {
+    "kind": "commitment",
+    "id": "t1",
+    "name": "Send the deck to Mira",
+    "deadline": "2026-12-02T17:00",
+    "lane": "overdue",
+    "status": "open",
+    "owner": "Mira",
+    "owner_type": "person",
+    "project": "atlas"
+   }
+  ]
+ },
+ "table": {
+  "of": "commitments",
+  "rows": [
+   {
+    "kind": "commitment",
+    "id": "t1",
+    "name": "Send the deck to Mira",
+    "deadline": "2026-12-02T17:00",
+    "lane": "overdue",
+    "status": "open",
+    "owner": "Mira",
+    "owner_type": "person",
+    "project": "atlas"
+   },
+   {
+    "kind": "commitment",
+    "id": "t2",
+    "name": "Book the venue",
+    "deadline": "2026-12-04",
+    "lane": "this week",
+    "status": "open",
+    "owner": null,
+    "owner_type": null,
+    "project": "atlas"
+   },
+   {
+    "kind": "commitment",
+    "id": "t3",
+    "name": "Draft the agenda",
+    "deadline": null,
+    "lane": "someday",
+    "status": "done",
+    "owner": "writer",
+    "owner_type": "agent",
+    "project": "atlas"
+   }
+  ]
+ },
+ "changes": {
+  "of": "changes",
+  "rows": [
+   {
+    "kind": "projects",
+    "name": "atlas",
+    "change": "updated",
+    "who": "writer",
+    "by": "agent",
+    "at": "2026-12-01T09:00"
+   },
+   {
+    "kind": "projects",
+    "name": "atlas",
+    "change": "updated",
+    "who": "writer",
+    "by": "agent",
+    "at": "2026-12-02T09:00"
+   },
+   {
+    "kind": "projects",
+    "name": "atlas",
+    "change": "updated",
+    "who": "writer",
+    "by": "agent",
+    "at": "2026-12-03T09:00"
+   },
+   {
+    "kind": "tasks",
+    "name": "Book the venue",
+    "change": "created",
+    "who": "owner",
+    "by": "owner",
+    "at": "2026-12-03T11:00",
+    "id": "t2"
+   }
+  ]
+ },
+ "chart": {
+  "unit": "changes",
+  "points": [
+   {
+    "day": "2026-12-01",
+    "n": 1
+   },
+   {
+    "day": "2026-12-02",
+    "n": 1
+   },
+   {
+    "day": "2026-12-03",
+    "n": 2
+   }
+  ]
+ },
+ "timeline": {
+  "events": [
+   {
+    "what": "Drafted three posts",
+    "when": "2026-12-03T07:42"
+   },
+   {
+    "what": "Opened the gateway PR",
+    "when": "2026-12-03T10:15"
+   }
+  ]
+ },
+ "diff": {
+  "kind": "person",
+  "name": "Mira",
+  "field": "note",
+  "was": "Mira prints.",
+  "now": "Mira runs the print shop.",
+  "who": "owner",
+  "by": "owner",
+  "when": "2026-12-01T10:00",
+  "why": "she took over the shop"
+ },
+ "group": {
+  "by": "owner",
+  "groups": [
+   {
+    "key": "Mira",
+    "rows": [
+     {
+      "kind": "commitment",
+      "id": "t1",
+      "name": "Send the deck to Mira",
+      "deadline": "2026-12-02T17:00",
+      "lane": "overdue",
+      "status": "open",
+      "owner": "Mira",
+      "owner_type": "person",
+      "project": "atlas"
+     }
+    ]
+   },
+   {
+    "key": null,
+    "rows": [
+     {
+      "kind": "commitment",
+      "id": "t2",
+      "name": "Book the venue",
+      "deadline": "2026-12-04",
+      "lane": "this week",
+      "status": "open",
+      "owner": null,
+      "owner_type": null,
+      "project": "atlas"
+     }
+    ]
+   },
+   {
+    "key": "writer",
+    "rows": [
+     {
+      "kind": "commitment",
+      "id": "t3",
+      "name": "Draft the agenda",
+      "deadline": null,
+      "lane": "someday",
+      "status": "done",
+      "owner": "writer",
+      "owner_type": "agent",
+      "project": "atlas"
+     }
+    ]
+   }
+  ]
+ },
+ "progress": {
+  "project": {
+   "kind": "project",
+   "name": "atlas"
+  },
+  "done": 1,
+  "open": 2,
+  "overdue": 1,
+  "next": {
+   "kind": "commitment",
+   "id": "t1",
+   "name": "Send the deck to Mira",
+   "deadline": "2026-12-02T17:00",
+   "lane": "overdue",
+   "status": "open",
+   "owner": "Mira",
+   "owner_type": "person",
+   "project": "atlas"
+  }
+ },
+ "choice": {
+  "options": [
+   {
+    "kind": "person",
+    "name": "Al Brandt"
+   },
+   {
+    "kind": "project",
+    "name": "Al Okafor"
+   }
+  ]
+ },
+ "none": {
+  "searched": [
+   "find",
+   "who_is"
+  ],
+  "closest": [
+   {
+    "name": "Mira"
+   }
+  ]
+ },
+ "sources": [
+  {
+   "kind": "commitment",
+   "id": "t2",
+   "name": "Book the venue"
+  },
+  {
+   "kind": "person",
+   "name": "Mira"
+  }
+ ]
+}

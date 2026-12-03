@@ -73,7 +73,13 @@
   Retry. Each message type that the engine fills has its own element; text is the fallback. Entity
   names open a peek, never another page. Thumbs show on the last answer, on hover and on focus.
   `/ask?card=<id>` pins the card on top; its answers call `decide`, not the chat loop.
-  `/ask?about=<id>` opens a new thread with a question in the box and sends nothing.
+  `/ask?about=<key>` opens a new thread with a question about that record in the box and sends
+  nothing; it takes a record key only (`people.mira_okafor`), never free text.
+- Ask answers name less and say it plainly. `sources` keeps only what the answer or its element
+  names. A step and a write receipt use plain words ("Reading your commitments", "Added a
+  commitment"); `said` keeps the tool's words for the model. Stop says "You stopped Ken." A choice
+  option has its kind, and a commitment row its `owner_type`. `who_is` on an unknown name adds
+  `similar_kinds` (each near name's kind).
 - `pending` gives more fields on each card: `who`, the principal whose write raised it (as in
   `changes()`; `ken` is Ken itself), `current`, the value in the ledger that a yes would change
   (null for a new record; for a `retire:` or `links:` card, the record it names), and

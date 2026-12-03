@@ -797,9 +797,11 @@ async def who_is(name: str, kind: str = "") -> str:
         hits = hits or [e for e in everything if e.kind.split(".", 1)[0] == ns and named(e)]
     if not hits:
         parts = {w for w in name.lower().split() if len(w) > 2}
-        similar = sorted({e.subject if e.subject not in ("", "you") else _title(e)
-                          for e in entities if parts & set(_title(e).lower().split())})[:5]
+        near = {e.subject if e.subject not in ("", "you") else _title(e): _noun(e.kind.split(".", 1)[0])
+                for e in entities if parts & set(_title(e).lower().split())}
+        similar = sorted(near)[:5]
         return json.dumps({"name": name, "known": False, "similar": similar,
+                           "similar_kinds": {n: near[n] for n in similar},
                            "find_out": ["their Slack profile and your recent threads with them",
                                         "their GitHub profile and recent PRs", "your calendar for meetings"],
                            "then": "tell('<who they are, one or two sentences>', source='<where you looked>')"})

@@ -4,6 +4,7 @@
 import { createContext, type CSSProperties, type ReactNode, useContext } from "react";
 import { Face, Icon, type IconName } from "../parts";
 import { actorOf } from "../home/model";
+import { ownerActor } from "../ledger/data";
 import { dayLabel, hm, parseLocal, shortDate } from "../time";
 import type { ChangeRow, Ref, Row } from "./client";
 
@@ -81,8 +82,6 @@ const when = (at: string | null | undefined, now: number) => {
   const m = parseLocal(at);
   return dayLabel(m, now) === "Today" ? hm(m) : shortDate(m);
 };
-const ownerFace = (owner: string | null) =>
-  owner ? { key: `owner:${owner}`, kind: "unknown" as const, name: owner } : { key: "you", kind: "you" as const, name: "You" };
 
 // ── names that open the peek ──
 export function Pk({ r, label }: { r: Ref; label?: string }) {
@@ -143,7 +142,7 @@ interface TimelineData { events: { what: string; when: string | null; who?: stri
 interface DiffData { kind: string; name: string; field: string; was: string; now: string | null; who?: string | null; when?: string | null; why?: string | null }
 interface GroupData { by: "owner" | "project" | "lane"; groups: { key: string | null; rows: Row[] }[] }
 interface ProgressData { project: Ref; done: number; open: number; overdue: number; next: Row | null }
-export interface ChoiceData { options: { name: string }[] }
+export interface ChoiceData { options: { name: string; kind?: string | null; owner?: string | null; owner_type?: "person" | "agent" | null; deadline?: string | null }[] }
 interface NoneData { searched: string[]; closest: { name: string }[] }
 
 function Entry({ d }: { d: EntryData }) {
@@ -227,7 +226,7 @@ function Table({ d }: { d: TableData }) {
               <tr key={r.id ?? i}>
                 <td><Pk r={r} /></td>
                 <td className={dd.late ? "dim late" : "dim"}>{dd.text}</td>
-                <td className="rd"><span className="who"><Face actor={ownerFace(r.owner)} size={20} /><span>{r.owner ?? "You"}</span></span></td>
+                <td className="rd"><span className="who"><Face actor={ownerActor(r)} size={20} /><span>{r.owner ?? "You"}</span></span></td>
               </tr>
             );
           })}
@@ -318,7 +317,7 @@ function Group({ d }: { d: GroupData }) {
       <div className="card own">
         {d.groups.slice(0, 4).map((g) => (
           <div className="og" key={g.key ?? ""}>
-            {d.by === "owner" ? <Face actor={ownerFace(g.key)} size={28} />
+            {d.by === "owner" ? <Face actor={ownerActor({ owner: g.key, owner_type: g.rows[0]?.owner_type })} size={28} />
               : <span className="dk"><Icon name={d.by === "project" ? "project" : "commitment"} /></span>}
             <b>{name(g.key)} <span className="n">{g.rows.length}</span></b>
             <ul>
@@ -369,12 +368,21 @@ function Progress({ d }: { d: ProgressData }) {
 }
 
 function Choice({ d, picked, busy, onPick }: { d: ChoiceData; picked?: string; busy: boolean; onPick: (name: string) => void }) {
+  const { now } = useContext(PeekCtx);
   return (
     <div className="clar" role="group" aria-label="Which one?">
       {d.options.map((o) => (
         <button key={o.name} type="button" className="opt" aria-pressed={picked === o.name}
           disabled={busy || (!!picked && picked !== o.name)} onClick={() => !picked && onPick(o.name)}>
-          <span className="x"><b>{o.name}</b></span>
+          <Icon name={kindOf(o.kind)[1]} />
+          <span className="x">
+            <b>{o.name}</b>
+            <small>
+              {o.owner !== undefined || o.deadline !== undefined
+                ? <><Face actor={ownerActor({ owner: o.owner ?? null, owner_type: o.owner_type })} size={16} />{o.owner ?? "You"} · {o.deadline ? when(o.deadline, now) : "no deadline"}</>
+                : kindOf(o.kind)[0]}
+            </small>
+          </span>
         </button>
       ))}
     </div>

@@ -4,13 +4,13 @@
 //   /ask              the thread "chat"
 //   /ask?thread=<key> another thread
 //   /ask?card=<id>    a thread about one card, the card pinned on top (Home's "Discuss in Ask")
-//   /ask?about=<id>   a new thread, the box filled with a question about that entry; nothing is sent
+//   /ask?about=<key>  a new thread, the box filled with a question about that record; nothing is sent
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Unauthorized, api } from "../api";
+import { Unauthorized } from "../api";
 import { CardHead, useThreadCard } from "../ask/CardHead";
-import { POLL, type Turn, turns } from "../ask/client";
+import { HttpError, POLL, type Turn, turns } from "../ask/client";
 import { Composer } from "../ask/Composer";
 import { Glyph, PeekCtx, type View } from "../ask/elements";
 import { PeekBody, peekHead } from "../ask/PeekBody";
@@ -18,10 +18,12 @@ import { TurnView } from "../ask/Turn";
 import "../ask/ask.css";
 import { Context } from "../home/NeedsYou";
 import { KEN } from "../home/model";
-import { Face, Peek, State, toast } from "../parts";
+import { Boundary, Face, Peek, State, toast } from "../parts";
 
 const HINT = "Ken answers from your ledger: commitments, people, decisions, rules.";
 const key = (thread: string) => ["turns", thread];
+// a record's key as the engine writes it: its kind, a dot, a short key. Never free text from a URL.
+const RECORD = /^[a-z]{2,32}\.[a-z0-9_-]{1,64}$/;
 
 function put(qc: QueryClient, thread: string, t: Turn) {
   qc.setQueryData<Turn[]>(key(thread), (old = []) =>
@@ -33,21 +35,11 @@ const failed = (e: unknown) => {
   return e instanceof Error ? e.message : String(e);
 };
 
-/** The name of the entry `?about=` names: a record's key ("people.mira_okafor"), else a commitment id. */
-function useAbout(about: string): string | null {
-  const dot = about.indexOf(".");
-  const task = useQuery({ queryKey: ["context", about], queryFn: () => api.context(about), enabled: !!about && dot < 0 });
-  if (!about) return null;
-  if (dot > 0) return about.slice(dot + 1).replace(/_/g, " ");
-  if (task.isPending) return null;
-  return task.data?.task?.text ?? about;
-}
-
 export function Ask() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const card = params.get("card") ?? "";
-  const about = params.get("about") ?? "";
+  const about = RECORD.test(params.get("about") ?? "") ? params.get("about")! : "";
   const [now] = useState(() => Date.now());
   const [fresh] = useState(() => `t${Date.now().toString(36)}`);
   const thread = card ? `card:${card}` : about ? fresh : params.get("thread") || "chat";
@@ -58,31 +50,40 @@ export function Ask() {
   const items = list.data ?? [];
   const loading = list.isPending && !about;   // a new ?about= thread has nothing to load
   const tc = useThreadCard(card);
+  const prefill = about ? `What do you know about ${about.slice(about.indexOf(".") + 1).replace(/[_-]/g, " ")}?` : "";
 
-  const aboutName = useAbout(about);
-  const [draft, setDraft] = useState<string | null>(null); // null: the box still holds the ?about= question
-  const value = draft ?? (aboutName ? `What do you know about ${aboutName}?` : "");
-  const [sending, setSending] = useState<string | null>(null);
+  // the words on their way, per thread: a switch of threads during the POST leaves the other thread free
+  const [sending, setSending] = useState<Record<string, string>>({});
+  const pending = sending[thread];
   const [stopping, setStopping] = useState(false);
   const working = items.find((t) => t.status === "working");
-  const busy = !!sending || !!working;
+  // the list must be in first: a send before it would be overwritten by it, then refused (409)
+  const busy = !!pending || !!working || loading;
+  const first = !card && !loading && !items.length && !pending;
 
-  const send = (text: string) => {
+  const send = useCallback((text: string): Promise<boolean> => {
     const t = text.trim();
-    if (!t || busy) return;
-    setSending(t);
-    setDraft("");
-    turns.start(t, thread, card || undefined).then(
+    if (!t || busy) return Promise.resolve(false);
+    const th = thread;
+    setSending((s) => ({ ...s, [th]: t }));
+    return turns.start(t, th, card || undefined).then(
       (turn) => {
-        put(qc, thread, turn);
-        if (about) setParams({ thread }, { replace: true });   // a reload finds this thread again
+        put(qc, th, turn);
+        if (about) setParams({ thread: th }, { replace: true });   // a reload finds this thread again
+        return true;
       },
       (e: unknown) => {
-        setDraft((d) => d || text);   // your words stay in the box
+        // another tab works in this thread: read it, so its turn shows
+        if (e instanceof HttpError && e.status === 409) void qc.invalidateQueries({ queryKey: key(th) });
         toast(`Not sent: ${failed(e)}`);
+        return false;
       },
-    ).finally(() => setSending(null));
-  };
+    ).finally(() => setSending((s) => {
+      const rest = { ...s };
+      delete rest[th];
+      return rest;
+    }));
+  }, [busy, thread, card, about, qc, setParams]);
 
   const stop = () => {
     if (!working || stopping) return;
@@ -91,13 +92,13 @@ export function Ask() {
       .finally(() => setStopping(false));
   };
 
-  const thumb = (t: Turn, v: Turn["thumb"]) => {
-    put(qc, thread, { ...t, thumb: v });
+  const thumb = useCallback((t: Turn, v: Turn["thumb"]) => {
+    put(qc, t.thread, { ...t, thumb: v });
     turns.thumb(t.turn_id, v).catch((e: unknown) => {
-      put(qc, thread, t);
+      put(qc, t.thread, t);
       toast(`Thumb not saved: ${failed(e)}`);
     });
-  };
+  }, [qc]);
 
   // read the working turn until it ends: soon, then less often; not while the tab is hidden
   const wid = working?.turn_id;
@@ -144,78 +145,89 @@ export function Ask() {
     };
   }, [wid, thread, qc]);
 
-  // follow the newest message: always after you send, else only when you are at the bottom already
+  // follow the newest message: always after you send; else when the thread grows (an answer, the card's
+  // context loading) while you are at the bottom. The thread's padding keeps the newest above the box.
   const end = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  const toEnd = () => end.current?.scrollIntoView?.({ block: "end" });
   useEffect(() => {
-    const onScroll = () => (atEnd.current = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 160);
+    // only your own scroll up lets go of the end: content that grows above or below moves nothing here
+    let lastY = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      if (y < lastY - 2) atEnd.current = false;
+      else if (window.innerHeight + y >= document.documentElement.scrollHeight - 160) atEnd.current = true;
+      lastY = y;
+    };
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
-  const lastT = items.at(-1);
-  const count = items.length + (sending ? 1 : 0);
+    const el = body.current;
+    const grew = typeof ResizeObserver === "undefined" || !el ? null : new ResizeObserver(() => atEnd.current && toEnd());
+    if (el) grew?.observe(el);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      grew?.disconnect();
+    };
+  }, [first]);
+  const count = items.length + (pending ? 1 : 0);
   const seen = useRef(0);
   useLayoutEffect(() => {
-    const grew = count > seen.current;
+    if (count > seen.current) {
+      atEnd.current = true;
+      toEnd();
+    }
     seen.current = count;
-    if (grew || atEnd.current) end.current?.scrollIntoView?.({ block: "end" });
-  }, [count, lastT?.status, lastT?.steps.length]);
+  }, [count]);
 
   const [stack, setStack] = useState<View[]>([]);
   const top = stack.at(-1);
+  // stable, so a poll or a key does not draw every name in the thread again
+  const peek = useMemo(() => ({ open: (v: View) => setStack([v]), now }), [now]);
+  const inPeek = useMemo(() => ({ open: (v: View) => setStack((s) => [...s, v]), now }), [now]);
   const [kicker, title] = top ? peekHead(top) : ["", ""];
 
-  const first = !card && !loading && !items.length && !sending;
-  const composer = (
-    <Composer value={value} onChange={setDraft} onSend={() => send(value)} onStop={stop} working={busy}
-      canStop={!!working && !stopping} placeholder={card ? "Ask about this card" : "Ask about your ledger"} />
-  );
   return (
-    <PeekCtx.Provider value={{ open: (v) => setStack([v]), now }}>
+    <PeekCtx.Provider value={peek}>
       <div className={first ? "askp first" : "askp"}>
         <h1>Ask</h1>
-        {first ? (
-          <>
-            <p className="hint">{HINT}</p>
-            {composer}
-          </>
-        ) : (
-          <>
-            {card && <CardHead t={tc} now={now} />}
-            <div className="thread">
-              {tc.card && (
-                <div className="mkn">
-                  <Face actor={KEN} size={32} />
-                  <div className="mb">
-                    <p className="lead">This is what the ledger holds on this card.</p>
-                    <div className="card ctxm"><Context card={tc.card} now={now} /></div>
-                  </div>
+        {first && <p className="hint">{HINT}</p>}
+        {!first && card && <CardHead t={tc} now={now} />}
+        {!first && (
+          <div className="thread" ref={body}>
+            {tc.card && (
+              <div className="mkn">
+                <Face actor={KEN} size={32} />
+                <div className="mb">
+                  <p className="lead">This is what the ledger holds on this card.</p>
+                  <div className="card ctxm"><Boundary><Context card={tc.card} now={now} bare /></Boundary></div>
                 </div>
-              )}
-              {loading ? <State>Loading the conversation…</State>
-                : list.isError ? <State retry={() => void list.refetch()}>Could not load the conversation.</State>
-                : items.map((t, i) => (
-                  <TurnView key={t.turn_id} turn={t} last={i === items.length - 1 && !sending} next={items[i + 1]}
-                    busy={busy} onSend={send} onThumb={thumb} />
-                ))}
-              {sending && (
-                <div className="thx">
-                  <div className="mu sending">{sending}</div>
-                  <span className="mst">Sending</span>
-                </div>
-              )}
-            </div>
-            <div ref={end} />
-            {composer}
-          </>
+              </div>
+            )}
+            {loading ? <State>Loading the conversation…</State>
+              : list.isError ? <State retry={() => void list.refetch()}>Could not load the conversation.</State>
+              : items.map((t, i) => (
+                <TurnView key={t.turn_id} turn={t} last={i === items.length - 1 && !pending} next={items[i + 1]}
+                  busy={busy} onSend={send} onThumb={thumb} />
+              ))}
+            {pending && (
+              <div className="thx">
+                <div className="mu sending">{pending}</div>
+                <span className="mst">Sending</span>
+              </div>
+            )}
+          </div>
         )}
+        {!first && <div ref={end} />}
+        {/* one place in the tree in both layouts, so the box keeps your words when the thread starts */}
+        <Composer prefill={prefill} onSend={send} onStop={stop} working={!!working} canSend={!busy}
+          canStop={!!working && !stopping} placeholder={card ? "Ask about this card" : "Ask about your ledger"} />
       </div>
       <Peek open={!!top} onOpenChange={(o) => !o && setStack([])} title={title}
         kicker={<>{stack.length > 1 && (
           <button type="button" className="lnk in" onClick={() => setStack((s) => s.slice(0, -1))}><Glyph name="back" />Back</button>
         )}{stack.length > 1 && " · "}{kicker}</>}>
-        <PeekCtx.Provider value={{ open: (v) => setStack((s) => [...s, v]), now }}>
-          {top && <PeekBody key={stack.length} view={top} />}
+        <PeekCtx.Provider value={inPeek}>
+          {top && <Boundary key={stack.length}><PeekBody view={top} /></Boundary>}
         </PeekCtx.Provider>
       </Peek>
     </PeekCtx.Provider>

@@ -927,7 +927,7 @@ def test_every_tool_says_what_it_does_to_the_users_data():
         assert hints["openWorldHint"] is False, name
     reads = {n for n, (_, does) in mcp_server.TOOL_LABELS.items() if does == "read"}
     assert reads == {"tasks", "events", "get_context", "who_is", "world", "find", "chat_history", "pending", "inbox",
-                     "changes", "reads"}
+                     "changes", "reads", "cards", "card"}
     assert {n for n, (_, does) in mcp_server.TOOL_LABELS.items() if does == "remove"} == {"discard_task", "forget"}
 
 

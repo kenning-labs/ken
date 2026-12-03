@@ -61,13 +61,19 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
    because nothing in Ken performs it. A `hydrate` batch skips the judge and raises one card for
    all its items. Every answer is kept as a `card_outcome` audit row; `events(answers=true)`
    reads them, and an agent sees only the answers to its own cards.
+6. **Who.** Each write belongs to the principal that sent its action; a write that an approved card
+   applies belongs to the principal that raised the card, and names the card. The audit rows and
+   each record's changelog keep both. `changes(since)` lists what changed (records, commitments,
+   events, card answers) and who changed it; `who_is` returns a record's changelog as `history`.
 
 ## Commitments
 
 A commitment has two times: `deadline` (by when; only a deadline can be overdue) and a slot (when the
 owner works on it; `schedule_task`). A slot the owner set by hand is held from agents. A commitment has
-an `owner` (empty = the owner of the world) and may wait on other commitments (`link_tasks`; cycles are
-refused). Every direct write takes an optional `at`; a write older than the record's last change
+an `owner` (empty = the owner of the world): a person (`people.<slug>`, or a name as given) or an agent
+(`principal:<id>`; `assign_task(owner="coder")` stores it when no person has that name). `tasks(owner=…)`
+filters by it, and each row says `owner_type` (person or agent). A commitment may wait on other
+commitments (`link_tasks`; cycles are refused). Every direct write takes an optional `at`; a write older than the record's last change
 returns `stale` and changes nothing.
 
 Reads put each open commitment in a **deadline lane**: `overdue` (past), `today`, `this week` (within
@@ -110,8 +116,8 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
 - **Plain HTTP,** for a client with no MCP (a phone Shortcut, a script), with the same tokens:
   `POST /` (text in, Ken's reply out), `GET /today` (the deadline lanes), `GET /pending` (the open
   cards). The owner's token alone also reaches `GET|POST /tokens`, `DELETE /tokens/<name>` (the
-  callers and their tokens, as `ken token`) and `POST /secret-check` (the secret filter, for a chat
-  outside the engine). They are not MCP tools: every OAuth app acts as the owner.
+  callers and their tokens, as `ken token`, with each token's `last_used_at`) and `POST /secret-check`
+  (the secret filter, for a chat outside the engine). They are not MCP tools: every OAuth app acts as the owner.
 - **Terminal:** `ken cards`, `ken decide`, `ken push` (the open cards to `push.url`),
   `ken status`, `ken activity`.
 

@@ -269,7 +269,9 @@ screens come in the next releases.
 - **No token set** (Ken on localhost only): the UI opens with no login, as every local caller is you.
 - **A token set:** the UI asks for the owner's token (`http.token`) once. Ken then sets a session
   cookie (HttpOnly, SameSite=Strict, Secure on HTTPS) for 7 days. Ken keeps sessions in memory, so a
-  restart logs you out. An agent token cannot log in. Each IP address gets 5 login tries a minute.
+  restart logs you out. An agent token cannot log in. With only tokens from `ken token add`, set
+  `http.token` to use the UI. Use a long random token, as you may type it:
+  `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
 The UI reads and writes through the same MCP tools as your agents. A release package holds the
 built UI, so you do not need Node. In a git checkout, build it once:

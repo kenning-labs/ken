@@ -113,10 +113,11 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
   callers and their tokens, as `ken token`) and `POST /secret-check` (the secret filter, for a chat
   outside the engine). They are not MCP tools: every OAuth app acts as the owner.
 - **The web UI** (`ui/`, React, built into `ken/web/` and shipped in the wheel): `ken-mcp --http`
-  serves its files at every GET path that is not an engine route, to anyone, as they hold no data.
-  The UI calls the MCP tools over `POST /mcp`. With a token set, the owner logs in once with the
-  owner's token (`POST /login`) and gets a session cookie. The gate takes that cookie as the owner
-  only with the header `X-Ken-UI: 1`, which a page on another site cannot send.
+  serves its files at `/` and at every GET path that no route has (the router's default), to anyone,
+  as they hold no data. The UI calls the MCP tools over `POST /mcp`. With a token set, the owner
+  logs in once with `http.token` (`POST /login`) and gets a session cookie. The gate takes that
+  cookie as the owner only with the header `X-Ken-UI: 1`, which a page on another site cannot send.
+  With no token at all, the gate answers only loopback Host names and no cross-site page.
 - **Terminal:** `ken cards`, `ken decide`, `ken push` (the open cards to `push.url`),
   `ken status`, `ken activity`.
 

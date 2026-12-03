@@ -5,19 +5,25 @@
 - The web UI foundation. `ken-mcp --http` serves a React app (in `ui/`, built with Vite into
   `engine/src/ken/web/`) at `/`: a sidebar (Home, Ask, Ledger, Analytics, Agents, Settings) and
   a Home page with the open cards (`pending`) and today's commitments (`tasks`). The other screens
-  are placeholders. The UI calls the MCP tools over `POST /mcp`, as agents do. A GET of any path
-  that is not an engine route gets the app's files (hashed assets cached for a year, `index.html`
-  never cached) or `index.html`; a missing file and a path under an engine route answer 404. The
-  wheel ships the build; a checkout with no build answers 503 with the build command. Node is only
-  for a change to the UI.
-- Owner login for the web UI. `POST /login` `{token}` takes the owner's token only (`http.token`, or
-  a stored token of the owner principal) and sets a session cookie (`ken_session`: HttpOnly,
-  SameSite=Strict, Secure on HTTPS, 7 days). Sessions live in memory and end on restart.
-  `POST /logout` ends the session. The gate takes the cookie as the owner only when the request
-  also has the header `X-Ken-UI: 1`, so a page on another site cannot use it. Each client IP gets 5
-  login tries a minute, then 429. The UI's files and `/login` need no token, as they hold no data.
-  A tokenless loopback engine needs no login, as before. GET of a path under no engine route,
-  which answered 404 or 405, now gets the app.
+  are placeholders. The UI calls the MCP tools over `POST /mcp`, as agents do. `GET /` and a GET of
+  a path that no route has get the app's files (hashed assets cached for a year, `index.html` never
+  cached) or `index.html`; a missing file, a path under an engine route and `/.well-known/` answer
+  404 as before. The 405 and the trailing-slash 307 answers do not change. The wheel ships the
+  build; a checkout with no build answers 503 with the build command. Node is only for a change to
+  the UI.
+- Owner login for the web UI. `POST /login` `{token}` takes `http.token` only and sets a session
+  cookie (`ken_session`: HttpOnly, SameSite=Strict, Secure on HTTPS, 7 days). Sessions live in
+  memory and end on restart. `POST /logout` ends the session. The gate takes the cookie as the
+  owner only when the request also has the header `X-Ken-UI: 1`, so a page on another site cannot
+  use it. The UI's files and `/login` need no token, as they hold no data. With no `http.token`,
+  `/login` answers "Set http.token in ~/.ken/config.yaml to use the web UI." A tokenless loopback
+  engine needs no login, as before.
+- `ken-mcp --http` warns at start when `http.token` is shorter than 32 characters, and gives the
+  command for a long one: `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+- A tokenless engine answers only its own machine. It refuses (403) a request with
+  `Sec-Fetch-Site: cross-site` (a page on another site) and a Host that is not 127.0.0.1,
+  localhost or [::1] (a DNS-rebinding page). An engine with a token does not change: a tunnel or
+  a gateway sends other Host values.
 
 - Name twins match on the words of a name, not on one shared word. "Ken GTM" is no longer "the
   same name" as "Ken": `remember` raises a plain save card, not an identity card, `hydrate` keeps

@@ -63,8 +63,27 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
    reads them, and an agent sees only the answers to its own cards.
 6. **Who.** Each write belongs to the principal that sent its action; a write that an approved card
    applies belongs to the principal that raised the card, and names the card. The audit rows and
-   each record's changelog keep both. `changes(since)` lists what changed (records, commitments,
-   events, card answers) and who changed it; `who_is` returns a record's changelog as `history`.
+   the changes table keep both. `changes(since)` lists what changed (records, commitments,
+   events, links, card answers) and who changed it; `who_is` returns a record's rows as `history`.
+
+## The changes table
+
+Each committed write to `tasks`, `events`, `structured`, `links` or `task_deps` appends one row to
+`changes`, in the same transaction as the write (`store._changed`). A row holds the record (its id;
+a link or a dependency: its key as JSON), `op` (created, updated, deleted), `diff` (`{field: [was,
+now]}`, only the fields that changed, as stored), `principal`, `card`, the write's `provenance` and
+`evidence` (the gate sets them in `db.WHY`), a `note` for a record's save, and `at`. The fields of
+each table are `db.FIELDS`; the times Ken keeps for itself are not in them, and a write that
+changes none of them leaves no row.
+
+The current state is the projection of the table: fold each record's rows in order. A test checks
+this after every kind of write. The table is append-only with one exception: a forget blanks the
+forgotten record's `diff` and `evidence` (and those of its links). Who, when and what stay. A
+record's history starts after its last forget.
+
+A database from before the table gets its rows once, at the first start (`db._backfill_changes`,
+kv `changes_backfilled`): each record's old changelog, the audit rows of commitments, events,
+dependencies and forgets, and the links as they are now. Who is unknown where Ken did not keep it.
 
 ## Commitments
 
@@ -196,7 +215,7 @@ flowchart LR
 | `consent/` | The gate (the only applier, and the cards) and the judge. |
 | `principals.py` | The callers (principals), their rights and stored tokens (sha256 only), and `allowed()`, the one authority check. |
 | `capabilities.py` | The live read and write handles (`ctx.memory`, `ctx.propose`), so `reconcile()` never imports the store or the gate. |
-| `memory/store.py`, `db.py` | The store and the schema. Records link in one `links` table with a closed set of relations; `get_context` follows one hop in both directions. |
+| `memory/store.py`, `db.py` | The store and the schema. Records link in one `links` table with a closed set of relations; `get_context` follows one hop in both directions. Every write appends its row to `changes`. |
 | `conversation/bus.py` | The `inbox` and `outbox` tables between the MCP server and the engine. |
 | `maintain.py`, `dream.py` | The maintainer and the Dreamer. |
 | `llm.py`, `decisions.py` | The model clients (OpenAI-compatible, or `claude -p`), the tiers (`fast`, `reasoning`), and OpenAI Decisions or TypeSafe Jev for the judge. |

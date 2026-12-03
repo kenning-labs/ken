@@ -1,0 +1,170 @@
+"""The changes table: one row per committed write, in the write's own transaction. The current state is
+a projection of it; an old database gets its history once."""
+import json
+
+from ken import db, mcp_server, principals
+from ken.contracts import Action, ActionKind, Provenance
+from ken.conversation import bus
+from ken.engine import Engine
+from ken.memory import store
+from ken.util import local_ms, new_id, now_ms
+
+OWNER = ("owner", "mcp:user")
+CODER = ("coder", "mcp:agent:coder")
+
+
+async def _setup(tmp_path):
+    db.configure(str(tmp_path / "ken.db"))
+    await db.init_db()
+    await principals.add("coder", ["read", "propose"])
+
+
+async def _send(who, tool: str = "", token: str = "", edited: str = "", **args) -> None:
+    kind = ActionKind.ACTION_RESPONSE if token else ActionKind.TOOL
+    await bus.append_action(Action(id=new_id(), conversation_id=bus.MAIN, kind=kind, channel=who[1], token=token,
+                                   text=edited if token else json.dumps({"tool": tool, "args": args}), at=now_ms(),
+                                   principal=who[0]))
+    await Engine().pump_inbox()
+
+
+async def _yes(edited: str = "") -> None:
+    for c in await mcp_server.pending_cards():
+        await _send(OWNER, token=f"approve:{c['card_id']}", edited=edited)
+
+
+async def _projection() -> dict:
+    """The ledger as the changes table tells it: each record's fields, folded in order."""
+    state: dict = {}
+    async with db.get_db() as c:
+        for r in await (await c.execute("SELECT tbl, record, op, diff FROM changes ORDER BY seq")).fetchall():
+            if r["op"] == "deleted":
+                state.pop((r["tbl"], r["record"]), None)
+                continue
+            row = state.setdefault((r["tbl"], r["record"]), {})
+            row.update({f: now for f, (_, now) in json.loads(r["diff"]).items()})
+    return {k: {f: v for f, v in row.items() if v is not None} for k, row in state.items()}
+
+
+async def _ledger() -> dict:
+    """The ledger tables as they are, in the same shape."""
+    keys = {"links": ("src", "rel", "dst"), "task_deps": ("task", "depends_on")}
+    out = {}
+    async with db.get_db() as c:
+        for tbl, fields in db.FIELDS.items():
+            for r in await (await c.execute(f"SELECT * FROM {tbl}")).fetchall():
+                key = json.dumps([r[k] for k in keys[tbl]]) if tbl in keys else r["id"]
+                out[(tbl, key)] = {f: r[f] for f in fields if r[f] is not None}
+    return out
+
+
+async def _rows(tbl: str, record: str) -> list[dict]:
+    async with db.get_db() as c:
+        cur = await c.execute("SELECT * FROM changes WHERE tbl=? AND record=? ORDER BY seq", (tbl, record))
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def test_every_write_lands_a_row_and_the_ledger_is_their_projection(tmp_path):
+    await _setup(tmp_path)
+    await _send(OWNER, "remember", kind="project", name="Docs Site", note="The public docs.")
+    await _yes()
+    await _send(OWNER, "remember", kind="person", name="Nora Quist", note="Nora runs the docs team.",
+                links=[{"kind": "project", "name": "Docs Site", "rel": "member"}])
+    await _yes()
+    await _send(OWNER, "add_task", text="ship the docs", project="Docs Site", owner="Nora Quist", deadline="2999-01-05")
+    await _send(OWNER, "add_task", text="write the intro")
+    await _send(OWNER, "add_task", text="old idea")
+    for remove in (False, True, False):
+        await _send(OWNER, "link_tasks", task="ship the docs", depends_on="write the intro", remove=remove)
+    await _send(OWNER, "reschedule_task", task="ship the docs", deadline="2999-02-01")
+    await _send(OWNER, "schedule_task", task="write the intro", start="2999-01-02T10:00", minutes=30)
+    await _send(OWNER, "assign_task", task="write the intro", owner="Ruth")
+    await _send(OWNER, "complete_task", task="write the intro")
+    await _send(OWNER, "discard_task", task="old idea", reason="no time")
+    await _send(OWNER, "log_event", text="met Nora about the docs")
+    await _send(CODER, "log_event", text="coder shipped the build")             # an agent's event: a card
+    await _yes()
+    await _send(CODER, "remember", kind="person", name="Omar Haddad", note="Omar prints the zines.")
+    await _yes(edited="Omar prints our zines.")                                 # the owner rewrote it
+    for note in ("Keep it short.", "Keep it shorter."):
+        await _send(OWNER, "remember", kind="preference", name="tone", note=note)
+    await _send(OWNER, "forget", kind="preference", name="tone")               # fast-track: gone at once
+    await _send(OWNER, "remember", kind="person", name="Nora Quist", note="Nora runs design now.")
+    await _yes()
+    await _send(CODER, "hydrate", items=[{"kind": "fact", "name": "office", "note": "The office is in Leeds."},
+                                         {"kind": "fact", "name": "printer", "note": "The printer is slow."}])
+    await _yes(edited=json.dumps({"printer": None}))                           # keep one, drop one
+    assert await store.all_links() and {(t.project, t.owner) for t in await store.open_tasks()} >= {
+        ("projects.docs_site", "people.nora_quist")}
+    await _send(OWNER, "forget", kind="person", name="Nora Quist")             # links and task owner follow
+    await _yes()
+    await _send(OWNER, "forget", kind="project", name="Docs Site")             # the task leaves the project
+    await _yes()
+
+    ledger = await _ledger()
+    assert {t for t, _ in ledger} == {"tasks", "events", "structured", "task_deps"}   # every link died with a record
+    assert await _projection() == ledger
+    (ship,) = [r for (t, _), r in ledger.items() if t == "tasks" and r["text"] == "ship the docs"]
+    assert ship["owner"] != "people.nora_quist" and "project" not in ship        # the cascade landed, and so did its rows
+    (omar,) = await _rows("structured", "people.omar_haddad")
+    assert (omar["principal"], omar["provenance"], omar["evidence"]) == ("owner", "user_stated", "[]")
+    async with db.get_db() as c:
+        (n,) = await (await c.execute("SELECT count(*) FROM changes WHERE principal IS NULL")).fetchone()
+    assert n == 0                                                               # every live row knows who
+
+
+async def test_a_write_that_rolls_back_leaves_no_row(tmp_path):
+    await _setup(tmp_path)
+    async with db.get_db() as c:
+        await store.add_task("ship it", Provenance.USER_STATED, conn=c)
+        await c.rollback()
+    assert await store.open_tasks() == [] and await _projection() == {}
+
+
+async def test_an_agent_card_write_keeps_who_the_card_and_the_evidence(tmp_path):
+    await _setup(tmp_path)
+    await _send(CODER, "add_task", text="draft the post")
+    (card,) = [c["card_id"] for c in await mcp_server.pending_cards()]
+    await _yes()
+    (task,) = await store.open_tasks()
+    (row,) = await _rows("tasks", task.id)
+    assert (row["op"], row["principal"], row["card"], row["provenance"]) == ("created", "coder", card, "user_instructed")
+    stored = json.loads(row["diff"])["evidence"][1]                             # a field as the table stores it
+    assert json.loads(row["evidence"]) == json.loads(stored) == [e.__dict__ for e in task.evidence]
+
+
+async def test_an_old_database_gets_its_history_once(tmp_path):
+    await _setup(tmp_path)
+    t = [local_ms("2026-11-20T10:00") + i * 60_000 for i in range(8)]
+    ev = '[{"ref": "slack:1", "source": "slack"}]'
+    log = [{"at": t[1], "by": "agent_inferred", "note": "proposed by kip", "who": "coder", "card": "c1"},
+           {"at": t[2], "by": "user_instructed", "note": "approved by you", "who": "owner", "prev": "Ruth v1"}]
+    old = [
+        (("INSERT INTO structured (id, kind, subject, content, evidence, confidence, provenance, changelog, updated_at) "
+          "VALUES ('people.ruth', 'people.ruth', 'Ruth', 'Ruth v2', ?, 0.8, 'user_instructed', ?, ?)"), (ev, json.dumps(log), t[2])),
+        (("INSERT INTO structured (id, kind, subject, content, provenance, updated_at) "
+          "VALUES ('projects.docs', 'projects.docs', '', 'The docs.', 'user_stated', ?)"), (t[0],)),
+        ("INSERT INTO links (src, dst, rel, evidence, at) VALUES ('people.ruth', 'projects.docs', 'member', '[]', ?)", (t[1],)),
+        (("INSERT INTO tasks (id, text, status, deadline, owner, completed_at, provenance, evidence, created_at) "
+          "VALUES ('t1', 'ship it', 'done', ?, 'people.ruth', ?, 'user_stated', '[]', ?)"), (t[7] * 2, t[5], t[0])),
+        (("INSERT INTO tasks (id, text, status, drop_reason, completed_at, provenance, created_at) "
+          "VALUES ('t2', 'old idea', 'dropped', 'no time', ?, 'user_stated', ?)"), (t[6], t[0])),
+        ("INSERT INTO tasks (id, text, status, provenance, created_at) VALUES ('t3', 'write intro', 'open', 'user_stated', ?)", (t[0],)),
+        ("INSERT INTO task_deps (task, depends_on, at) VALUES ('t1', 't3', ?)", (t[3],)),
+        ("INSERT INTO events (id, summary, at, provenance, evidence) VALUES ('e1', 'met Ruth', ?, 'user_stated', '[]')", (t[1],)),
+    ]
+    audit = [("task_added", "t1", "by kip: added", t[0], "owner"), ("rescheduled", "t1", f"by kip: {t[7] * 2}", t[3], "coder"),
+             ("linked", "t1", "by kip: depends on t3", t[3], "coder"), ("assigned", "t1", "by kip: people.ruth", t[4], "owner"),
+             ("completed", "t1", "by kip: marked done", t[5], "owner"), ("event_logged", "e1", "by kip: logged", t[1], "owner"),
+             ("forget_fast_track", "preferences.tone", "by kip: retired (fast-track)", t[6], "owner"),
+             ("complete_noop", "t3", "by kip: not open", t[6], "owner")]                # not a change
+    async with db.get_db() as c:
+        for sql, args in old:
+            await c.execute(sql, args)
+        for kind, ref, reason, at, who in audit:
+            await c.execute("INSERT INTO audit (id, kind, ref, reason, at, principal) VALUES (?,?,?,?,?,?)",
+                            (new_id(), kind, ref, reason, at, who))
+        await c.execute("DELETE FROM kv WHERE key='changes_backfilled'")              # a database from before it
+        await c.commit()
+    await db.init_db()
+    await db.init_db()                                                                # once only
+    assert await _projection() == await _ledger()

@@ -505,22 +505,27 @@ async def _unname_forgotten(conn) -> int:
 
 async def unname(c, kind: str) -> None:
     """A forgotten record leaves the changes table, up to its last forget: its own rows and its links' rows
-    lose their values (diff, evidence), and a commitment's row that holds its key (a project, an owner) holds
-    in its place what the commitment holds now (no project; the owner's name as given, store._unown). Who,
-    when and what stay. The one exception to append-only: a forget must forget."""
-    (last,) = await (await c.execute("SELECT max(seq) FROM changes WHERE tbl='structured' AND record=? AND op='deleted'",
-                                     (kind,))).fetchone()
-    if last is None:
+    lose their values (diff, evidence), and a commitment's row that holds its key holds in its place what the
+    forget left there: no project, and as owner the name as given that the forget wrote (store._unown), else
+    none. Who, when and what stay. The one exception to append-only: a forget must forget."""
+    forget = await (await c.execute("SELECT seq, at, principal FROM changes WHERE tbl='structured' AND record=? "
+                                    "AND op='deleted' ORDER BY seq DESC LIMIT 1", (kind,))).fetchone()
+    if forget is None:
         return
     await c.execute("UPDATE changes SET diff='{}', evidence=NULL WHERE seq <= ?2 AND ((tbl='structured' AND record=?1) OR "
-                    "(tbl='links' AND (json_extract(record, '$[0]')=?1 OR json_extract(record, '$[2]')=?1)))", (kind, last))
-    for r in await (await c.execute("SELECT ch.seq, ch.diff, t.project, t.owner FROM changes ch JOIN tasks t ON t.id=ch.record "
-                                    "WHERE ch.tbl='tasks' AND ch.seq <= ? AND instr(ch.diff, ?)",
-                                    (last, json.dumps(kind)))).fetchall():
-        held = {"project": r["project"], "owner": r["owner"]}
-        diff = {f: [held.get(f) if v == kind else v for v in pair] for f, pair in json.loads(r["diff"]).items()}
+                    "(tbl='links' AND (json_extract(record, '$[0]')=?1 OR json_extract(record, '$[2]')=?1)))",
+                    (kind, forget["seq"]))
+    rows = [(r["seq"], r["record"], json.loads(r["diff"]), r) for r in await (await c.execute(
+        "SELECT seq, record, diff, at, principal FROM changes WHERE tbl='tasks' AND seq <= ? AND instr(diff, ?) ORDER BY seq",
+        (forget["seq"], json.dumps(kind)))).fetchall()]
+    # the name each commitment got from the forget itself: its rows, by the same caller, within a second of it.
+    # ponytail: a time window; a forget id on each row if a forget ever takes longer
+    gave = {rec: d["owner"][1] for _, rec, d, r in rows if d.get("owner", [None])[0] == kind
+            and r["principal"] == forget["principal"] and r["at"] >= forget["at"] - 1000}
+    for seq, rec, d, _ in rows:
+        d = {f: [(gave.get(rec) if f == "owner" else None) if v == kind else v for v in pair] for f, pair in d.items()}
         await c.execute("UPDATE changes SET diff=? WHERE seq=?",
-                        (json.dumps({f: pair for f, pair in diff.items() if pair[0] != pair[1]}), r["seq"]))
+                        (json.dumps({f: pair for f, pair in d.items() if pair[0] != pair[1]}), seq))
 
 
 async def _old_changes(conn) -> list[tuple]:

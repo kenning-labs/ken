@@ -345,6 +345,43 @@ async def test_a_dated_write_happens_at_its_at(tmp_path, monkeypatch):
         assert r["status"] == status
 
 
+
+async def test_the_upgrade_takes_a_forgotten_key_out_as_the_forget_left_it(tmp_path, monkeypatch):
+    """Rows from before db.unname: the key goes, but the commitment's later project and owner never replace it."""
+    await _setup(tmp_path)
+    clock = [local_ms("2020-01-01T09:00")]
+    monkeypatch.setattr(store, "now_ms", lambda: clock[0])
+    for kind, name in (("project", "Secret Merger"), ("project", "Open Day"), ("person", "Ruth Lin")):
+        await _send(OWNER, "remember", kind=kind, name=name, note=f"{name} notes.")
+        await _yes()
+    await _send(OWNER, "add_task", text="draft the memo", project="Secret Merger", owner="Ruth Lin")
+    unname = db.unname
+
+    async def blank_only(c, kind: str) -> None:                                  # a forget before db.unname (#66)
+        await c.execute("UPDATE changes SET diff='{}', evidence=NULL WHERE (tbl='structured' AND record=?1) OR (tbl='links' "
+                        "AND (json_extract(record, '$[0]')=?1 OR json_extract(record, '$[2]')=?1))", (kind,))
+    monkeypatch.setattr(db, "unname", blank_only)
+    clock[0] = local_ms("2020-01-10T09:00")
+    for kind, name in (("project", "Secret Merger"), ("person", "Ruth Lin")):
+        await _send(OWNER, "forget", kind=kind, name=name)
+        await _yes()
+    (task,) = await store.open_tasks()
+    given = task.owner                                                           # the name the forget wrote
+    clock[0] = local_ms("2020-01-20T09:00")
+    await store.set_task_project(task.id, "projects.open_day")
+    await _send(OWNER, "assign_task", task="draft the memo", owner="Bob")
+    monkeypatch.setattr(db, "unname", unname)
+    async with db.get_db() as c:
+        await c.execute("DELETE FROM kv WHERE key='changes_unnamed'")
+        await c.commit()
+    await db.init_db()
+    for as_of in ("2020-01-05", "2020-01-15"):
+        (r,) = (await _call(OWNER, "tasks", as_of=as_of))["tasks"]
+        assert (r["project"], r["owner"]) == (None, given), as_of
+    async with db.get_db() as c:
+        diffs = [r[0] for r in await (await c.execute("SELECT diff FROM changes")).fetchall()]
+    assert not [d for d in diffs if "secret_merger" in d or "ruth_lin" in d]
+
 async def test_as_of_keeps_a_not_null_field_that_no_row_knows(tmp_path):
     """An old save whose changelog starts with `prev` has no older provenance: the field keeps its value."""
     await _setup(tmp_path)

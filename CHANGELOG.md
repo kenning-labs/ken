@@ -11,8 +11,8 @@
     an event its own time (never later than now), else the commit time. Rows from before have none and
     read as their commit time.
   - A forget now also removes the forgotten record's key from every commitment row in `changes`: the
-    row holds what the commitment holds now (no project; the owner's name as given). The first start
-    does this once for the earlier forgets.
+    row holds what the forget left there (no project; as owner, the name as given that the forget
+    wrote, else none). The first start does this once for the earlier forgets.
   - A dated write sets the commitment's `changed_at` and `completed_at`, or the record's `updated_at`, in
     its own transaction (`db.at`). `store.stamp_task` and `store.stamp_structured` are gone.
 - Ledger history: a new `changes` table (Phase 2, step 1). Each committed write to commitments,

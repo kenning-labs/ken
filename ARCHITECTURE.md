@@ -84,8 +84,8 @@ A dated write runs inside `db.at(ms)`: its change rows get that `valid_from`, an
 The current state is the projection of the table: fold each record's rows in order. A test checks
 this after every kind of write. The table is append-only with one exception: a forget (`db.unname`)
 blanks the forgotten record's `diff` and `evidence` (and those of its links), and a commitment's row
-that holds its key (a project, an owner) holds in its place what the commitment holds now (no
-project; the owner's name as given). Who, when and what stay. A record's history starts after its
+that holds its key holds in its place what the forget left there: no project, and as owner the
+name as given that the forget wrote (else none). Who, when and what stay. A record's history starts after its
 last forget. The forgets from before `db.unname` get it once at the first start (kv
 `changes_unnamed`).
 

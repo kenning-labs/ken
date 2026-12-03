@@ -39,6 +39,24 @@ python3.12 -m venv .venv    # any python3.11+ works
   ids. Never paste real chats, names or work data, even "lightly trimmed". CI scans every push
   for secrets (gitleaks).
 
+### The web UI
+
+The web UI lives in `ui/` (React, Vite, TypeScript). You need Node 22.22 or newer **only to change
+the UI**. The engine and its tests run without Node: with no build, the engine shows a page that
+says how to build the UI.
+
+```bash
+npm --prefix ui ci
+npm --prefix ui run dev        # http://localhost:5173, with a proxy to the engine on 127.0.0.1:8765
+npm --prefix ui run typecheck
+npm --prefix ui run lint
+npm --prefix ui test
+npm --prefix ui run build      # into engine/src/ken/web/, which the engine serves and the wheel ships
+```
+
+Run the engine next to the dev server: `ken-mcp --http`. Do not commit the build
+(`engine/src/ken/web/` is in `.gitignore`). CI builds it before the Python tests.
+
 ## Agents
 
 - **An agent that uses Ken** is any MCP client. It fetches its own data and needs only the MCP

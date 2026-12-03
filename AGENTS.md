@@ -18,6 +18,7 @@ reader of free-text `tell` reports (`reconcile()`, author tag "kip"), and the ni
 | Path | What it holds |
 |---|---|
 | `engine/src/ken/mcp_server.py` | the MCP tools and the HTTP front door |
+| `ui/`, `engine/src/ken/webui.py` | the web UI (React, Vite) and the engine code that serves its build |
 | `engine/src/ken/consent/` | the gate and the judge: the only path to a write |
 | `engine/src/ken/captures.py` | the typed writes behind the MCP tools |
 | `engine/src/ken/agents/assistant.py` | the reader of `tell` reports ("kip") |

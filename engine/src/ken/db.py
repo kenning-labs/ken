@@ -7,12 +7,14 @@ to share this file, never call the engine. (ARCHITECTURE.md)
 """
 from __future__ import annotations
 
+import functools
 import json
+import logging
 import os
 import re
 import sqlite3
 import time
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, closing, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -27,6 +29,7 @@ from .util import new_id, now_ms
 
 DEFAULT_HOME = "~/.ken"
 _DB_PATH: Path | None = None
+_log = logging.getLogger("ken.db")
 
 # who a write belongs to, for changes() and an entry's history: the principal id of the inbound
 # action being applied ('' = Ken's own pass), and the card it went through. The engine sets WHO for
@@ -286,6 +289,56 @@ CREATE TABLE IF NOT EXISTS chat_turns (
 CREATE INDEX IF NOT EXISTS idx_chat_turns_thread ON chat_turns(thread, at);
 """
 
+# Full-text search (find, and Ask's recall of earlier turns): one FTS5 index over the text of commitments,
+# events, records and Ask turns. Porter stems ("budgets" finds "budget"), bm25 ranks rare words higher.
+# Contentless: it holds no copy of the text, only the index. In secure-delete mode, with PRAGMA secure_delete in
+# every connection (get_db): a removed row's words leave the index and the file, so a forget forgets.
+# Triggers keep it in step with each table, so no write path can skip it. `search_rows` names each indexed
+# row: its table (src) and id (rid); its `n` is the row's rowid in `search`.
+# Each source: (the columns whose change indexes a row again, the row's name, its body); {r} = new | old | the table.
+SEARCHED = {
+    "tasks": ("text, project", "{r}.text", "substr({r}.project, instr({r}.project, '.') + 1)"),
+    "events": ("summary", "{r}.summary", "NULL"),
+    "structured": ("kind, content", "substr({r}.kind, instr({r}.kind, '.') + 1)", "{r}.content"),
+    "chat_turns": ("text, reply", "{r}.text", "{r}.reply"),
+}
+_FTS = "fts5(name, body, content='', tokenize='porter unicode61 remove_diacritics 2')"
+
+
+def _search_schema() -> list[str]:
+    """The index, its row names and the triggers on each source table. The trigger removes a row's old words
+    with FTS5's 'delete' command, from the row's old values: the index holds no copy of them."""
+    out = [f"CREATE VIRTUAL TABLE IF NOT EXISTS search USING {_FTS}",
+           "CREATE TABLE IF NOT EXISTS search_rows (n INTEGER PRIMARY KEY, src TEXT NOT NULL, rid TEXT NOT NULL, UNIQUE (src, rid))",
+           "INSERT INTO search (search, rank) VALUES ('secure-delete', 1)"]
+    for t, (cols, name, body) in SEARCHED.items():
+        row = f"FROM search_rows WHERE src='{t}' AND rid={{r}}.id"
+        add = f"INSERT INTO search (rowid, name, body) SELECT n, {name}, {body} {row};"
+        drop = f"INSERT INTO search (search, rowid, name, body) SELECT 'delete', n, {name}, {body} {row};"
+        on = f"CREATE TRIGGER IF NOT EXISTS search_{t}"
+        out += [f"{on}_add AFTER INSERT ON {t} BEGIN INSERT INTO search_rows (src, rid) VALUES ('{t}', new.id); "
+                + add.format(r="new") + " END",
+                f"{on}_edit AFTER UPDATE OF {cols} ON {t} BEGIN {drop.format(r='old')} {add.format(r='new')} END",
+                f"{on}_drop AFTER DELETE ON {t} BEGIN {drop.format(r='old')} "
+                + f"DELETE FROM search_rows WHERE src='{t}' AND rid=old.id; END"]
+    return out
+
+
+@functools.cache
+def fts5() -> bool:
+    """This SQLite has FTS5 with secure-delete (3.42 or newer). Checked once per process. Without it, find
+    falls back to its word match and Ask does not search earlier turns."""
+    try:
+        with closing(sqlite3.connect(":memory:")) as c:
+            c.execute(f"CREATE VIRTUAL TABLE probe USING {_FTS}")
+            c.execute("INSERT INTO probe (probe, rank) VALUES ('secure-delete', 1)")
+        return True
+    except sqlite3.Error as exc:
+        _log.error("Full-text search is off: SQLite %s has no FTS5 with secure-delete (it needs 3.42 or newer "
+                   "built with FTS5): %s. find uses its slower word match, and Ask does not search earlier chats.",
+                   sqlite3.sqlite_version, exc)
+        return False
+
 
 def home_dir() -> Path:
     """The data directory: ``KEN_HOME`` when set, else ``~/.ken``."""
@@ -391,6 +444,7 @@ async def get_db():
     conn = await aiosqlite.connect(p)
     conn.row_factory = aiosqlite.Row
     await conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
+    await conn.execute("PRAGMA secure_delete = ON")      # a removed row's bytes are zeroed: a forget forgets
     try:
         yield conn
     finally:
@@ -459,6 +513,14 @@ async def init_db() -> None:
         await conn.commit()
         await _once(conn, "changes_backfilled", _backfill_changes)
         await _once(conn, "changes_unnamed", _unname_forgotten)
+        if fts5():
+            await _once(conn, "search_filled", _fill_search)
+        else:                   # a trigger on a table this SQLite cannot open would fail every write
+            for t in SEARCHED:
+                for op in ("add", "edit", "drop"):
+                    await conn.execute(f"DROP TRIGGER IF EXISTS search_{t}_{op}")
+            await conn.execute("DELETE FROM kv WHERE key='search_filled'")   # a start with FTS5 fills it again
+            await conn.commit()
         # an as_of copy (store.as_of) left by a process that died during the read; a fresh one may be in use
         for p in db_path().parent.glob("*.as-of.db*"):
             if p.stat().st_mtime < time.time() - 3600:
@@ -493,6 +555,20 @@ async def _backfill_changes(conn) -> int:
     await conn.executemany("INSERT INTO changes (tbl, record, op, diff, principal, card, provenance, note, at) "
                            "VALUES (?,?,?,?,?,?,?,?,?)", rows)
     return len(rows)
+
+
+async def _fill_search(conn) -> int:
+    """The search index, its triggers, and every row of its tables, from scratch: in one transaction (_once), so
+    a start that dies midway leaves nothing, and the next start fills it again. Returns how many rows."""
+    for sql in _search_schema():
+        await conn.execute(sql)
+    await conn.execute("INSERT INTO search (search) VALUES ('delete-all')")
+    await conn.execute("DELETE FROM search_rows")
+    for t, (_, name, body) in SEARCHED.items():
+        await conn.execute(f"INSERT INTO search_rows (src, rid) SELECT '{t}', id FROM {t}")
+        await conn.execute(f"INSERT INTO search (rowid, name, body) SELECT r.n, {name.format(r=t)}, {body.format(r=t)} "
+                           f"FROM search_rows r JOIN {t} ON {t}.id = r.rid WHERE r.src = '{t}'")
+    return (await (await conn.execute("SELECT count(*) FROM search_rows")).fetchone())[0]
 
 
 async def _unname_forgotten(conn) -> int:

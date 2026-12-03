@@ -217,7 +217,7 @@ export function Ask() {
             )}
           </div>
         )}
-        {!first && <div ref={end} />}
+        {!first && <div className="aend" ref={end} />}
         {/* one place in the tree in both layouts, so the box keeps your words when the thread starts */}
         <Composer prefill={prefill} onSend={send} onStop={stop} working={!!working} canSend={!busy}
           canStop={!!working && !stopping} placeholder={card ? "Ask about this card" : "Ask about your ledger"} />

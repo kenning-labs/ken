@@ -337,7 +337,8 @@ function recordOf(card: Card): string | null {
 /** What Ken holds on a card. `bare`: under a pinned card (Ask's card thread), which already shows Now,
  *  Proposed and who asked: only the record, who read it, its last changes, and the card's links. */
 export function Context({ card, now, bare }: { card: Card; now: number; bare?: boolean }) {
-  const named = recordOf(card);
+  // bare: any record a card is about (a rule, a decision too), since the pinned card shows the rest
+  const named = bare && card.subject && /^[a-z]+\.[^:]+$/.test(card.kind) ? card.subject : recordOf(card);
   const task = useQuery({
     queryKey: ["context", card.task_id], queryFn: () => api.context(card.task_id!), enabled: !!card.task_id,
   });
@@ -348,6 +349,9 @@ export function Context({ card, now, bare }: { card: Card; now: number; bare?: b
       {bare ? (
         <>
           {card.note && <p className="note">{card.note}</p>}
+          {!card.note && !named && !card.task_id && !card.items && !readable(card).some((e) => isUrl(e.ref)) && (
+            <p className="note dim">Ken holds nothing more on this card than it shows above.</p>
+          )}
           {readable(card).some((e) => isUrl(e.ref)) && (
             <p className="note dim">From {readable(card).filter((e) => isUrl(e.ref)).map((e, i) => (
               <span key={e.ref}>{i > 0 && ", "}<a className="lnk in" href={e.ref} target="_blank" rel="noreferrer">{e.source || e.ref}</a></span>

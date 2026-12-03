@@ -266,6 +266,7 @@ button.pk:hover { text-decoration-color: var(--ink); }
 @media (max-width: 600px) {
   .page:has(> .askp) { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
   .dock { bottom: calc(61px + env(safe-area-inset-bottom, 0px)); }
+  .aend { scroll-margin-bottom: calc(61px + env(safe-area-inset-bottom, 0px)); }   /* the end stops above the tab bar */
   .dock::before { bottom: -61px; height: 99px; }
   .cbox { bottom: 12px; }
   body:has(.askp):not(:has(.peek)) .toasts { bottom: calc(var(--cbh, 54px) + 85px + env(safe-area-inset-bottom, 0px)); }

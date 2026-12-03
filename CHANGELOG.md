@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Web UI: empty states with Ken's character (a calm face) and next steps from your own ledger, with no
+  model call. An empty Ask shows Ken, the box and up to 4 questions in the middle of the page (what is
+  overdue, the busiest person and project, what changed today; plain questions on an empty ledger); a
+  click sends one. Home's all clear in Needs you shows Ken, one line, and 2 or 3 steps: questions that
+  open Ask with the question in the box, and Plug in an agent while fewer than 2 agents have a live
+  token. What you answered on the visit moves to the "You answered" peek under the card.
 - Ledger: `as_of` reads and valid time (Phase 2, step 2). `tasks`, `get_context`, `who_is`, `find` and
   `world` take an optional `as_of` (a local ISO date or datetime; a date alone is its whole local day):
   the answer as the ledger stood then, from the `changes` table, with times relative to then. A forgotten

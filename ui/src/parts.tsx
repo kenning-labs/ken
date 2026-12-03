@@ -121,6 +121,18 @@ export function Face({ actor, size = 24, platform, off = false }: { actor: Actor
   );
 }
 
+/** Ken's character, for a page with nothing in it yet: its calm face, breathing slowly; its mark while the
+ *  faces load or when they are off. */
+export function KenCharacter({ size = 64 }: { size?: number }) {
+  useFacesReady();
+  const uri = faceUri("ken", "ken");
+  return (
+    <span className="kch" style={{ "--s": `${size}px` } as CSSProperties} aria-hidden="true">
+      {uri ? <img src={uri} alt="" /> : <Face actor={{ key: "ken", kind: "ken", name: "Ken" }} size={size} />}
+    </span>
+  );
+}
+
 // ── the peek: one panel for a closer look, over the page. From the right on a desktop, a bottom sheet
 // on a phone. The page under it never moves. Esc, the close button or a click outside closes it, and
 // focus goes back to what opened it (or to `fallback` when that is gone). ──

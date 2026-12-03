@@ -1,7 +1,7 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { NavLink, Outlet } from "react-router";
+import { NavLink, Outlet, useMatch } from "react-router";
 import { api, logout } from "./api";
 
 const NAV = [
@@ -27,6 +27,7 @@ export function Shell() {
   // sends an owner with no session to /login.
   const cards = useQuery({ queryKey: ["pending"], queryFn: api.pending });
   const open = cards.data?.length ?? 0;
+  const home = useMatch({ path: "/", end: true });     // Home is wide: its timeline spans the window
   return (
     <div className="app">
       <aside className="side">
@@ -48,7 +49,7 @@ export function Shell() {
         </nav>
         <AccountMenu />
       </aside>
-      <main className="page">
+      <main className={home ? "page wide" : "page"}>
         <Outlet />
       </main>
     </div>

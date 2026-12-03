@@ -14,7 +14,14 @@
   --accent-soft: light-dark(#E3E8F4, #1E2840);
   --on-accent: light-dark(#FFFFFF, #18191A);
   --alarm: light-dark(#B9472F, #E3806A);
+  --alarm-soft: light-dark(#FBEBE6, #3A2622);
+  --faint: light-dark(#8E8E88, #7E7E7A);        /* borders and marks only, never text */
+  --ok: light-dark(#5E7F4E, #8FAA7E);
+  --tile: light-dark(#E6EAF3, #C9D1E3);          /* an agent's face: a mid tile, so line art reads in both themes */
+  --sand: light-dark(#EADFC8, #D6C8AB);          /* a person's face */
   --shadow: 0 8px 28px rgb(20 20 18 / 0.14), 0 1px 3px rgb(20 20 18 / 0.08);
+  --shadow-sm: 0 4px 16px rgb(20 20 18 / 0.07), 0 1px 2px rgb(20 20 18 / 0.06);
+  --scrim: light-dark(rgb(20 20 18 / 0.2), rgb(0 0 0 / 0.45));
 
   --font: "Inter Variable", system-ui, -apple-system, sans-serif;
   --r-sm: 8px;

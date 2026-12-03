@@ -415,10 +415,11 @@ async def pending_cards(conversation_id: str = bus.MAIN, *, channel: str | None 
     async with db.get_db() as c:
         cur = await c.execute(
             "SELECT ask_id, kind, content, ask_type, author, action_id, meta, created_at, "
-            "origin, existing_snapshot, evidence FROM pending WHERE conversation_id=?"
+            "origin, existing_snapshot, evidence, raised_by FROM pending WHERE conversation_id=?"
             + (" AND raised_by=?" if channel is not None else "") + " ORDER BY created_at",
             (conversation_id, *((channel,) if channel is not None else ())))
         rows = await cur.fetchall()
+    held = {e.kind: e.content for e in await store.get_structured()} if rows else {}
     out = []
     for r in rows:
         meta = json.loads(r["meta"]) if r["meta"] else {}
@@ -429,6 +430,11 @@ async def pending_cards(conversation_id: str = bus.MAIN, *, channel: str | None 
         title, derived = gate._card_label(r["kind"], existing)
         card = {"card_id": r["ask_id"], "question": r["content"], "kind": r["kind"], "title": title,
                 "type": r["ask_type"] or "belief", "raised_by": r["author"], "existing": existing,
+                # the principal whose write raised it, as `who` in changes(); None: Ken itself (the maintainer)
+                "who": principals.id_of_channel(r["raised_by"]),
+                # the value in the ledger now that a yes would change (None: a new record, or a kind
+                # this caller may not read)
+                "current": existing if existing is not None else held.get(r["kind"]) if _can_record(r["kind"]) else None,
                 "links": [{"rel": lk.get("rel"), "name": lk.get("name") or lk.get("dst")} for lk in meta.get("links") or []],
                 "url": meta.get("url"),
                 "task_id": meta.get("task_id"), "subject": meta.get("to") or derived,
@@ -1521,7 +1527,9 @@ def build_server():
     @tool(name="pending", description=(
         "The open cards waiting for the user's decision (an agent token sees only the cards its own writes raised): "
         "`title` (the action, e.g. Save person), `subject` "
-        "(the named person/project when the question is only its description), `question`, and the "
+        "(the named person/project when the question is only its description), `question`, `who` (the "
+        "principal whose write raised it, as in changes(); null = Ken itself), `current` (the value in the ledger "
+        "that a yes would change; null = a new record), and the "
         "evidence [{ref, source}]: show the "
         "user where a card came from (the source tag, the ref as a link when it is a URL) before they decide. "
         "`show` = {question, yes, no, done: [if yes, if no]}: the card in plain words, button labels that name the "

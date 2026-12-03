@@ -1,0 +1,157 @@
+// Shared parts for every screen: icons, faces, the peek panel, toasts and the states of a block.
+import * as Dialog from "@radix-ui/react-dialog";
+import { type CSSProperties, type ReactNode, useRef, useSyncExternalStore } from "react";
+import { faceUri, useFacesReady } from "./faces";
+
+// ── icons: 16 px, one stroke ──
+const PATHS = {
+  alert: "M8 2.5l6 11H2zM8 6.8v3M8 11.7v.1",
+  arrow: "M3 8h10M9.5 4.5 13 8l-3.5 3.5",
+  chat: "M2.5 3.5h11v7.5h-6L4.5 13.5V11h-2z",
+  check: "M3 8.5l3.2 3.2L13 4.5",
+  commitment: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM5.5 8.2l1.8 1.8 3.2-3.5",
+  go: "M6 4l4 4-4 4",
+  out: "M9.5 2.5h4v4M13.5 2.5 8 8M11.5 9.5v3.5a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V5a.5.5 0 0 1 .5-.5h3.5",
+  pen: "M10.5 2.5l3 3-8 8H2.5v-3zM9 4l3 3",
+  person: "M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3 13.5c0-2.5 2.2-4 5-4s5 1.5 5 4",
+  plus: "M8 3v10M3 8h10",
+  project: "M2 4.5V12a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5H3A1 1 0 0 0 2 4.5z",
+  rule: "M2.5 3h4A1.5 1.5 0 0 1 8 4.5v9A1.5 1.5 0 0 0 6.5 12h-4zM13.5 3h-4A1.5 1.5 0 0 0 8 4.5v9A1.5 1.5 0 0 1 9.5 12h4z",
+  asset: "M4 2h5l3 3v9H4zM9 2v3h3",
+  x: "M4 4l8 8M12 4l-8 8",
+};
+export type IconName = keyof typeof PATHS;
+
+export function Icon({ name }: { name: IconName }) {
+  return (
+    <svg className="si" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={PATHS[name]} />
+    </svg>
+  );
+}
+
+// the Ken mark: a 7×7 dot grid, each row's radii (0 = no dot)
+const MARK = [
+  [0, 0, 1.35, 1.26, 1.08, 0, 0], [0, 1.43, 1.42, 1.32, 1.15, 0.91, 0], [1.37, 1.43, 1.38, 1.27, 1.11, 0.89, 0.6],
+  [1.3, 1.34, 1.29, 1.17, 1.02, 0.8, 0.6], [1.13, 1.19, 1.14, 1.03, 0.87, 0.65, 0.6],
+  [0, 0.96, 0.93, 0.83, 0.66, 0.6, 0], [0, 0, 0.61, 0.6, 0.6, 0, 0],
+];
+export function KenMark() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <g fill="currentColor">
+        {MARK.flatMap((row, y) =>
+          row.map((r, x) => (r ? <circle key={`${x}-${y}`} cx={1.43 + x * 2.857} cy={1.43 + y * 2.857} r={r} /> : null)),
+        )}
+      </g>
+    </svg>
+  );
+}
+
+// ── faces. Agents and people never look alike: an agent is a Thumbs face on a squircle tile, a person a
+// Notionists face on a round sand disc, Ken itself its mark. ──
+export type Actor = { key: string; kind: "agent" | "person" | "you" | "ken" | "unknown"; name: string };
+
+export function Face({ actor, size = 24 }: { actor: Actor; size?: number }) {
+  useFacesReady();
+  const uri = actor.kind === "agent" ? faceUri("agent", actor.key)
+    : actor.kind === "person" || actor.kind === "you" ? faceUri("person", actor.key) : null;
+  const cls = actor.kind === "agent" ? "ag" : actor.kind === "ken" ? "jd" : actor.kind === "unknown" ? "un" : "hu";
+  return (
+    <span className={`fc ${cls}`} style={{ "--s": `${size}px` } as CSSProperties} aria-hidden="true">
+      <span className="fi">
+        {uri ? <img src={uri} alt="" /> : actor.kind === "ken" ? <KenMark /> : actor.name.charAt(0).toUpperCase() || "?"}
+      </span>
+    </span>
+  );
+}
+
+// ── the peek: one panel for a closer look, over the page. From the right on a desktop, a bottom sheet
+// on a phone. The page under it never moves. Esc, the close button or a click outside closes it, and
+// focus goes back to what opened it (or to `fallback` when that is gone). ──
+export function Peek(props: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  kicker: ReactNode;
+  title: string;
+  children: ReactNode;
+  footer?: ReactNode;
+  fallback?: () => HTMLElement | null;
+}) {
+  const opener = useRef<HTMLElement | null>(null);
+  return (
+    <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="scrim" />
+        <Dialog.Content
+          className="peek"
+          aria-describedby={undefined}
+          onOpenAutoFocus={() => (opener.current = document.activeElement as HTMLElement | null)}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            const el = opener.current?.isConnected ? opener.current : props.fallback?.();
+            el?.focus({ preventScroll: true });
+          }}
+        >
+          <div className="pkh">
+            <div className="x">
+              <small>{props.kicker}</small>
+              <Dialog.Title>{props.title}</Dialog.Title>
+            </div>
+            <Dialog.Close className="ib" aria-label="Close">
+              <Icon name="x" />
+            </Dialog.Close>
+          </div>
+          <div className="pkb">{props.children}</div>
+          {props.footer && <div className="pkft">{props.footer}</div>}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+// ── toasts: a short line, then gone. They sit where no control is (over the sidebar's empty space on a
+// desktop) and take no clicks, so they never block one. ──
+let toasts: { id: number; text: string }[] = [];
+let seq = 0;
+const listeners = new Set<() => void>();
+const emit = () => listeners.forEach((f) => f());
+
+export function toast(text: string) {
+  const id = ++seq;
+  toasts = [...toasts, { id, text }].slice(-3);
+  emit();
+  setTimeout(() => {
+    toasts = toasts.filter((t) => t.id !== id);
+    emit();
+  }, 4000);
+}
+
+export function Toasts() {
+  const list = useSyncExternalStore(
+    (f) => (listeners.add(f), () => listeners.delete(f)),
+    () => toasts,
+  );
+  return (
+    <div className="toasts" role="status" aria-live="polite">
+      {list.map((t) => (
+        <div key={t.id} className="toast">{t.text}</div>
+      ))}
+    </div>
+  );
+}
+
+// ── the states of a block (rule 22): loading, empty, failed. Left aligned, plain words. ──
+export function State({ children, retry }: { children: ReactNode; retry?: () => void }) {
+  return (
+    <p className="state">
+      <span>{children}</span>
+      {retry && (
+        <button type="button" className="lnk" onClick={retry}>
+          Try again
+        </button>
+      )}
+    </p>
+  );
+}

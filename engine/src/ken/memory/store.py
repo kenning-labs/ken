@@ -9,7 +9,6 @@ from datetime import datetime
 
 from .. import db as _db
 from ..contracts import (
-    Change,
     Event,
     Evidence,
     Provenance,
@@ -58,6 +57,52 @@ async def log_action(agent: str, action: str, target: str | None = None,
     await _db.audit(action, target, f"by {agent}" + (f": {detail}" if detail else ""))
 
 
+# ── the changes table: one row per committed write, in the write's own transaction ──
+
+async def _row(c, tbl: str, record: str) -> dict | None:
+    """One row of tasks, events or structured by its id, as stored, or None."""
+    r = await (await c.execute(f"SELECT * FROM {tbl} WHERE id=?", (record,))).fetchone()
+    return dict(r) if r else None
+
+
+async def _changed(c, tbl: str, record: str, before: dict | None, after: dict | None, *, note: str | None = None) -> None:
+    """Append the change row for one ledger row that this transaction wrote: {field: [was, now]} for each field
+    of db.FIELDS that differs, who (WHO), the card (CARD), and the write's provenance and evidence (WHY). An
+    update that changed no field (only a time Ken keeps for itself) writes no row."""
+    b, a = before or {}, after or {}
+    diff = {f: [b.get(f), a.get(f)] for f in _db.FIELDS[tbl] if b.get(f) != a.get(f)}
+    if before is not None and after is not None and not diff:
+        return
+    provenance, evidence = _db.WHY.get()
+    await c.execute("INSERT INTO changes (tbl, record, op, diff, principal, card, provenance, evidence, note, at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (tbl, record, "created" if before is None else "deleted" if after is None else "updated",
+                     json.dumps(diff), _db.WHO.get(), _db.CARD.get() or None, provenance, evidence, note, now_ms()))
+
+
+async def _begin(c) -> None:
+    """Take the write lock before a change row's `before` read. Python's sqlite opens a transaction only at
+    the first write, so without this a second writer can change the row between the read and the write,
+    and the change row then claims its field or keeps a wrong `was`."""
+    if not c.in_transaction:
+        await c.execute("BEGIN IMMEDIATE")
+
+
+async def _update(c, tbl: str, record: str, sql: str, args) -> int:
+    """Run one UPDATE of the row `record` and append its change row. Returns the rows it changed."""
+    await _begin(c)
+    before = await _row(c, tbl, record)
+    n = (await c.execute(sql, args)).rowcount
+    if n:
+        await _changed(c, tbl, record, before, await _row(c, tbl, record))
+    return n
+
+
+def _key(*parts: str) -> str:
+    """The record key of a link ([src, rel, dst]) or a dependency ([task, depends_on])."""
+    return json.dumps(list(parts))
+
+
 async def get_meta(key: str) -> str | None:
     """Small durable agent state (kv), e.g. an agent's last check-in day."""
     async with _db.get_db() as c:
@@ -96,7 +141,8 @@ async def add_task(text: str, provenance: Provenance,
     key = norm(text)
 
     async def _do(c) -> tuple[str, bool]:
-        cur = await c.execute("SELECT id, text, deadline, project, owner FROM tasks WHERE status='open'")
+        await _begin(c)
+        cur = await c.execute("SELECT * FROM tasks WHERE status='open'")
         for row in await cur.fetchall():
             if norm(row["text"]) != key:
                 continue
@@ -109,6 +155,7 @@ async def add_task(text: str, provenance: Provenance,
                 await c.execute("UPDATE tasks SET project=? WHERE id=?", (project, row["id"]))
             if owner and row["owner"] is None:            # an owner, like a project: adopted, never moved
                 await c.execute("UPDATE tasks SET owner=?, changed_at=? WHERE id=?", (owner, now_ms(), row["id"]))
+            await _changed(c, "tasks", row["id"], dict(row), await _row(c, "tasks", row["id"]))
             if conn is None:
                 await c.commit()
             return row["id"], False
@@ -120,6 +167,7 @@ async def add_task(text: str, provenance: Provenance,
             (tid, text, deadline, provenance.value,
              evidence_dump(evidence or []), now_ms(), project or None, owner or None),
         )
+        await _changed(c, "tasks", tid, None, await _row(c, "tasks", tid))
         if conn is None:
             await c.commit()
         return tid, True
@@ -159,7 +207,7 @@ async def adopt_onto_task(task_id: str, *, deadline: int | None = None,
         if not sets:
             return False
         args.append(task_id)
-        await c.execute(f"UPDATE tasks SET {', '.join(sets)} WHERE id=?", args)
+        await _update(c, "tasks", task_id, f"UPDATE tasks SET {', '.join(sets)} WHERE id=?", args)
         await c.commit()
     return True
 
@@ -168,11 +216,11 @@ async def _close_task(task_id: str, status: str, reason: str | None = None) -> b
     """Close an open task as `done` or `dropped`. Validated: it only ever flips an existing open
     task, so a stale or forged token cannot invent or reopen one. Returns True if a row changed."""
     async with _db.get_db() as c:
-        cur = await c.execute(
-            "UPDATE tasks SET status=?, completed_at=?, drop_reason=?, changed_at=? WHERE id=? AND status='open'",
-            (status, now_ms(), reason, now_ms(), task_id))
+        n = await _update(c, "tasks", task_id,
+                          "UPDATE tasks SET status=?, completed_at=?, drop_reason=?, changed_at=? WHERE id=? AND status='open'",
+                          (status, now_ms(), reason, now_ms(), task_id))
         await c.commit()
-        return cur.rowcount > 0
+        return n > 0
 
 
 async def complete_task(task_id: str) -> bool:
@@ -195,21 +243,20 @@ async def reschedule(task_id: str, when_ms: int) -> bool:
     async with _db.get_db() as c:
         row = await (await c.execute("SELECT text FROM tasks WHERE id=?", (task_id,))).fetchone()
         text = split_deadline(row["text"], datetime.now())[0] if row else ""   # noqa: DTZ005 — only the text is used
-        cur = await c.execute(
-            "UPDATE tasks SET deadline=?, text=?, changed_at=? WHERE id=? AND status='open'",
-            (when_ms, text, now_ms(), task_id))
+        n = await _update(c, "tasks", task_id, "UPDATE tasks SET deadline=?, text=?, changed_at=? WHERE id=? AND status='open'",
+                          (when_ms, text, now_ms(), task_id))
         await c.commit()
-        return cur.rowcount > 0
+        return n > 0
 
 
 async def set_slot(task_id: str, start_ms: int | None, minutes: int | None, by: str | None = None) -> bool:
     """Set (or, with None, clear) when the user works on an open task, and who set it ('user' | 'agent').
     A planning act, not world knowledge: written at once. Overlaps are allowed. Returns True if a row changed."""
     async with _db.get_db() as c:
-        cur = await c.execute("UPDATE tasks SET slot_start=?, slot_minutes=?, slot_by=? WHERE id=? AND status='open'",
-                              (start_ms, minutes, by if start_ms else None, task_id))
+        n = await _update(c, "tasks", task_id, "UPDATE tasks SET slot_start=?, slot_minutes=?, slot_by=? WHERE id=? AND status='open'",
+                          (start_ms, minutes, by if start_ms else None, task_id))
         await c.commit()
-        return cur.rowcount > 0
+        return n > 0
 
 
 def _task(r) -> Task:
@@ -229,20 +276,20 @@ async def set_task_project(task_id: str, project: str | None) -> bool:
     async with _db.get_db() as c:
         if project and not await (await c.execute("SELECT 1 FROM structured WHERE id=?", (project,))).fetchone():
             return False
-        cur = await c.execute("UPDATE tasks SET project=? WHERE id=? AND status='open'",
-                              (project or None, task_id))
+        n = await _update(c, "tasks", task_id, "UPDATE tasks SET project=? WHERE id=? AND status='open'",
+                          (project or None, task_id))
         await c.commit()
-        return cur.rowcount > 0
+        return n > 0
 
 
 async def set_task_owner(task_id: str, owner: str | None) -> bool:
     """Hand an open task to someone (people.<slug> or a name as given), or back to the user
     (None). The one path that MOVES a task between owners. Returns True if a row changed."""
     async with _db.get_db() as c:
-        cur = await c.execute("UPDATE tasks SET owner=?, changed_at=? WHERE id=? AND status='open'",
-                              (owner or None, now_ms(), task_id))
+        n = await _update(c, "tasks", task_id, "UPDATE tasks SET owner=?, changed_at=? WHERE id=? AND status='open'",
+                          (owner or None, now_ms(), task_id))
         await c.commit()
-        return cur.rowcount > 0
+        return n > 0
 
 
 async def stamp_task(task_id: str, at: int, *, closed: bool = False) -> None:
@@ -291,17 +338,20 @@ async def link_task(task_id: str, depends_on: str) -> str:
         dep = await (await c.execute("SELECT 1 FROM tasks WHERE id=?", (depends_on,))).fetchone()
         if not (ok and dep):
             return "task_absent"
-        await c.execute("INSERT OR IGNORE INTO task_deps (task, depends_on, at) VALUES (?,?,?)",
-                        (task_id, depends_on, now_ms()))
+        if (await c.execute("INSERT OR IGNORE INTO task_deps (task, depends_on, at) VALUES (?,?,?)",
+                            (task_id, depends_on, now_ms()))).rowcount:
+            await _changed(c, "task_deps", _key(task_id, depends_on), None, {})
         await c.commit()
     return "linked"
 
 
 async def unlink_task(task_id: str, depends_on: str) -> bool:
     async with _db.get_db() as c:
-        cur = await c.execute("DELETE FROM task_deps WHERE task=? AND depends_on=?", (task_id, depends_on))
+        n = (await c.execute("DELETE FROM task_deps WHERE task=? AND depends_on=?", (task_id, depends_on))).rowcount
+        if n:
+            await _changed(c, "task_deps", _key(task_id, depends_on), {}, None)
         await c.commit()
-        return cur.rowcount > 0
+        return n > 0
 
 
 async def deps_map() -> dict[str, list[dict]]:
@@ -374,6 +424,26 @@ async def find_tasks(query: str, *, include_done: bool = True, limit: int = 20) 
         have = find_words(t)
         return bool(words) and all(any(h.startswith(w) or w.startswith(h) for h in have) for w in words)
     return [_task(r) for r in rows if hit(r["text"])][:limit]
+
+
+async def add_event(summary: str, at: int, provenance: Provenance, evidence: list[Evidence],
+                    until: int | None = None, *, conn=None) -> str:
+    """Log an event: something that happened (or a dated happening ahead). Only the gate calls this. Pass
+    `conn` to run inside the caller's transaction (it commits). Returns the event's id."""
+    eid = new_id()
+
+    async def _do(c) -> None:
+        await c.execute("INSERT INTO events (id, summary, at, provenance, evidence, until) VALUES (?,?,?,?,?,?)",
+                        (eid, summary, at, provenance.value, evidence_dump(evidence), until))
+        await _changed(c, "events", eid, None, await _row(c, "events", eid))
+
+    if conn is not None:
+        await _do(conn)
+        return eid
+    async with _db.get_db() as c:
+        await _do(c)
+        await c.commit()
+    return eid
 
 
 def _event(r) -> Event:
@@ -487,92 +557,74 @@ async def latest_report(task_id: str) -> Event | None:
 
 _UPSERT_STRUCTURED_SQL = (
     "INSERT INTO structured "
-    "(id, kind, subject, content, evidence, confidence, provenance, changelog, updated_at, url) "
-    "VALUES (?,?,?,?,?,?,?, json_array(json(?)), ?, ?) "
+    "(id, kind, subject, content, evidence, confidence, provenance, updated_at, url) "
+    "VALUES (?,?,?,?,?,?,?,?,?) "
     "ON CONFLICT(id) DO UPDATE SET content=excluded.content, subject=excluded.subject, "
     "evidence=excluded.evidence, confidence=excluded.confidence, "
     "provenance=excluded.provenance, updated_at=excluded.updated_at, "
-    "url=COALESCE(excluded.url, structured.url), "
-    "changelog=json_insert(COALESCE(structured.changelog,'[]'), '$[#]', "
-    "json_set(json(?), '$.prev', structured.content))"
+    "url=COALESCE(excluded.url, structured.url)"
 )
 
 
 async def upsert_structured(entry: StructuredEntry, *, change_note: str, conn=None) -> None:
-    """Insert a new belief, or revise one and append to its changelog. Only the
-    consent gate should call this. The changelog is appended atomically in SQL
-    (no read-modify-write), so concurrent writers cannot lose an entry; a revision's
-    entry carries `prev`, the content it replaced, so no version is ever lost.
+    """Insert a new belief, or revise one. Only the consent gate should call this. The change row (what
+    changed, who, the card, `change_note`) lands in the same transaction, so no version is ever lost.
 
     Pass `conn` to run inside an existing transaction — the consent gate uses this
     to apply the write and clear the pending ask together, so a mid-write failure
     cannot lose an approval. When `conn` is given, the caller commits."""
-    change = Change(at=now_ms(), by=entry.provenance, note=change_note)
-    # who: the principal the write belongs to ('' = Ken itself); card: the card it went through
-    change_json = json.dumps({"at": change.at, "by": change.by.value, "note": change.note, "who": _db.WHO.get(),
-                              **({"card": _db.CARD.get()} if _db.CARD.get() else {})})
-    params = (entry.id, entry.kind, entry.subject, entry.content,
-              evidence_dump(entry.evidence), entry.confidence, entry.provenance.value,
-              change_json, now_ms(), entry.url, change_json)
+    params = (entry.id, entry.kind, entry.subject, entry.content, evidence_dump(entry.evidence),
+              entry.confidence, entry.provenance.value, now_ms(), entry.url)
+
+    async def _do(c) -> None:
+        await _begin(c)
+        before = await _row(c, "structured", entry.id)
+        await c.execute(_UPSERT_STRUCTURED_SQL, params)
+        await _changed(c, "structured", entry.id, before, await _row(c, "structured", entry.id), note=change_note)
+
     if conn is not None:
-        await conn.execute(_UPSERT_STRUCTURED_SQL, params)
+        await _do(conn)
         return
     async with _db.get_db() as c:
-        await c.execute(_UPSERT_STRUCTURED_SQL, params)
+        await _do(c)
         await c.commit()
 
 
-async def changelog(kind: str) -> list[dict]:
-    """One record's changelog, oldest first: [{at, by (provenance), note, who?, card?, prev?}]. `prev` = the
-    content a revision replaced; `who` is missing on entries written before Ken kept it."""
-    async with _db.get_db() as c:
-        row = await (await c.execute("SELECT changelog FROM structured WHERE id=?", (kind,))).fetchone()
-    return [e for e in json.loads(row["changelog"] or "[]") if isinstance(e, dict)] if row else []
+def _change(r) -> dict:
+    return {**dict(r), "diff": json.loads(r["diff"] or "{}")}
 
 
-async def last_audit_who(refs: list[str], kinds: tuple[str, ...]) -> dict[str, str | None]:
-    """The principal of the newest audit row of `kinds` for each ref (a task id): who changed it last."""
-    if not refs:
-        return {}
-    async with _db.get_db() as c:
-        cur = await c.execute(f"SELECT ref, principal FROM audit WHERE kind IN ({','.join('?' * len(kinds))}) "
-                              f"AND ref IN ({','.join('?' * len(refs))}) ORDER BY at, rowid", (*kinds, *refs))
-        return {r["ref"]: r["principal"] for r in await cur.fetchall()}     # the newest row wins
-
-
-async def last_who() -> dict[str, str | None]:
-    """Each record's last changelog `who`: the principal of its last change ('' = Ken itself; None on an
-    entry from before Ken kept who). One read for a caller that lists the whole world."""
-    async with _db.get_db() as c:
-        cur = await c.execute("SELECT id, json_extract(changelog, '$[#-1].who') AS who FROM structured")
-        return {r["id"]: r["who"] for r in await cur.fetchall()}
-
-
-async def changelog_since(lo: int) -> list[tuple[str, dict, str]]:
-    """Every changelog entry written at or after `lo`, across all records: [(kind, entry, the content right
-    after it)]. The content after an entry is the next entry's `prev`, or the record's content now.
-    ponytail: scans every record's changelog in SQL; a `changes` table (Phase 2) when it grows."""
-    async with _db.get_db() as c:
-        cur = await c.execute("SELECT s.id AS kind, s.content AS content, j.value AS entry FROM structured s, "
-                              "json_each(COALESCE(s.changelog, '[]')) j WHERE json_extract(j.value, '$.at') >= ? "
-                              "ORDER BY s.id, j.key", (lo,))
-        rows = [(r["kind"], json.loads(r["entry"]), r["content"]) for r in await cur.fetchall()]
-    nxt = rows[1:] + [None]
-    return [(kind, e, n[1].get("prev", content) if n and n[0] == kind else content)
-            for (kind, e, content), n in zip(rows, nxt)]
-
-
-async def audit_since(lo: int, kinds: tuple[str, ...]) -> list[dict]:
-    """The audit rows of `kinds` written at or after `lo`, newest first, with who and the card, and the
-    text of the task or the event the row names (its ref is that id): [{kind, ref, reason, at, principal,
-    card, task, event}]."""
-    marks = ",".join("?" * len(kinds))
+async def history(tbl: str, record: str, limit: int) -> list[dict]:
+    """One record's change rows, newest first, since it was last forgotten: a forget ends its history."""
     async with _db.get_db() as c:
         cur = await c.execute(
-            "SELECT a.kind, a.ref, a.reason, a.at, a.principal, a.card, t.text AS task, e.summary AS event FROM audit a "
-            "LEFT JOIN tasks t ON t.id = a.ref LEFT JOIN events e ON e.id = a.ref "
-            f"WHERE a.kind IN ({marks}) AND a.at >= ? ORDER BY a.at DESC, a.rowid DESC", (*kinds, lo))
-        return [dict(r) for r in await cur.fetchall()]
+            "SELECT * FROM changes WHERE tbl=?1 AND record=?2 AND seq > COALESCE((SELECT max(seq) FROM changes "
+            "WHERE tbl=?1 AND record=?2 AND op='deleted'), 0) ORDER BY seq DESC LIMIT ?3", (tbl, record, limit))
+        return [_change(r) for r in await cur.fetchall()]
+
+
+async def last_who(tbl: str) -> dict[str, str | None]:
+    """Who changed each record of `tbl` last: {id: principal} ('' = Ken itself; None = not known). For
+    "tasks", a dependency added or removed is a change of the waiting task. One read for a whole list.
+    ponytail: reads every row of the table's history; a max(seq) per record when it grows."""
+    async with _db.get_db() as c:
+        cur = await c.execute("SELECT CASE tbl WHEN 'task_deps' THEN json_extract(record, '$[0]') ELSE record END AS id, "
+                              "principal FROM changes WHERE tbl IN (?, ?) ORDER BY seq",
+                              (tbl, "task_deps" if tbl == "tasks" else tbl))
+        return {r["id"]: r["principal"] for r in await cur.fetchall()}     # the newest row wins
+
+
+async def changes_between(lo: int, hi: int) -> list[dict]:
+    """The change rows committed in [lo, hi], newest first, each with the text of the task (a dependency:
+    the waiting task) or the event it names, as `task` / `event` (None when it names neither)."""
+    async with _db.get_db() as c:
+        cur = await c.execute(
+            "SELECT ch.*, t.text AS task, e.summary AS event FROM changes ch "
+            "LEFT JOIN tasks t ON t.id = CASE ch.tbl WHEN 'tasks' THEN ch.record "
+            "WHEN 'task_deps' THEN json_extract(ch.record, '$[0]') END "
+            "LEFT JOIN events e ON ch.tbl = 'events' AND e.id = ch.record "
+            "WHERE ch.at BETWEEN ? AND ? ORDER BY ch.at DESC, ch.seq DESC", (lo, hi))
+        return [_change(r) for r in await cur.fetchall()]
 
 
 async def _unown(c, kind: str) -> None:
@@ -580,7 +632,8 @@ async def _unown(c, kind: str) -> None:
     never silently the user's, and never taken over by a later record with the same slug."""
     row = await (await c.execute("SELECT subject FROM structured WHERE id=?", (kind,))).fetchone()
     if row is not None:
-        await c.execute("UPDATE tasks SET owner=? WHERE owner=?", (row["subject"] or kind.split(".", 1)[-1], kind))
+        for (tid,) in await (await c.execute("SELECT id FROM tasks WHERE owner=?", (kind,))).fetchall():
+            await _update(c, "tasks", tid, "UPDATE tasks SET owner=? WHERE id=?", (row["subject"] or kind.split(".", 1)[-1], tid))
 
 
 def _names(v, name: str) -> bool:
@@ -607,26 +660,36 @@ async def _unchat(c, kind: str) -> None:
                              json.dumps(keep, ensure_ascii=False), r["id"]))
 
 
+async def _forget(c, kind: str) -> bool:
+    await _begin(c)
+    for lk in await (await c.execute("SELECT * FROM links WHERE src=? OR dst=?", (kind, kind))).fetchall():
+        await c.execute("DELETE FROM links WHERE src=? AND dst=? AND rel=?", (lk["src"], lk["dst"], lk["rel"]))
+        await _changed(c, "links", _key(lk["src"], lk["rel"], lk["dst"]), dict(lk), None)   # links die with the record
+    for (tid,) in await (await c.execute("SELECT id FROM tasks WHERE project=?", (kind,))).fetchall():
+        await _update(c, "tasks", tid, "UPDATE tasks SET project=NULL WHERE id=?", (tid,))  # its tasks stay, on no project
+    await _unown(c, kind)
+    await _unchat(c, kind)
+    before = await _row(c, "structured", kind)
+    if before is not None:
+        await c.execute("DELETE FROM structured WHERE id=?", (kind,))
+        await _changed(c, "structured", kind, before, None)
+    # a forget forgets: the record's values leave its change rows and its links' rows; who, when and what stay
+    await c.execute("UPDATE changes SET diff='{}', evidence=NULL WHERE (tbl='structured' AND record=?1) OR "
+                    "(tbl='links' AND (json_extract(record, '$[0]')=?1 OR json_extract(record, '$[2]')=?1))", (kind,))
+    return before is not None
+
+
 async def delete_structured(kind: str, *, conn=None) -> bool:
     """Retire a maintained belief. Returns whether a row was actually removed
     (the id is the kind — one belief per kind). Pass `conn` to run inside an existing
     transaction (the consent-approve-forget path deletes belief + pending together);
     when `conn` is given the caller commits."""
     if conn is not None:
-        await conn.execute("DELETE FROM links WHERE src=? OR dst=?", (kind, kind))   # links die with the record
-        await conn.execute("UPDATE tasks SET project=NULL WHERE project=?", (kind,))  # its tasks stay, on no project
-        await _unown(conn, kind)
-        await _unchat(conn, kind)
-        cur = await conn.execute("DELETE FROM structured WHERE id=?", (kind,))
-        return cur.rowcount > 0
+        return await _forget(conn, kind)
     async with _db.get_db() as c:
-        await c.execute("DELETE FROM links WHERE src=? OR dst=?", (kind, kind))
-        await c.execute("UPDATE tasks SET project=NULL WHERE project=?", (kind,))
-        await _unown(c, kind)
-        await _unchat(c, kind)
-        cur = await c.execute("DELETE FROM structured WHERE id=?", (kind,))
+        ok = await _forget(c, kind)
         await c.commit()
-        return cur.rowcount > 0
+        return ok
 
 
 async def get_structured(prefix: str | None = None) -> list[StructuredEntry]:
@@ -664,14 +727,19 @@ async def set_links(src: str, links: list[dict], *, evidence: list[Evidence] | N
     sql = ("INSERT OR IGNORE INTO links (src, dst, rel, evidence, at) "
            "SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM structured WHERE id=?) "
            "AND EXISTS (SELECT 1 FROM structured WHERE id=?)")
-    n = 0
-    if conn is not None:
+
+    async def _do(c) -> int:
+        n = 0
         for r in rows:
-            n += (await conn.execute(sql, (*r, r[0], r[1]))).rowcount
+            if (await c.execute(sql, (*r, r[0], r[1]))).rowcount:
+                n += 1
+                await _changed(c, "links", _key(r[0], r[2], r[1]), None, {"evidence": r[3]})
         return n
+
+    if conn is not None:
+        return await _do(conn)
     async with _db.get_db() as c:
-        for r in rows:
-            n += (await c.execute(sql, (*r, r[0], r[1]))).rowcount
+        n = await _do(c)
         await c.commit()
     return n
 

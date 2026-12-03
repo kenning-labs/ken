@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Analytics and Settings, with the engine's tools and token routes mocked.
+// The shell, Analytics and Settings, with the engine's tools and token routes mocked.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Card, api, tokens } from "./api";
 import { Analytics, bins } from "./pages/Analytics";
 import { Settings } from "./pages/Settings";
+import { Shell } from "./Shell";
 import { isoLocal } from "./time";
 
 vi.mock("./api", async (real) => ({
@@ -121,5 +122,23 @@ describe("Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Faces" }));
     expect(localStorage.getItem("ken-faces")).toBe("on");
     expect(screen.queryByText(/Account|Subscription|Team/)).toBeNull();     // Ken Cloud's, later
+  });
+});
+
+describe("Shell", () => {
+  it("lists each page with its icon, keeps Settings apart, and puts only Log out in the account menu", async () => {
+    show(<Shell />);
+    expect(await screen.findAllByLabelText("1 open cards")).toHaveLength(2);   // the sidebar and the tab bar
+    const side = within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
+    expect(side.map((a) => a.textContent)).toEqual(["Home1", "Ask", "Ledger", "Analytics", "Agents", "Settings"]);
+    expect(side.every((a) => a.querySelector("svg.si"))).toBe(true);
+    expect(side.at(-1)!.previousElementSibling!.className).toBe("sp");          // Settings at the foot, apart
+    const tabs = within(screen.getByRole("navigation", { name: "Pages" })).getAllByRole("link");
+    expect(tabs.map((a) => a.getAttribute("href"))).toEqual(["/", "/ask", "/ledger", "/agents"]);
+    const tops = within(screen.getByRole("navigation", { name: "More" })).getAllByRole("link");
+    expect(tops.map((a) => a.getAttribute("aria-label"))).toEqual(["Analytics", "Settings"]);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Account" }), { key: "Enter" });
+    expect((await screen.findAllByRole("menuitem")).map((i) => i.textContent)).toEqual(["Log out"]);
+    expect(screen.queryByRole("menuitemradio")).toBeNull();                      // the theme is in Settings only
   });
 });

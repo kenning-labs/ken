@@ -211,6 +211,26 @@ CREATE TABLE IF NOT EXISTS dream_items (
   closed_at  INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_dream_items_status ON dream_items(status, created_at);
+
+-- Ask (ask.py): the owner's chat with Ken, one row per turn. thread = 'chat', a key the client picks,
+-- or 'card:<card id>'. Read and written only through the owner's /turns routes.
+CREATE TABLE IF NOT EXISTS chat_turns (
+  id        TEXT PRIMARY KEY,
+  thread    TEXT NOT NULL,
+  card_id   TEXT,                            -- the card a card thread is about
+  text      TEXT NOT NULL,                   -- what the owner asked
+  status    TEXT NOT NULL,                   -- working | done | stopped | failed
+  steps     TEXT NOT NULL DEFAULT '[]',      -- json: the tools Ken called; a write with its receipt
+  reply     TEXT,                            -- the model's whole answer (lead line, then paragraphs)
+  type      TEXT,                            -- the message type shown (one of ask.CONTRACTS)
+  data      TEXT,                            -- json: that type's data, from tool results only
+  sources   TEXT,                            -- json: [{kind, name, id?}] the entities it read
+  jev       TEXT,                            -- json: {pick, confidence, by, options}, or NULL
+  thumb     TEXT,                            -- up | down | NULL: with jev, Jev's eval set
+  at        INTEGER NOT NULL,
+  done_at   INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_chat_turns_thread ON chat_turns(thread, at);
 """
 
 

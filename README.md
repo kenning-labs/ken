@@ -200,6 +200,8 @@ matters, and sends Ken structured updates. Ken itself calls a model for a few jo
 | Decide whether a write is new, a duplicate or a conflict | [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions) (`gpt-6-luna`) |
 | Judge a write when Decisions cannot | `gpt-5.6-luna` |
 | Turn a free-text report (`tell`) into the right writes | `gpt-5.6-terra` |
+| Answer you in Ask (your chat with Ken), with Ken's own tools | `gpt-5.6-terra` |
+| Pick how an Ask answer shows (a table, a card, a list) | Decisions or Jev (see **Ask** below); text when neither is on |
 
 | You have | What Ken does |
 |---|---|
@@ -276,6 +278,38 @@ screens come in the next releases.
 The UI reads and writes through the same MCP tools as your agents. A release package holds the
 built UI, so you do not need Node. In a git checkout, build it once:
 `npm --prefix ui ci && npm --prefix ui run build`.
+
+</details>
+
+<details>
+<summary><b>Ask:</b> your chat with Ken, and Jev to pick how each answer shows</summary>
+
+Ask is your own chat with Ken. Ken answers with its own tools, on the `reasoning` model under
+`llm:` (to pin a model: `llm.overrides.Ask`). Only your token, or the web UI's login, can use it:
+an agent's token gets 403. What Ask writes is yours, as if you typed it (source "Ken chat").
+
+The routes: `POST /turns` `{text, thread?, card_id?}` starts a turn (202). Poll
+`GET /turns/<id>` until `status` is no longer `working`; it lists the tools Ken used so far.
+`POST /turns/<id>/stop` stops it. `GET /turns?thread=<key>` reads one thread. `POST
+/turns/<id>/thumb` `{thumb: "up" | "down"}` grades the answer. A turn about a card
+(`card_id`) has the card in its context; you answer the card with its own Yes and No. Ask never
+answers a card, forgets or applies a fix by itself: text in your ledger comes from others too.
+
+Each answer is one line of text plus one element: a table, a card, a grouped list, a timeline and
+so on. Ken drops each element that the data it read cannot fill. A Decisions client then picks one
+of the rest. Turn on TypeSafe's Jev for Ask only (the writes keep their judge under `decisions:`):
+
+```yaml
+ask:
+  decisions:
+    provider: jev
+    api_key: "YOUR_TYPESAFE_API_KEY"
+```
+
+With no `ask.decisions`, Ask uses `decisions:`, the client that judges the writes.
+
+With no Decisions client, or when it fails or is not sure, the answer is text only. Your thumbs,
+with the pick and its confidence, are Jev's eval set.
 
 </details>
 

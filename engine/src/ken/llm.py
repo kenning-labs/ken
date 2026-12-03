@@ -15,9 +15,11 @@ inventing them. OpenAI reasoning models reject function tools on
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
+import signal
 from typing import Protocol
 
 # Built-in tier -> model, per provider. Config overrides these; with no config, these apply.
@@ -56,6 +58,9 @@ class OpenAILLM:
         # "responses" (default): the tool loop runs on /v1/responses. "chat": it runs on
         # /v1/chat/completions, for OpenAI-compatible hosts that have no /v1/responses.
         self._api_style = api_style
+
+    async def aclose(self) -> None:
+        await self._client.close()
 
     async def complete(self, system: str, messages: list[dict], *,
                        tools: list | None = None, max_hops: int = _MAX_TOOL_HOPS) -> str:
@@ -229,13 +234,17 @@ class ClaudeCodeLLM:
         elif not persist:
             args += ["--no-session-persistence"]
         self._cwd.mkdir(mode=0o700, parents=True, exist_ok=True)   # a missing cwd fails every call
+        # its own process group: a timeout or a cancel (Stop in Ask) kills claude and every child it started
         proc = await asyncio.create_subprocess_exec(
             *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE, cwd=self._cwd)
+            stderr=asyncio.subprocess.PIPE, cwd=self._cwd, start_new_session=True)
         try:
             raw, err = await asyncio.wait_for(proc.communicate(prompt.encode()), self._timeout)
-        except TimeoutError:
-            proc.kill()
+        except (TimeoutError, asyncio.CancelledError) as exc:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             raise RuntimeError(f"claude -p timed out after {self._timeout:.0f}s")
         try:
             out = json.loads(raw.decode() or "{}")

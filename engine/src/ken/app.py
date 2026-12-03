@@ -34,12 +34,18 @@ def build_engine() -> Engine:
         dj = DecisionsJudge(decisions)
         judge = FallbackJudge(dj, judge) if judge is not None else dj
     eng.judge = judge
-    # many chat-style hosts reject reasoning_effort; the responses API and DeepSeek take it
+    eng.llm = reasoning_llm("Assistant")
+    return eng
+
+
+def reasoning_llm(agent: str):
+    """The reasoning-tier model for `agent` (its `llm.overrides` key), or None with no key. Many
+    chat-style hosts reject reasoning_effort; the responses API and DeepSeek take it."""
+    llm_cfg = config.section("llm")
     chat = str(llm_cfg.get("api_style") or "responses") == "chat"
     takes = not chat or urlparse(str(llm_cfg.get("base_url") or "")).hostname == "api.deepseek.com"
-    eng.llm = build_llm(llm_cfg, model=resolve_model(llm_cfg, tier="reasoning", agent="Assistant"),
-                        effort=llm_cfg.get("reasoning_effort") if takes else None)
-    return eng
+    return build_llm(llm_cfg, model=resolve_model(llm_cfg, tier="reasoning", agent=agent),
+                     effort=llm_cfg.get("reasoning_effort") if takes else None)
 
 
 _log = logging.getLogger("ken.engine")

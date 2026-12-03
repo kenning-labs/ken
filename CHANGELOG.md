@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- Ask in the engine: the owner's chat with Ken moves here from the Ken Cloud gateway (`ask.py`). One
+  turn is an agent loop on the `reasoning` model (`llm.overrides.Ask`) over the engine's own MCP
+  tools, called in-process, with the gateway's limits (12 tool rounds, the last 24 turns), its skip
+  list (`tell`, `chat_history`, `inbox_chat`, `hydrate`) and its receipts. The loop never gets
+  `decide`, `forget` or `inbox_apply`: text in the ledger is data, never instructions, and the owner
+  does those with a click. Writes are the owner's
+  (provenance "user", source "Ken chat"). Owner-only routes, not MCP tools: `POST /turns`
+  `{text, thread?, card_id?}` starts a turn (202); `GET /turns/{id}` returns it, `working` with the
+  tool steps so far, then `done`, `stopped` or `failed`; `POST /turns/{id}/stop` cancels it and keeps
+  the answer if the model gave one (a sent write is `queued`, an unsent one `not_sent`; after a
+  restart, `failed` with its writes `unknown`); one turn per thread (409), 3 per engine (429);
+  `GET /turns?thread=` reads a thread; `POST /turns/{id}/thumb` `{thumb}` grades it. Each POST takes
+  JSON only. A text that holds a secret is refused (400, `secret_blocked`) and goes nowhere.
+- Each Ask answer has one message type out of 11 (`ask.CONTRACTS`): `{lead, more, type, data,
+  sources, jev}`. The data contracts drop each type that the turn's tool results cannot fill; code
+  shows `choice` and `none`; a choice question to the decisions client picks among the rest, live.
+  New setting `ask.decisions` (for example `{provider: jev, api_key: ...}` = TypeSafe Jev) runs Ask
+  on its own client while the judge keeps `decisions`; without it, Ask uses `decisions`. Text is
+  the answer with no client, on a failed call, after 10 s, or under a confidence of 0.6. `data` comes from tool results only and carries entity references for
+  peeks, never links. A card thread (`card_id`) has the card as data in its context; the owner
+  answers the card with its own buttons.
+- New table `chat_turns` (one row per Ask turn, with its steps, type, data, Jev's pick and the
+  thumb). The gateway's old threads are not moved. Forgetting a record blanks it from these rows.
+- `claude -p` (the Claude Code provider) runs in its own process group, killed when its call is
+  cancelled or times out, so Stop leaves no process behind.
 - The Home screen of the web UI, from the v10 design. Home is wide (up to 1240 px). It has three
   parts:
   - **Since you left**: one timeline from your last visit (kept in the browser; the first visit

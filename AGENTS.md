@@ -10,8 +10,9 @@ commitments, people, projects, preferences and events in one SQLite file. AI app
 context and propose writes through typed MCP tools. Every write goes through a consent gate: a
 judge checks it, and a write the judge is not sure of becomes a card that the owner answers.
 
-Agents run **outside** Ken, as MCP clients. Ken itself runs three model jobs: the judge, the
-reader of free-text `tell` reports (`reconcile()`, author tag "kip"), and the nightly Dreamer.
+Agents run **outside** Ken, as MCP clients. Ken itself runs four model jobs: the judge, the
+reader of free-text `tell` reports (`reconcile()`, author tag "kip"), the nightly Dreamer, and Ask
+(`ask.py`), the owner's own chat with Ken.
 
 ## Where things are
 
@@ -22,6 +23,7 @@ reader of free-text `tell` reports (`reconcile()`, author tag "kip"), and the ni
 | `engine/src/ken/consent/` | the gate and the judge: the only path to a write |
 | `engine/src/ken/captures.py` | the typed writes behind the MCP tools |
 | `engine/src/ken/agents/assistant.py` | the reader of `tell` reports ("kip") |
+| `engine/src/ken/ask.py` | Ask: the owner's chat, its message types and the Jev pick |
 | `engine/src/ken/dream.py`, `maintain.py` | the nightly check and the stale-task pass |
 | `engine/src/ken/memory/store.py`, `db.py` | the store and the schema |
 | `engine/tests/` | the tests |
@@ -56,8 +58,8 @@ push for secrets.
    in the README.
 6. **A change to the `tell` prompt** in `agents/assistant.py` needs a new run of
    `ken eval reconcile`. Give the result in the pull request.
-7. **No agents inside the engine.** The engine runs `reconcile()`, the judge, the maintainer
-   and the Dreamer, and nothing else. Do not add an in-engine agent, a connector or a scheduler
+7. **No agents inside the engine.** The engine runs `reconcile()`, the judge, the maintainer,
+   the Dreamer and the owner's Ask, and nothing else. Do not add an in-engine agent, a connector or a scheduler
    for one. A new job that needs data from outside is an MCP client.
 
 ## If you are an agent that uses Ken

@@ -9,6 +9,7 @@ import { Unauthorized } from "./api";
 import { Toasts, toast } from "./parts";
 import { Shell, applyTheme } from "./Shell";
 import { Home } from "./pages/Home";
+import { Ledger } from "./pages/Ledger";
 import { Login } from "./pages/Login";
 import { Placeholder } from "./pages/Placeholder";
 
@@ -35,7 +36,7 @@ createRoot(document.getElementById("root")!).render(
           <Route element={<Shell />}>
             <Route index element={<Home />} />
             <Route path="ask" element={<Placeholder title="Ask" />} />
-            <Route path="ledger/*" element={<Placeholder title="Ledger" />} />
+            <Route path="ledger/*" element={<Ledger />} />
             <Route path="analytics" element={<Placeholder title="Analytics" />} />
             <Route path="agents/*" element={<Placeholder title="Agents" />} />
             <Route path="settings/*" element={<Placeholder title="Settings" />} />

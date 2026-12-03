@@ -529,6 +529,14 @@ async def changelog(kind: str) -> list[dict]:
     return [e for e in json.loads(row["changelog"] or "[]") if isinstance(e, dict)] if row else []
 
 
+async def last_who() -> dict[str, str | None]:
+    """Each record's last changelog `who`: the principal of its last change ('' = Ken itself; None on an
+    entry from before Ken kept who). One read for a caller that lists the whole world."""
+    async with _db.get_db() as c:
+        cur = await c.execute("SELECT id, json_extract(changelog, '$[#-1].who') AS who FROM structured")
+        return {r["id"]: r["who"] for r in await cur.fetchall()}
+
+
 async def changelog_since(lo: int) -> list[tuple[str, dict]]:
     """Every changelog entry written at or after `lo`, across all records: [(kind, entry)].
     ponytail: scans every record's changelog in SQL; a `changes` table (Phase 2) when it grows."""

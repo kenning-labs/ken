@@ -55,8 +55,12 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
 4. **The reply** goes to the outbox with the action's id, the true outcome and the ids of the
    cards it raised. The MCP server waits for it. With the engine stopped, a write answers
    `queued` and applies when the engine starts.
-5. **A card** waits in `pending` until the owner answers it: `decide`, `ken decide`, or a tap in an
-   app. Only the owner's token can answer. Yes applies the write. A card for a commitment edit (done,
+5. **A card** waits in `pending` until the owner answers it: `decide`, `answer`, `ken decide`, or a
+   tap in an app. Only the owner's token can answer. The card API reads the same storage: `cards`
+   lists the open cards (from `pending`) and the answered ones (the `card_outcome` rows), `card`
+   shows one, with the change rows its answer made (`changes.card`), and `answer` is `decide`
+   followed by the card as it stands, when the caller may read it. Each caller sees only the kinds
+   it may read. Yes applies the write. A card for a commitment edit (done,
    drop, move, assign, link) is applied by the gate itself; any other action closes as failed,
    because nothing in Ken performs it. A `hydrate` batch skips the judge and raises one card for
    all its items. Every answer is kept as a `card_outcome` audit row; `events(answers=true)`

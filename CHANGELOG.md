@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Home: when Needs you and Due sit side by side (1100 px and wider), their cards' top edges now align.
+  The Needs you heading has its own row over the left column; Due starts on the next row.
 - Fix: forgetting a person no longer makes the owner of their commitments "you". The commitments keep the
   person's name: the record's subject, else its title (`ruth lin`). A saved record's subject is often
   "you" (the gate's word for a record about the user), and the forget wrote that word as the owner. Ken

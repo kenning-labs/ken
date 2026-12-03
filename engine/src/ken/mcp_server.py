@@ -17,9 +17,10 @@ prefix instead: https://<your-host>/t/<token>/mcp — the secret is then in a UR
 propose; their writes are world input); `ken token add` makes a caller with its own token and
 rights (principals.py). Every tool and route needs one right, checked by `principals.allowed()`.
 The same server answers `POST /` (text in, kip's reply out — the iPhone Shortcut) and
-`GET /today`, and for the owner's token only `/tokens` and `/secret-check` (Ken Cloud's Settings
-and chat). It also serves the web UI (webui.py): its files to anyone, its data only to the owner,
-through a session cookie from `POST /login`. The Bearer token is the only gate: set one before you
+`GET /today`, and for the owner's token only `/tokens`, `/secret-check` (Ken Cloud's Settings
+and chat) and `/turns` (Ask, the owner's chat with Ken: ask.py). It also serves the web UI
+(webui.py): its files to anyone, its data only to the owner, through a session cookie from
+`POST /login`. The Bearer token is the only gate: set one before you
 expose it.
 """
 from __future__ import annotations
@@ -39,7 +40,7 @@ from collections import Counter
 from contextvars import ContextVar
 from datetime import datetime
 
-from . import __version__, config, db, filters, principals
+from . import __version__, ask, config, db, filters, principals
 from .captures import BATCH
 from .consent import gate
 from .contracts import Action, ActionKind, RenderableKind, link_sentence
@@ -1214,7 +1215,9 @@ REQUIRES = {
 }
 ROUTE_REQUIRES = {"POST /": "propose:any", "GET /today": "read:tasks", "GET /pending": "read:any"}
 # the routes only the owner principal may call (http_app's not_owner); every HTTP route is here or above
-OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "DELETE /tokens/{name}", "POST /secret-check"})
+OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "DELETE /tokens/{name}", "POST /secret-check",
+                          "POST /turns", "GET /turns", "GET /turns/{turn_id}", "POST /turns/{turn_id}/stop",
+                          "POST /turns/{turn_id}/thumb"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
 # the web UI's routes (http_app), open to anyone: they hold no data. A GET of a path no route has also
 # gets the UI's files (the router's default); /login takes `http.token` once and sets a session cookie.
@@ -1698,10 +1701,11 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
     # The owner's routes (OWNER_ROUTES): the callers and their tokens, and the secret check (Ken Cloud's
     # chat). Not MCP tools: every OAuth app acts as the owner, so a tool would let any app make tokens.
     # Owner = the owner principal only; a principal with every right is still not the owner.
-    async def not_owner() -> JSONResponse | None:
-        if not (accepted or await principals.any_token()):
+    async def not_owner(tokenless: bool = False) -> JSONResponse | None:
+        if not tokenless and not (accepted or await principals.any_token()):
             # no token anywhere: the gate is off and every caller (a web page's form post too) is the
             # owner. The first token comes from `ken token add` or `http.token`, never from here.
+            # Ask (tokenless=True) is open there, as /mcp is: the gate lets only this machine's own apps in.
             return JSONResponse({"error": "forbidden: no token is set; make one with `ken token add`"}, 403)
         p = await _principal()
         return None if p is not None and p.id == principals.OWNER_ID else JSONResponse(
@@ -1759,6 +1763,62 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         if body is None or not isinstance(body.get("text"), str):
             return JSONResponse({"error": 'send JSON: {"text": "..."}'}, 400)
         return JSONResponse({"secret": filters.secret(body["text"])})
+
+    # Ask (ask.py): the owner's chat with Ken. Not MCP tools, for the reason above: every OAuth app acts as
+    # the owner, and a tool would put Ken's own model loop in every connected app's tool list. A turn runs in
+    # the background: POST starts it (202), the client polls GET /turns/{id} (the steps so far), and Stop
+    # cancels it, so no request stays open for the 30-90 s a long turn can take. Open on a tokenless engine
+    # too, as /mcp is; so each POST takes JSON only, which a page on another site cannot send without a
+    # preflight that Ken never answers.
+    async def not_ask(request: Request) -> JSONResponse | None:
+        if no := await not_owner(tokenless=True):
+            return no
+        kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if request.method == "POST" and kind != "application/json":
+            return JSONResponse({"error": "send JSON (content-type: application/json)"}, 415)
+        return None
+
+    @srv.custom_route("/turns", methods=["POST"])
+    async def turns_start(request: Request) -> JSONResponse:
+        """{text, thread?, card_id?} -> 202 the turn, status working."""
+        if no := await not_ask(request):
+            return no
+        body = await json_body(request)
+        if body is None:
+            return JSONResponse({"error": 'send JSON: {"text": "...", "thread": "chat", "card_id": "..."}'}, 400)
+        code, out = await ask.start(srv, body.get("text"), body.get("thread") or "", body.get("card_id") or "")
+        return JSONResponse(out, code)
+
+    @srv.custom_route("/turns", methods=["GET"])
+    async def turns_thread(request: Request) -> JSONResponse:
+        """?thread=chat (or card:<card_id>) -> {thread, turns}: its newest 200 turns, oldest first."""
+        if no := await not_ask(request):
+            return no
+        thread = request.query_params.get("thread") or "chat"
+        return JSONResponse({"thread": thread, "turns": await ask.turns(thread)})
+
+    @srv.custom_route("/turns/{turn_id}", methods=["GET"])
+    async def turns_one(request: Request) -> JSONResponse:
+        if no := await not_ask(request):
+            return no
+        turn = await ask.view(request.path_params["turn_id"])
+        return JSONResponse(turn) if turn else JSONResponse({"error": "no such turn"}, 404)
+
+    @srv.custom_route("/turns/{turn_id}/stop", methods=["POST"])
+    async def turns_stop(request: Request) -> JSONResponse:
+        if no := await not_ask(request):
+            return no
+        turn = await ask.stop(request.path_params["turn_id"])
+        return JSONResponse(turn) if turn else JSONResponse({"error": "no such turn"}, 404)
+
+    @srv.custom_route("/turns/{turn_id}/thumb", methods=["POST"])
+    async def turns_thumb(request: Request) -> JSONResponse:
+        """{thumb: "up" | "down" | null} -> the turn."""
+        if no := await not_ask(request):
+            return no
+        body = await json_body(request)
+        code, out = await ask.thumb(request.path_params["turn_id"], (body or {}).get("thumb", "?"))
+        return JSONResponse(out, code)
 
     # The web UI's login on a self-hosted engine. A tokenless loopback engine needs none: every caller
     # there is the owner. ponytail: sessions in memory, per process; a restart ends them (log in again).

@@ -15,6 +15,7 @@ inventing them. OpenAI reasoning models reject function tools on
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -234,8 +235,11 @@ class ClaudeCodeLLM:
             stderr=asyncio.subprocess.PIPE, cwd=self._cwd)
         try:
             raw, err = await asyncio.wait_for(proc.communicate(prompt.encode()), self._timeout)
-        except TimeoutError:
-            proc.kill()
+        except (TimeoutError, asyncio.CancelledError) as exc:    # a cancel = Stop in Ask: no orphan process
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             raise RuntimeError(f"claude -p timed out after {self._timeout:.0f}s")
         try:
             out = json.loads(raw.decode() or "{}")

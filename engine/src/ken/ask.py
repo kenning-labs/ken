@@ -1,0 +1,503 @@
+"""Ask: the owner's chat with Ken, in the engine.
+
+One turn is one agent loop over the engine's own MCP tools, called in-process (no MCP hop to itself),
+as the owner: a write is the owner's (provenance "user", source "Ken chat", unless the model set them)
+and goes through the inbox and the gate like any other write. Then the answer gets ONE message type:
+the data contracts below drop each type that the turn's tool results cannot fill, and a choice question
+to the decisions client (`decisions.provider: jev` = TypeSafe Jev) picks one of the rest. Text is the
+fallback: no decisions client, a failed or late call, or a confidence under JEV_MIN. The type's data
+comes from the tool results only, never from the model's words.
+
+A turn runs as a task in the HTTP server's process. `start` stores it and answers at once; the client
+polls `view` (the tool steps so far while it works) and may `stop` it. So no request stays open for the
+30-90 s a long turn takes. The turns live in `chat_turns`; a thumb on a turn, kept with Jev's pick and
+confidence, is Jev's eval set. Only the owner reaches this: the /turns routes in mcp_server.http_app.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from collections import Counter
+from datetime import datetime
+from typing import NamedTuple
+
+from . import config, db, filters, principals
+from .contracts import NOUN
+from .decisions import build_decisions
+from .tools.base import Tool
+from .util import new_id, now_ms
+
+_log = logging.getLogger("ken.ask")
+
+SOURCE = "Ken chat"
+MAX_TEXT = 4000
+MAX_HOPS = 12            # tool rounds in one turn; then one tools-off round forces the answer
+HISTORY = 24             # earlier turns of the thread the model sees
+TOOL_CAP = 20_000        # the characters of one tool result the model reads
+ROWS_MAX = 50            # rows in one element's data; the peek's "show all" reads the rest
+SOURCES_MAX = 12
+SKIP = {"tell", "chat_history", "inbox_chat", "hydrate"}   # the engine's own chat and onboarding: not for a loop
+FAIL = {"forbidden", "error", "busy", "blocked", "not_saved", "no_item", "no_such_card", "no_record", "slot_invalid",
+        "slot_held", "reschedule_invalid", "none", "invalid", "empty", "task_absent", "ambiguous", "link_absent",
+        "cycle", "stale", "secret_blocked"}
+# ponytail: one threshold for every type (mockup v10, step 4); per type from the thumbs once they are many
+JEV_MIN = 0.6
+THREAD = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+STOPPED = "You stopped Ken. What it did before that is listed below."
+FAILED = ("Ken stopped before it finished (the model did not answer). What it did is listed below; "
+          "ask again for the rest.")
+
+PERSONA = """You are Ken, the user's context engine, answering in Ask. Ken holds their commitments, people,
+projects, preferences and what happened. Your tools read and change it. Rules:
+- Look things up before you answer: call the tools; never guess what Ken holds. Say that something is not
+  recorded only after a search found nothing (tasks with status=all and find include done ones).
+- A commitment has two times: `deadline` (by when) and `slot` (when the user works on it). "Move it",
+  "postpone", "push to 9pm" about planned work moves the slot (schedule_task, keep its minutes); a new
+  deadline is reschedule_task.
+- Do what the user asks with the tools, then say what you did. Report only what a tool result confirms. A
+  write that raised a card is NOT saved yet: say Ken asks them to confirm it.
+- Answer first, in ONE sentence of at most 140 characters. Ken shows the records you read under it, so do
+  not list them again. Add at most two short paragraphs, after a blank line, only when one sentence is not
+  enough.
+- Plain words, short sentences, no hype. Address the user as "you". Never show ids or links: name the
+  person, project or commitment."""
+
+CARD_RULES = """This thread is about ONE card that waits for the user's answer (below). Help them decide: look up
+what it touches with the tools. When they clearly say yes or no, answer it with decide(card_id, approved),
+with `edited` = their corrected value on a yes, then say what changed. Never decide before they said so."""
+CARD_GONE = """This thread was about one card, and that card is no longer open (it was answered or replaced).
+Do not try to answer it again."""
+
+PICK = ("Pick how Ken shows its answer to the user's question: one element under the one-line answer. Each "
+        "choice names what it shows; every choice here has the data it needs. Text = the words only.")
+
+_RUNNING: dict[str, tuple[str, asyncio.Task | None]] = {}   # turn id -> (thread, task): the turns working now
+
+
+# ── the data contracts ──────────────────────────────────────────────────────────────────────────
+# results = [(tool name, parsed result)] of one turn, oldest first. Each builder returns the type's data
+# from them, or None when they cannot fill it. Data holds entity refs ({kind, name} or a commitment's
+# {kind, id, name}) for peeks, never a URL or the evidence.
+
+def _cm(r: dict) -> dict:
+    return {"kind": "commitment", "id": r.get("id"), "name": r.get("text"), "deadline": r.get("deadline"),
+            "lane": r.get("lane"), "status": r.get("status") or "open", "owner": r.get("owner"),
+            "project": r.get("project")}
+
+
+def _change(r: dict) -> dict:
+    return {"kind": r.get("kind"), "name": r.get("entry"), "change": r.get("change"), "who": r.get("who"),
+            "by": r.get("by"), "at": r.get("at"), **({"id": r["task_id"]} if r.get("task_id") else {})}
+
+
+def _newest(results, tools: tuple, key: str) -> list:
+    """The rows under `key` of the newest result of `tools` that has any."""
+    for name, out in reversed(results):
+        if name in tools and isinstance(out, dict) and out.get(key):
+            return out[key]
+    return []
+
+
+def _who_is(results) -> dict | None:
+    """The newest who_is answer."""
+    return next((out for name, out in reversed(results) if name == "who_is" and isinstance(out, dict)), None)
+
+
+def _known(results, person: bool) -> dict | None:
+    e = _who_is(results)
+    return e if e and e.get("known") and (e.get("kind") == "person") == person else None
+
+
+def _links(e: dict) -> list[dict]:
+    return [{"kind": lk.get("kind"), "name": lk.get("name"), "rel": lk.get("rel")} for lk in e.get("links") or []]
+
+
+def _entry(results):
+    e = _known(results, person=False)
+    return e and {"kind": e["kind"], "name": e["name"], "note": e.get("note"), "links": _links(e),
+                  "updated": e.get("updated"), "by": ((e.get("history") or [{}])[0]).get("who")}
+
+
+def _person(results):
+    e = _known(results, person=True)
+    mine = [_cm(r) for r in _newest(results, ("tasks",), "tasks") if (r.get("owner") or "").lower() == e["name"].lower()] if e else []
+    return e and {"name": e["name"], "note": e.get("note"), "links": _links(e), "commitments": mine[:ROWS_MAX]}
+
+
+def _table(results):
+    for name, out in reversed(results):
+        if isinstance(out, dict) and name in ("tasks", "find", "changes"):
+            rows = [_change(r) for r in out.get("changes") or []] if name == "changes" else \
+                   [_cm(r) for r in out.get("tasks") or []]
+            if len(rows) >= 3:
+                return {"of": "changes" if name == "changes" else "commitments", "rows": rows[:ROWS_MAX]}
+    return None
+
+
+def _group(results):
+    rows = [_cm(r) for r in _newest(results, ("tasks", "find"), "tasks")]
+    for key in ("owner", "project", "lane"):
+        keys = list(dict.fromkeys(r[key] for r in rows))
+        if len(rows) >= 3 and len(keys) >= 2:
+            return {"by": key, "groups": [{"key": k, "rows": [r for r in rows if r[key] == k][:ROWS_MAX]} for k in keys]}
+    return None
+
+
+def _progress(results):
+    rows = [_cm(r) for r in _newest(results, ("tasks",), "tasks")]
+    projects = {r["project"] for r in rows}
+    if not rows or len(projects) != 1 or None in projects:
+        return None
+    open_ = sorted((r for r in rows if r["status"] == "open"), key=lambda r: (r["deadline"] is None, r["deadline"] or ""))
+    return {"project": {"kind": "project", "name": rows[0]["project"]}, "done": sum(r["status"] == "done" for r in rows),
+            "open": len(open_), "overdue": sum(r["lane"] == "overdue" for r in open_), "next": open_[0] if open_ else None}
+
+
+def _timeline(results):
+    for name, out in reversed(results):
+        if isinstance(out, dict) and name in ("events", "find", "changes"):
+            rows = ([{"what": f"{r.get('change')}: {r.get('entry')}", "when": r.get("at"), "who": r.get("who")}
+                     for r in out.get("changes") or []] if name == "changes" else
+                    [{"what": r.get("what"), "when": r.get("when")} for r in out.get("events") or []])
+            if len(rows) >= 2:
+                return {"events": rows[:ROWS_MAX]}
+    return None
+
+
+def _chart(results):
+    days = Counter(str(r.get("at") or "")[:10] for r in _newest(results, ("changes",), "changes"))
+    days.pop("", None)
+    return {"unit": "changes", "points": [{"day": d, "n": days[d]} for d in sorted(days)]} if len(days) >= 3 else None
+
+
+def _diff(results):
+    e = _who_is(results)
+    h = next((h for h in (e or {}).get("history") or [] if "was" in h), None)   # newest first
+    return h and {"kind": e["kind"], "name": e["name"], "field": "note", "was": h["was"], "now": e.get("note"),
+                  "who": h.get("who"), "by": h.get("by"), "when": h.get("when"), "why": h.get("detail"),
+                  **({"card_id": h["card_id"]} if h.get("card_id") else {})}
+
+
+def _choice(results):
+    """The turn ended on a name Ken could not place, with 2 to 4 near matches."""
+    name, e = results[-1] if results else ("", None)
+    similar = (e or {}).get("similar") or [] if name == "who_is" and isinstance(e, dict) else []
+    return {"options": [{"name": n} for n in similar]} if 2 <= len(similar) <= 4 and not e.get("known") else None
+
+
+_EMPTY = {"find": lambda o: not (o.get("beliefs") or o.get("tasks") or o.get("events")),
+          "who_is": lambda o: not o.get("known"),
+          "tasks": lambda o: not (o.get("tasks") or o.get("closed_matches")),
+          "events": lambda o: not o.get("events"),
+          "changes": lambda o: not o.get("changes")}
+
+
+def _none(results):
+    if not results or any(n not in _EMPTY or not isinstance(o, dict) or not _EMPTY[n](o) for n, o in results):
+        return None          # a write, another read, or a read that found something
+    e = _who_is(results) or {}
+    return {"searched": list(dict.fromkeys(n for n, _ in results)), "closest": [{"name": n} for n in e.get("similar") or []]}
+
+
+class Contract(NamedTuple):
+    tools: tuple             # the tool results that can fill the type
+    shows: str               # what it shows: Jev reads this
+    fill: object             # results -> data | None
+    jev: bool = True         # False: code shows it on its sure case, Jev never picks it
+
+
+# The 13 message types (mockups v10, Ask elements) and which tool results fill each.
+CONTRACTS: dict[str, Contract] = {
+    "text": Contract((), "words only: no element fits, or a short answer needs none", lambda r: None),
+    "entry": Contract(("who_is",), "one entry card: a project, asset, decision or rule, its note and links", _entry),
+    "person": Contract(("who_is", "tasks"), "one person card: their note, projects and open commitments", _person),
+    # no tool reads an agent yet (its rights and last use are the owner's GET /tokens): never filled
+    "agent": Contract((), "one agent card: platform, rights, last read", lambda r: None),
+    "table": Contract(("tasks", "find", "changes"), "a table: 3 or more commitments or changes with the same fields", _table),
+    "chart": Contract(("changes",), "a small chart: the ledger's changes per day, 3 days or more", _chart),
+    "timeline": Contract(("events", "find", "changes"), "a mini timeline: what happened, in time order", _timeline),
+    "diff": Contract(("who_is",), "before and after: a note's old and new value, who said yes and when", _diff),
+    "group": Contract(("tasks", "find"), "a grouped list: commitments by owner, project or lane", _group),
+    "progress": Contract(("tasks",), "progress of one project: done, open, overdue and the next commitment", _progress),
+    # needs one decision or rule with its links and the reads per agent: no read gives that yet
+    "affects": Contract((), "what one decision or rule touches, and who reads it", lambda r: None),
+    "choice": Contract(("who_is",), "2 to 4 entries the question could mean", _choice, jev=False),
+    "none": Contract(tuple(_EMPTY), "nothing in Ken answers it: what was searched, the closest names", _none, jev=False),
+}
+
+
+def _sources(results) -> list[dict]:
+    """The entities the turn read, as refs for peeks: commitments by id, the rest by kind and name."""
+    refs: dict[tuple, dict] = {}
+
+    def add(ref: dict) -> None:
+        if ref.get("name"):
+            refs.setdefault((ref["kind"], ref.get("id") or ref["name"]), ref)
+    for name, out in results:
+        if not isinstance(out, dict):
+            continue
+        for r in (out.get("tasks") or []) if name in ("tasks", "find") else []:
+            add({"kind": "commitment", "id": r.get("id"), "name": r.get("text")})
+        for b in (out.get("beliefs") or []) if name == "find" else []:
+            ns = str(b.get("kind") or "").split(".", 1)[0]
+            add({"kind": NOUN.get(ns, ns), "name": b.get("name")})
+        if name == "who_is" and out.get("known"):
+            add({"kind": out.get("kind"), "name": out.get("name")})
+        if name == "get_context" and isinstance(out.get("task"), dict):
+            add({"kind": "commitment", "id": out["task"].get("id"), "name": out["task"].get("text")})
+            for r in out.get("related") or []:
+                add({"kind": r.get("kind"), "name": r.get("name")})
+    return list(refs.values())[:SOURCES_MAX]
+
+
+async def pick(client, question: str, answer: str, results: list) -> tuple[str, dict | None, dict | None]:
+    """(type, data, jev): code's sure cases first, then the types whose contract holds, then Jev's choice
+    among them. jev = {pick, confidence, by, options} whenever the client answered, also when its pick
+    lost to the threshold, so a thumb can grade it."""
+    for t in ("choice", "none"):
+        if (data := CONTRACTS[t].fill(results)) is not None:
+            return t, data, None
+    kept: dict[str, dict | None] = {"text": None}
+    for t, c in CONTRACTS.items():
+        if c.jev and c.tools and (data := c.fill([(n, o) for n, o in results if n in c.tools])) is not None:
+            kept[t] = data
+    if client is None or len(kept) < 2:          # the API refuses a choice of one
+        return "text", None, None
+    q = {"type": "choice", "name": "message_type", "instructions": PICK,
+         "choices": [{"value": t, "description": CONTRACTS[t].shows} for t in kept]}
+    state = {"question": question, "answer": answer[:600], "found": dict(Counter(s["kind"] for s in _sources(results)))}
+    ans = ((await client.decide([q], state)) or {}).get("message_type") or {}
+    try:
+        choice, conf = str(ans.get("choice")), float(ans.get("confidence") or 0.0)
+    except (TypeError, ValueError):
+        choice, conf = "", 0.0
+    if ans.get("type") != "choice" or choice not in kept:    # failed, late, refused or unknown: text
+        return "text", None, None
+    jev = {"pick": choice, "confidence": conf, "by": getattr(client, "label", "decisions"), "options": list(kept)}
+    return (choice, kept[choice], jev) if conf >= JEV_MIN else ("text", None, jev)
+
+
+# ── the turn ────────────────────────────────────────────────────────────────────────────────────
+
+def _llm():
+    """The model: the engine's own `llm`, on the reasoning tier (override key `Ask`). Tests replace this."""
+    from .app import reasoning_llm
+    return reasoning_llm("Ask")
+
+
+def _decisions():
+    """The type picker: the `decisions` client (Jev with `decisions.provider: jev`), or None. Tests replace this."""
+    return build_decisions(config.section("decisions"), config.section("llm"))
+
+
+def _receipt(out, title: str) -> dict:
+    """A write as a receipt: its outcome word, whether it worked, the text the user reads."""
+    if isinstance(out, dict):
+        outcome, text = str(out.get("outcome") or "done"), str(out.get("text") or out.get("reply") or "")
+    else:
+        outcome, text = "done", str(out)
+    return {"outcome": outcome, "ok": outcome not in FAIL, "text": (text or title)[:300]}
+
+
+async def _save(turn_id: str, **cols) -> None:
+    sets = ", ".join(f"{k}=?" for k in cols)
+    vals = [v if v is None or isinstance(v, (str, int)) else json.dumps(v, ensure_ascii=False) for v in cols.values()]
+    async with db.get_db() as c:
+        await c.execute(f"UPDATE chat_turns SET {sets} WHERE id=?", (*vals, turn_id))
+        await c.commit()
+
+
+async def _tools(srv, turn_id: str, steps: list, results: list) -> list[Tool]:
+    """The engine's MCP tools, called in-process through the server (its rights check included), each
+    call recorded as a step (a write with its receipt) and its parsed result kept for the contracts."""
+    out = []
+    for t in await srv.list_tools():
+        if t.name in SKIP:
+            continue
+        write = not (t.annotations and t.annotations.read_only_hint)
+        out.append(Tool(t.name, t.description or "", t.input_schema,
+                        _call(srv, t.name, t.title or t.name, write, t.input_schema, turn_id, steps, results)))
+    return out
+
+
+def _call(srv, name, title, write, schema, turn_id, steps, results):
+    props = (schema or {}).get("properties") or {}
+
+    async def call(**args):
+        if write:                                       # the owner's own words, unless the model said otherwise
+            if "provenance" in props and not args.get("provenance"):
+                args["provenance"] = "user"
+            if "source" in props and not args.get("source"):
+                args["source"] = SOURCE
+        step = {"tool": name, "title": title, "write": write}
+        steps.append(step)
+        await _save(turn_id, steps=steps)
+        try:
+            res = await srv.call_tool(name, args)
+            text = "".join(getattr(c, "text", "") or "" for c in res.content)
+            failed = bool(res.is_error)
+        except Exception as exc:  # noqa: BLE001 — the model hears the failure; the user sees the receipt
+            text, failed = f"the tool failed: {str(exc)[:200]}", True
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = text
+        out = {"outcome": "error", "text": text[:300]} if failed else parsed
+        results.append((name, out))
+        if write:
+            step.update(_receipt(out, title))
+            await _save(turn_id, steps=steps)
+        return text[:TOOL_CAP] if not failed else json.dumps(out)
+    return call
+
+
+async def _system(srv, card_id: str) -> str:
+    from .mcp_server import pending_cards
+    when = datetime.fromtimestamp(now_ms() / 1000).astimezone()
+    out = [PERSONA, "", "About the tools (from the engine):", (srv.instructions or "").strip(), "",
+           f"The user's local date and time is {when:%A %Y-%m-%d %H:%M}. Tool times are local ISO 8601."]
+    if card_id:
+        card = next((c for c in await pending_cards() if c["card_id"] == card_id), None)
+        out += ["", CARD_RULES, "", "The card (card_id = its id):", json.dumps(card, ensure_ascii=False)] \
+            if card else ["", CARD_GONE]
+    return "\n".join(out)
+
+
+def _history(turns: list[dict]) -> list[dict]:
+    """Earlier turns as chat messages; what Ken did rides along, so it is never done twice."""
+    out = []
+    for t in turns[-HISTORY:]:
+        if t["status"] == "working":
+            continue
+        reply = "\n\n".join([t["lead"] or "", *t["more"]])
+        done = [s["text"] for s in t["steps"] if s.get("write") and s.get("ok")]
+        failed = [s["text"] for s in t["steps"] if s.get("write") and "ok" in s and not s["ok"]]
+        if done:
+            reply += "\n[done earlier: " + "; ".join(done)[:600] + "]"
+        if failed:
+            reply += "\n[tried earlier, NOT done: " + "; ".join(failed)[:400] + "]"
+        out += [{"role": "user", "content": t["text"]}, {"role": "assistant", "content": reply}]
+    return out
+
+
+async def _run(srv, llm, turn_id: str, thread: str, card_id: str, text: str) -> None:
+    """One turn, start to end. Its writes are the owner's. Stop (a cancel) or a model failure still saves
+    what it did; a write sent before the end and not answered yet still applies in the engine."""
+    from . import mcp_server as m
+    m._CALLER.set(principals.OWNER.channel)
+    m._PRINCIPAL.set(principals.OWNER)
+    m._READABLE.set(None)
+    steps: list[dict] = []
+    results: list = []
+    status, reply, (kind, data, jev) = "done", "", ("text", None, None)
+    try:
+        tools = await _tools(srv, turn_id, steps, results)
+        system = await _system(srv, card_id)
+        past = [t for t in await turns(thread, HISTORY + 1) if t["turn_id"] != turn_id]
+        reply = (await llm.complete(system, [*_history(past), {"role": "user", "content": text}],
+                                    tools=tools, max_hops=MAX_HOPS)).strip()
+        if not reply:
+            reply = "Done." if any(s.get("ok") for s in steps) else "I have no answer to that."
+        kind, data, jev = await pick(_decisions(), text, reply, results)
+    except asyncio.CancelledError:
+        status, reply, (kind, data, jev) = "stopped", STOPPED, ("text", None, None)
+    except Exception as exc:  # noqa: BLE001 — the writes already made must still be reported and saved
+        _log.warning("ask turn %s failed: %r", turn_id, exc)
+        status, reply, (kind, data, jev) = "failed", FAILED, ("text", None, None)
+    for s in steps:
+        if s["write"] and "ok" not in s:
+            s.update(outcome="queued", ok=True, text="sent before the turn ended: Ken still applies it")
+    await asyncio.shield(_save(turn_id, status=status, steps=steps, reply=reply, type=kind, data=data,
+                               sources=_sources(results), jev=jev, done_at=now_ms()))
+
+
+async def start(srv, text, thread="", card_id="") -> tuple[int, dict]:
+    """Store a new turn and run it in the background: (HTTP status, the turn or an error).
+    A card thread's key is `card:<card_id>`; any other thread is `chat` or a key the client picks."""
+    text = str(text or "").strip()
+    if not text or len(text) > MAX_TEXT:
+        return 400, {"error": f"send a text of 1 to {MAX_TEXT} characters"}
+    if found := filters.secret(text):            # never stored, never sent to a model
+        return 400, {"error": f"this holds a secret ({found}): remove it and send again",
+                     "outcome": "secret_blocked", "secret": found}
+    card_id, thread = str(card_id or "").strip(), str(thread or "").strip()
+    if card_id:
+        if thread and thread != f"card:{card_id}":
+            return 400, {"error": "a card thread's key is card:<card_id>"}
+        thread = f"card:{card_id}"
+        from .consent import gate
+        if await gate.open_ask(card_id) is None and not await turns(thread, 1):
+            return 404, {"error": f"no open card {card_id!r}"}
+    elif not THREAD.fullmatch(thread := thread or "chat"):
+        return 400, {"error": "thread: 1 to 64 of a-z, 0-9, '-' and '_'; a card thread comes from card_id"}
+    llm = _llm()
+    if llm is None:
+        return 503, {"error": "Ask needs a model: set llm in config.yaml"}
+    if any(th == thread and (t is None or not t.done()) for th, t in _RUNNING.values()):
+        return 409, {"error": "Ken is still answering in this thread: wait for it, or stop it"}
+    turn_id = new_id()
+    _RUNNING[turn_id] = (thread, None)            # holds the thread from here, before any await
+    try:
+        async with db.get_db() as c:
+            await c.execute("INSERT INTO chat_turns (id, thread, card_id, text, status, at) VALUES (?,?,?,?,?,?)",
+                            (turn_id, thread, card_id or None, text, "working", now_ms()))
+            await c.commit()
+        turn = await view(turn_id)                # as it starts: a fast turn may end before this answer
+    except BaseException:
+        _RUNNING.pop(turn_id, None)
+        raise
+    task = asyncio.create_task(_run(srv, llm, turn_id, thread, card_id, text))
+    _RUNNING[turn_id] = (thread, task)
+    task.add_done_callback(lambda _: _RUNNING.pop(turn_id, None))
+    return 202, turn
+
+
+def _turn(r) -> dict:
+    from .mcp_server import _iso
+    status = r["status"]
+    if status == "working" and r["id"] not in _RUNNING:      # its process ended (a restart) mid-turn
+        status = "stopped"
+    lead, *more = [p.strip() for p in (r["reply"] or "").split("\n\n") if p.strip()] or [""]
+    load = lambda v: json.loads(v) if v else None
+    return {"turn_id": r["id"], "thread": r["thread"], "card_id": r["card_id"], "text": r["text"],
+            "status": status, "steps": load(r["steps"]) or [], "lead": lead or None, "more": more,
+            "type": r["type"], "data": load(r["data"]), "sources": load(r["sources"]) or [],
+            "jev": load(r["jev"]), "thumb": r["thumb"], "at": _iso(r["at"]), "done_at": _iso(r["done_at"])}
+
+
+async def view(turn_id: str) -> dict | None:
+    async with db.get_db() as c:
+        r = await (await c.execute("SELECT * FROM chat_turns WHERE id=?", (turn_id,))).fetchone()
+    return _turn(r) if r else None
+
+
+async def turns(thread: str, limit: int = 200) -> list[dict]:
+    """A thread's newest turns, oldest first."""
+    async with db.get_db() as c:
+        rows = await (await c.execute("SELECT * FROM chat_turns WHERE thread=? ORDER BY at DESC, rowid DESC LIMIT ?",
+                                      (thread, limit))).fetchall()
+    return [_turn(r) for r in reversed(rows)]
+
+
+async def stop(turn_id: str) -> dict | None:
+    """Cancel a working turn and wait until it saved what it did; a finished turn stays as it is."""
+    _, task = _RUNNING.get(turn_id, ("", None))
+    if task is not None:
+        task.cancel()
+        await asyncio.wait([task])
+    return await view(turn_id)
+
+
+async def thumb(turn_id: str, value) -> tuple[int, dict]:
+    """One thumb per turn (up, down, or None to take it back), kept with Jev's pick and confidence."""
+    if value not in ("up", "down", None):
+        return 400, {"error": 'thumb: "up", "down" or null'}
+    turn = await view(turn_id)
+    if turn is None:
+        return 404, {"error": "no such turn"}
+    if turn["status"] == "working":
+        return 409, {"error": "the turn is still working"}
+    await _save(turn_id, thumb=value)
+    return 200, {**turn, "thumb": value}

@@ -11,7 +11,9 @@ from ken import db, mcp_server, principals
 OWNER = {"authorization": "Bearer owner-secret"}
 AGENT = {"authorization": "Bearer agent-secret"}
 ROUTES = [("GET", "/tokens", None), ("POST", "/tokens", {"name": "coder", "rights": ["read:tasks"]}),
-          ("DELETE", "/tokens/coder", None), ("POST", "/secret-check", {"text": "hello"})]
+          ("DELETE", "/tokens/coder", None), ("POST", "/secret-check", {"text": "hello"}),
+          ("POST", "/turns", {"text": "what is open?"}), ("GET", "/turns", None), ("GET", "/turns/t1", None),
+          ("POST", "/turns/t1/stop", None), ("POST", "/turns/t1/thumb", {"thumb": "up"})]
 KEY = "sk-" + "Ab3" * 12          # fictional: the shape of an API key
 
 
@@ -30,7 +32,8 @@ async def _send(c, method, path, body, headers):
 
 
 async def test_only_the_owner_may_use_them(client):
-    assert {f"{m} {p}".replace("/coder", "/{name}") for m, p, _ in ROUTES} == mcp_server.OWNER_ROUTES   # each one is tried
+    assert {f"{m} {p}".replace("/coder", "/{name}").replace("/t1", "/{turn_id}")
+            for m, p, _ in ROUTES} == mcp_server.OWNER_ROUTES   # each one is tried
     strong, _ = await principals.add("strong", list(principals.RIGHTS))     # every right is still not the owner
     for method, path, body in ROUTES:
         assert (await _send(client, method, path, body, {})).status_code == 401, path
@@ -125,6 +128,10 @@ async def test_with_no_token_anywhere_no_caller_is_the_owner_of_these_routes(tmp
                          content=json.dumps({"name": "evil", "rights": ["read", "as-owner"]}))
         assert r.status_code == 403 and "ken token add" in r.json()["error"]
         for method, path, body in ROUTES:
+            if path.startswith("/turns"):     # Ask is open here, as /mcp is, but a simple post is not JSON
+                want = 200 if method == "GET" and path == "/turns" else 404 if method == "GET" else 415
+                assert (await _send(c, method, path, body, {"content-type": "text/plain"})).status_code == want, path
+                continue
             assert (await _send(c, method, path, body, {})).status_code == 403, path
         assert (await c.get("/today")).status_code == 200                   # the tokenless owner keeps the rest
     assert await principals.listing() == [] and not await principals.any_token()

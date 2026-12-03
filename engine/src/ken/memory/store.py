@@ -434,7 +434,8 @@ async def add_event(summary: str, at: int, provenance: Provenance, evidence: lis
     async def _do(c) -> None:
         await c.execute("INSERT INTO events (id, summary, at, provenance, evidence, until) VALUES (?,?,?,?,?,?)",
                         (eid, summary, at, provenance.value, evidence_dump(evidence), until))
-        await _changed(c, "events", eid, None, await _row(c, "events", eid))
+        with _db.at(min(at, now_ms())):                     # it is true from when it happened, not when it was logged
+            await _changed(c, "events", eid, None, await _row(c, "events", eid))
 
     if conn is not None:
         await _do(conn)

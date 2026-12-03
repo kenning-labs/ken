@@ -40,7 +40,7 @@ import sys
 import time
 from collections import Counter
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from . import __version__, ask, config, db, filters, principals
 from .captures import BATCH
@@ -539,6 +539,15 @@ def _day_start(now: int) -> int:
                                                           microsecond=0).timestamp() * 1000)
 
 
+def _as_of_ms(s: str) -> int:
+    """`as_of` -> ms epoch: a datetime as given; a date alone (2020-01-05 or 20200105) is its last ms, local."""
+    try:
+        day = date.fromisoformat(s)
+    except ValueError:
+        return local_ms(s)
+    return local_ms((day + timedelta(days=1)).isoformat()) - 1
+
+
 def _dated(read):
     """`read` with an `as_of` too (a local ISO date or datetime; a date alone = the end of that day): its answer
     from the ledger as it was then (store.as_of), with `now` = then. Only for a caller that may decide: a past
@@ -553,7 +562,7 @@ def _dated(read):
         if await _viewer() is not None:
             return json.dumps({"outcome": "forbidden", "text": FORBIDDEN.format("decide") + " for as_of"})
         try:
-            at = min(local_ms(s) + (86_399_000 if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s) else 0), now_ms())
+            at = min(_as_of_ms(s), now_ms())
         except (ValueError, TypeError):
             return json.dumps({"error": f"as_of must be a local ISO date or datetime, not {s[:40]!r}"})
         if takes_now:
@@ -1456,7 +1465,8 @@ OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "PATCH /tokens/{name}",
                           "POST /turns/{turn_id}/thumb"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
 _AS_OF = (" `as_of` (a token that may decide): a local ISO date or datetime (a date alone: the end of that day); "
-          "the answer as the ledger stood then, with times relative to then. A forgotten record never comes back.")
+          "the answer as the ledger stood then, with times relative to then. A forgotten record never comes back. "
+          "Cards are not ledger records: open_questions and questions_for_user are the cards open now.")
 # the web UI's routes (http_app), open to anyone: they hold no data. A GET of a path no route has also
 # gets the UI's files (the router's default); /login takes `http.token` once and sets a session cookie.
 PUBLIC_ROUTES = frozenset({"GET /", "GET /login", "POST /login", "POST /logout"})

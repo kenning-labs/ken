@@ -373,6 +373,19 @@ async def test_as_of_takes_each_field_from_valid_time_not_from_write_order(tmp_p
         assert r["deadline"] == deadline, as_of
 
 
+async def test_a_date_alone_is_its_whole_day_and_an_event_counts_from_when_it_happened(tmp_path, monkeypatch):
+    await _setup(tmp_path)
+    clock = [local_ms("2020-01-05T23:59:59.500")]
+    monkeypatch.setattr(store, "now_ms", lambda: clock[0])
+    await _send(OWNER, "add_task", text="ship it")
+    for as_of, n in (("2020-01-05", 1), ("20200105", 1), ("2020-01-04", 0)):
+        assert len((await _call(OWNER, "tasks", as_of=as_of))["tasks"]) == n, as_of
+    clock[0] = local_ms("2020-01-10T09:00")
+    await _send(OWNER, "log_event", text="met Nora about the docs", when="2020-01-03T10:00")
+    assert [e["what"] for e in (await _call(OWNER, "find", query="Nora", as_of="2020-01-05"))["events"]] == [
+        "met Nora about the docs"]
+
+
 async def test_an_as_of_copy_never_outlives_its_read(tmp_path):
     await _setup(tmp_path)
     gone = tmp_path / "x.as-of.db"                         # a read cancelled before the copy was made

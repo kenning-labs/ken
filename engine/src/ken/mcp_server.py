@@ -44,7 +44,7 @@ from datetime import datetime
 from . import __version__, ask, config, db, filters, principals
 from .captures import BATCH
 from .consent import gate
-from .contracts import Action, ActionKind, RenderableKind, link_sentence
+from .contracts import NOUN, Action, ActionKind, RenderableKind, link_sentence
 from .conversation import bus
 from .memory import store
 from .util import GLUE as _GLUE
@@ -782,16 +782,19 @@ async def get_context(task_id: str, now: int | None = None, budget_chars: int = 
     return json.dumps(out)
 
 
-async def who_is(name: str) -> str:
-    """One person or project by name, with its note, evidence and the recent events that
-    mention it — or 'unknown; find out' with what to check."""
+async def who_is(name: str, kind: str = "") -> str:
+    """One person or project by name (else an asset, a decision, a preference or a fact of that name),
+    with its note, evidence and the recent events that mention it — or 'unknown; find out' with what
+    to check. `kind` (a noun or a namespace) looks in that kind only."""
     key = slug(name)
     everything = [e for e in await store.get_structured() if _can_record(e.kind)]
     entities = [e for e in everything if e.kind.split(".", 1)[0] in ("people", "projects")]
-    hits = [e for e in entities if e.kind.split(".", 1)[-1] == key or _title(e).lower() == name.strip().lower()]
-    if not hits:
-        hits = [e for e in everything if e.kind.split(".", 1)[0] == "assets"
-                and (e.kind.split(".", 1)[-1] == key or _title(e).lower() == name.strip().lower())]
+    named = lambda e: e.kind.split(".", 1)[-1] == key or _title(e).lower() == name.strip().lower()
+    want = next((ns for ns, noun in NOUN.items() if str(kind).strip().lower() in (ns, noun)), None) if kind else None
+    hits = [e for e in everything if e.kind.split(".", 1)[0] == want and named(e)] if want else \
+        [e for e in entities if named(e)]
+    for ns in () if want else ("assets", "decisions", "preferences", "facts"):
+        hits = hits or [e for e in everything if e.kind.split(".", 1)[0] == ns and named(e)]
     if not hits:
         parts = {w for w in name.lower().split() if len(w) > 2}
         similar = sorted({e.subject if e.subject not in ("", "you") else _title(e)
@@ -941,33 +944,43 @@ async def changes(since: str = "", now: int | None = None) -> str:
 
 async def reads(since: str = "", now: int | None = None) -> str:
     """Who read Ken since `since` (default: the start of today, local), from the read log: each caller
-    (never the owner), how many reads, and the entry it asked for most (a name or a commitment) with
-    its count. Most reads first. For the owner (the tool needs `decide`)."""
+    (never the owner), how many reads, the entry it asked for most (a name or a commitment) with its
+    count, how many were world() reads (each lists every record of the kinds it may read), those kinds
+    (None = every kind) and each name it looked up. Most reads first. For the owner (the tool needs
+    `decide`)."""
     now = now or now_ms()
     try:
         lo = local_ms(since) if str(since or "").strip() else _day_start(now)
     except (ValueError, TypeError):
         return json.dumps({"error": f"since must be a local ISO date or datetime, not {str(since)[:40]!r}"})
     async with db.get_db() as c:
-        cur = await c.execute("SELECT principal, args FROM read_log WHERE at >= ? AND at <= ?", (lo, now))
+        cur = await c.execute("SELECT principal, what, args FROM read_log WHERE at >= ? AND at <= ?", (lo, now))
         rows = await cur.fetchall()
     n: Counter = Counter()
+    lists: Counter = Counter()
     asked: dict[str, Counter] = {}
+    names: dict[str, Counter] = {}
     for r in rows:
         n[r["principal"]] += 1
+        lists[r["principal"]] += r["what"] == "world"
         try:
             a = json.loads(r["args"] or "{}")
         except ValueError:                                   # cut at 500 characters
             continue
         if entry := a.get("name") or a.get("task_id") or a.get("task"):
             asked.setdefault(r["principal"], Counter())[str(entry)] += 1
+        if a.get("name"):
+            names.setdefault(r["principal"], Counter())[str(a["name"]).strip().lower()] += 1
     out = []
     for pid, count in n.most_common():
-        row: dict = {"who": pid, "reads": count}
+        kinds = principals.readable(await principals.resolve(pid))
+        row: dict = {"who": pid, "reads": count, "world": lists[pid], "kinds": None if kinds is None else sorted(kinds)}
         if pid in asked:
             entry, times = asked[pid].most_common(1)[0]
             task = await store.task_by_id(entry)
             row["top"] = {"entry": task.text if task else entry, "count": times}
+        if pid in names:
+            row["named"] = dict(names[pid])
         out.append(row)
     return json.dumps({"since": _iso(lo), "agents": out})
 
@@ -987,6 +1000,8 @@ async def world(now: int | None = None, budget_chars: int = 60_000) -> str:
     by_kind = {e.kind: e for e in everything}
     ns_of = lambda kind: kind.split(".", 1)[0]
     ents = [e for e in everything if ns_of(e.kind) in ("projects", "people", "assets")]
+    last, me = await store.last_who(), await _viewer()
+    owners = await _as_owner(last.values())
     of: dict[str, list[dict]] = {}
     for lk in await store.all_links():
         if lk["src"] in by_kind and lk["dst"] in by_kind:
@@ -1017,10 +1032,20 @@ async def world(now: int | None = None, budget_chars: int = 60_000) -> str:
         return sorted(hit, key=lambda t: (t.id not in late_ids, t.deadline is None, t.deadline or 0))
 
     def row(e) -> dict:
-        out = {"name": _title(e), "note": _clip(e.content, WORLD_NOTE), "updated": _iso(e.updated_at)}
+        # who/by: the principal of the record's last change, hidden as in changes() from a caller that may not decide
+        out = {"id": e.kind, "name": _title(e), "note": _clip(e.content, WORLD_NOTE), "updated": _iso(e.updated_at),
+               **_who(last.get(e.kind), owners, me)}
         if e.url:
             out["url"] = e.url
         return out
+
+    def ruling(e) -> dict:
+        """A decision or a rule: what it affects (the records it names with `affects`), and a decision's owner."""
+        out_to = [by_kind[lk["dst"]] for lk in of.get(e.kind, []) if lk["src"] == e.kind and lk["rel"] == "affects"]
+        owner = [_title(by_kind[lk["src"]]) for lk in of.get(e.kind, []) if lk["dst"] == e.kind and lk["rel"] == "owner"]
+        return {**row(e), "affects": sorted(({"name": _title(o), "kind": _noun(ns_of(o.kind))} for o in out_to),
+                                            key=lambda x: (x["kind"], x["name"])),
+                **({"owner": owner[0]} if owner else {})}
 
     def linked(e) -> dict[str, list[dict]]:
         out: dict[str, list[dict]] = {"people": [], "projects": [], "assets": []}
@@ -1047,9 +1072,10 @@ async def world(now: int | None = None, budget_chars: int = 60_000) -> str:
            "assets": sorted(({**row(e), **linked(e)} for e in ents if ns_of(e.kind) == "assets"), key=lambda r: r["name"]),
            # standing rules the user stated (hours, style, tools): small, and an agent planning the
            # day must check against them, so the budget below never cuts them
-           "preferences": sorted(({"name": _title(e), "note": _clip(e.content, WORLD_NOTE)}
-                                  for e in everything if ns_of(e.kind) == "preferences"), key=lambda r: r["name"]),
-           "counts": {ns: counts.get(ns, 0) for ns in ("people", "projects", "assets", "facts", "preferences")},
+           "preferences": sorted((ruling(e) for e in everything if ns_of(e.kind) == "preferences"), key=lambda r: r["name"]),
+           # what the owner decided (note = what and why): small, and never cut either
+           "decisions": sorted((ruling(e) for e in everything if ns_of(e.kind) == "decisions"), key=lambda r: r["name"]),
+           "counts": {ns: counts.get(ns, 0) for ns in ("people", "projects", "assets", "facts", "preferences", "decisions")},
            "truncated": False,
            "hint": "who_is(name) has one entity's full note, evidence and mentions"}
     # over budget: the quiet rows (no open task) lose their notes first, then every row its task texts
@@ -1316,13 +1342,13 @@ def _version() -> str:
 #   remove = takes something away: a saved belief, or a task off the open list
 TOOL_LABELS = {
     "tasks": ("List tasks", "read"), "events": ("List events", "read"), "get_context": ("Get the context of a task", "read"),
-    "who_is": ("Look up a person or project", "read"), "world": ("Show everything Ken knows", "read"), "find": ("Search Ken", "read"),
+    "who_is": ("Look up a record", "read"), "world": ("Show everything Ken knows", "read"), "find": ("Search Ken", "read"),
     "chat_history": ("Read a chat thread with Ken", "read"), "pending": ("List questions for the user", "read"),
     "inbox": ("List the Inbox", "read"), "changes": ("List what changed", "read"), "reads": ("List who read Ken", "read"),
     "add_task": ("Add a task", "write"), "complete_task": ("Mark a task done", "write"),
     "reschedule_task": ("Move a task's deadline", "write"), "assign_task": ("Give a task an owner", "write"),
     "link_tasks": ("Make a task wait on another", "write"), "schedule_task": ("Plan a time for a task", "write"),
-    "log_event": ("Log what happened", "write"), "remember": ("Save a person, project, fact or preference", "write"),
+    "log_event": ("Log what happened", "write"), "remember": ("Save a person, project, fact, preference or decision", "write"),
     "tell": ("Tell Ken what happened", "write"), "hydrate": ("Set up the world", "write"),
     "inbox_chat": ("Answer an Inbox item in words", "write"), "inbox_apply": ("Apply a fix from the Inbox", "write"),
     "inbox_close": ("Close an Inbox item", "write"), "decide": ("Answer a question for the user", "write"),
@@ -1412,7 +1438,9 @@ def build_server():
     @tool(name="reads", description=(
         "For the owner (a token that may decide): who read Ken since `since` (a local ISO date or datetime; default: the start of "
         "today). Each row: `who` (a caller's principal id), `reads` (how many reads), `top` {entry, count} (the "
-        "name or commitment it asked for most). Most reads first."))
+        "name or commitment it asked for most), `world` (how many were world() reads: each lists every record "
+        "of the kinds it may read), `kinds` (the kinds it may read; null = every kind) and `named` {name: count} "
+        "(each name it looked up). Most reads first."))
     async def reads_tool(since: str = "") -> str:
         return await reads(since)
 
@@ -1437,17 +1465,19 @@ def build_server():
         return await get_context(task_id)
 
     @tool(name="who_is", description=(
-        "One person or project by name: note, evidence, recent mentions. Unknown → near matches and "
-        "what to check; then tell(...) what you found."))
-    async def who_is_tool(name: str) -> str:
-        return await who_is(name)
+        "One person or project by name (else an asset, decision, preference or fact of that name): note, "
+        "evidence, links, recent mentions, history. `kind` (person, project, asset, decision, preference or "
+        "fact) looks in that kind only. Unknown → near matches and what to check; then tell(...) what you found."))
+    async def who_is_tool(name: str, kind: str = "") -> str:
+        return await who_is(name, kind)
 
     @tool(name="world", description=(
         "The whole map of what Ken knows, as one list: every person, project and asset with its current "
         "notes, its links and its open "
         "commitments (counts: open, late): the commitments on a project, and the commitments that name a person; plus "
-        "`preferences` (name, note): the user's standing rules, to respect when you plan. "
-        "Read-only. Use who_is(name) for one entity in full."))
+        "`preferences` (name, note, affects): the user's standing rules, to respect when you plan, and `decisions` "
+        "(name, note = what and why, affects, owner). Each row has `id`, `updated` and `who` / `by` (its last change, "
+        "as in changes()). Read-only. Use who_is(name) for one entity in full."))
     async def world_tool() -> str:
         return await world()
 
@@ -1548,11 +1578,13 @@ def build_server():
                            provenance=provenance, ref=ref)
 
     @tool(name="remember", description=(
-        "Save a belief: kind = preference | fact | person | project | asset. A new record in the user's "
+        "Save a belief: kind = preference | fact | person | project | asset | decision (note = what was "
+        "decided and why). A new record in the user's "
         "own words (provenance 'user') is saved at once; a change to a record, or an agent's own "
         "words, is a card the user confirms. `name` = the topic or the entity; `note` = the COMPLETE statement. `links` = a "
         "JSON list of {kind, name, rel} to records Ken already has (rel: member | owner | asset | "
-        "part_of | client), e.g. a project's people or an asset's project. `url` for an asset (a sheet, "
+        "part_of | client | affects), e.g. a project's people, an asset's project, or what a decision or a "
+        "preference affects. `url` for an asset (a sheet, "
         "a repo, a doc, a dashboard). `at` = when this was stated (local ISO); a note older than the "
         "record's last update is refused as `stale`."))
     async def remember_tool(kind: str, name: str, note: str, links: str = "", url: str = "",
@@ -1595,7 +1627,7 @@ def build_server():
     @tool(name="hydrate", description=(
         "Set up a fresh world, or continue a partial one. Without items: the sweep plan (who and what "
         "to pull from your own connectors) and what Ken already has. With items: a JSON list of up to "
-        "ten {kind: person|project|preference|fact|asset, name, note, links?: [{kind, name, rel}], url?} "
+        "ten {kind: person|project|preference|fact|asset|decision, name, note, links?: [{kind, name, rel}], url?} "
         "records; Ken answers with ONE card for the batch — relay each item (keep, edit, drop) and "
         "decide it with edited JSON."))
     async def hydrate_tool(items: str = "", source: str = "hydrate", provenance: str = "agent") -> str:

@@ -27,6 +27,26 @@
   thumb). The gateway's old threads are not moved. Forgetting a record blanks it from these rows.
 - `claude -p` (the Claude Code provider) runs in its own process group, killed when its call is
   cancelled or times out, so Stop leaves no process behind.
+- The Ledger screens of the web UI, from the v10 design. They only show: no cards and no Yes / No.
+  - **Kinds**: Commitments, Projects, People, Decisions and Rules (a select on a phone). The
+    commitments sit on a board by deadline lane (All: open, and done in the last 7 days; Open).
+    The tick calls `complete_task`. Projects and people are cards; a project shows its progress
+    and what affects it. Decisions are rows: what each affects, which agents read it, who decided.
+    Rules are tiles. A "Changed by" filter on the record kinds.
+  - **Entry page** (`/ledger/<kind>/<name or id>`): the note, the key facts, what affects it, who
+    read it, and the History. "Ask about this" links to `/ask?about=<id>`. A commitment also has
+    Mark done, and Change deadline and Reassign in the side panel, so a click never changes the
+    page height. A line links to Home when a card about the entry waits there.
+- A `decisions` kind (`remember(kind="decision")`), and an `affects` link from a decision or a
+  preference to a project, person, asset, preference or fact. The `read:decisions` right reads it.
+  Kip does not propose `affects` links yet.
+- `world` gives each row its `id` and who changed it last (`who`, `by`, as in `changes()`; hidden
+  from an agent that may not see other principals). It lists `decisions`, and each decision and
+  preference gives `affects` and its `owner`. Neither list is cut by the size budget.
+- `who_is(name, kind)` looks in one kind; with no kind it also finds assets, decisions,
+  preferences and facts.
+- `reads` gives each caller its `world` read count, the `kinds` it may read (null: all) and the
+  names it looked up (`named`).
 - The Home screen of the web UI, from the v10 design. Home is wide (up to 1240 px). It has three
   parts:
   - **Since you left**: one timeline from your last visit (kept in the browser; the first visit

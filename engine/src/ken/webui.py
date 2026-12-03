@@ -4,6 +4,9 @@ screen reads through /mcp as the owner. A checkout with no build answers a page 
 build it, so the engine needs no Node to run."""
 from __future__ import annotations
 
+import html
+import re
+import sys
 from pathlib import Path
 
 from starlette.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
@@ -23,21 +26,45 @@ NOT_BUILT = f"""<!doctype html><meta charset="utf-8"><title>Ken</title>
 To build the UI (Node 22.22 or newer), run this in the repository root, then reload:</p>
 <pre style="background:#EEEEEA;padding:12px;border-radius:8px;white-space:pre-wrap"><code>{BUILD}</code></pre>
 <p>A release package already holds the built UI.</p></body>"""
+# The `ui` config keys a host sets (Ken Cloud's gateway), and the <meta> tag that gives each to the page
+HOSTED = {"mcp_url": "ken-mcp-url", "account_url": "ken-account-url"}
+_URL = re.compile(r"https?://[^/?#\s]+\S*")
 
 
-def serve(path: str) -> Response:
+def hosted(cfg: dict) -> str:
+    """The <meta> tags for the `ui` config section: one for each key that is an absolute http(s) URL,
+    HTML-escaped. An unset or empty key gives no tag. Any other value gives no tag and a warning at start
+    (without the value: it can hold a secret)."""
+    tags = ""
+    for key, name in HOSTED.items():
+        value = cfg.get(key)
+        if value is None or value == "":
+            continue
+        if not (isinstance(value, str) and value.isprintable() and _URL.fullmatch(value)):
+            print(f"ken mcp: warning: ui.{key} is not an absolute http(s) URL, so the web UI ignores it",
+                  file=sys.stderr, flush=True)
+            continue
+        tags += f'<meta name="{name}" content="{html.escape(value)}">'
+    return tags
+
+
+def serve(path: str, head: str = "") -> Response:
     """The response to GET /<path>, a path under no engine route: a built file, else index.html for
-    an app route (the app routes itself). A missing file is 404, never the app."""
+    an app route (the app routes itself), with `head` (the tags from `hosted`) before </head>. A missing
+    file is 404, never the app."""
     if "\x00" in path:
         return PlainTextResponse("not found", 404)
     index = DIST / "index.html"
     if not index.is_file():
         return HTMLResponse(NOT_BUILT, 503, headers=SAFE)
-    if path:
+    if path and path != "index.html":                     # the index always gets `head`
         file = (DIST / path).resolve()
         if file.is_relative_to(DIST.resolve()) and file.is_file():
             cache = HASHED if path.startswith("assets/") else FRESH
             return FileResponse(file, media_type=TYPES.get(file.suffix), headers={"Cache-Control": cache, **SAFE})
         if "." in path.rsplit("/", 1)[-1]:
             return PlainTextResponse("not found", 404)    # a missing file, not an app route
+    if head:
+        page = index.read_text().replace("</head>", f"{head}</head>", 1)
+        return HTMLResponse(page, headers={"Cache-Control": FRESH, **SAFE})
     return FileResponse(index, media_type="text/html", headers={"Cache-Control": FRESH, **SAFE})

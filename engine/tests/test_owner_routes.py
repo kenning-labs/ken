@@ -11,7 +11,8 @@ from ken import db, mcp_server, principals
 OWNER = {"authorization": "Bearer owner-secret"}
 AGENT = {"authorization": "Bearer agent-secret"}
 ROUTES = [("GET", "/tokens", None), ("POST", "/tokens", {"name": "coder", "rights": ["read:tasks"]}),
-          ("DELETE", "/tokens/coder", None), ("POST", "/secret-check", {"text": "hello"}),
+          ("PATCH", "/tokens/coder", {"rights": ["read"]}), ("DELETE", "/tokens/coder", None),
+          ("POST", "/secret-check", {"text": "hello"}),
           ("POST", "/turns", {"text": "what is open?"}), ("GET", "/turns", None), ("GET", "/turns/t1", None),
           ("POST", "/turns/t1/stop", None), ("POST", "/turns/t1/thumb", {"thumb": "up"})]
 KEY = "sk-" + "Ab3" * 12          # fictional: the shape of an API key
@@ -45,14 +46,17 @@ async def test_only_the_owner_may_use_them(client):
 
 
 async def test_a_new_token_is_shown_once_and_stored_as_its_hash(client):
-    r = await client.post("/tokens", headers=OWNER, json={"name": "coder", "rights": ["read:tasks", "propose:tasks"]})
+    r = await client.post("/tokens", headers=OWNER, json={"name": "coder", "rights": ["read:tasks", "propose:tasks"],
+                                                          "platform": " Claude Code "})
     assert r.status_code == 201, r.text
     new = r.json()
     assert new["name"] == "coder" and len(new["token"]) >= 32
     assert new["id"] == hashlib.sha256(new["token"].encode()).hexdigest()[:8]
     listed = await client.get("/tokens", headers=OWNER)
-    assert listed.json() == {"principals": [{"id": "coder", "rights": ["propose:tasks", "read:tasks"], "revoked": False,
-                                             "tokens": [{"id": new["id"], "revoked": False, "last_used_at": None}]}]}
+    (made,) = listed.json()["principals"]
+    assert made.pop("created_at") > 0
+    assert made == {"id": "coder", "rights": ["propose:tasks", "read:tasks"], "revoked": False, "platform": "Claude Code",
+                    "revoked_at": None, "tokens": [{"id": new["id"], "revoked": False, "last_used_at": None}]}
     full_hash = hashlib.sha256(new["token"].encode()).hexdigest()
     assert new["token"] not in listed.text and full_hash not in listed.text  # no secret, no hash
     async with db.get_db() as c:
@@ -66,7 +70,8 @@ async def test_a_new_token_is_shown_once_and_stored_as_its_hash(client):
 async def test_bad_rights_and_bad_names_are_refused_and_nothing_is_made(client):
     for body in ({"name": "coder", "rights": ["read:secrets"]}, {"name": "Bad Name", "rights": ["read"]},
                  {"name": "owner", "rights": ["read"]}, {"name": "agents", "rights": ["read"]},
-                 {"name": "coder", "rights": "read"}, {"name": "coder"}):
+                 {"name": "coder", "rights": "read"}, {"name": "coder"},
+                 {"name": "coder", "rights": ["read"], "platform": "x" * 41}, {"name": "coder", "rights": ["read"], "platform": 7}):
         r = await client.post("/tokens", headers=OWNER, json=body)
         assert r.status_code == 400 and r.json()["error"], (body, r.text)
         assert "--" not in r.json()["error"]                                # HTTP words, not the CLI's flags
@@ -89,6 +94,66 @@ async def test_revoke_one_token_then_the_principal(client):
     assert (await client.get("/today", headers={"authorization": f"Bearer {second['token']}"})).status_code == 401
     r = await client.delete("/tokens/phone", headers=OWNER)
     assert r.status_code == 404 and r.json() == {"revoked": False}         # nothing left to revoke
+
+
+async def test_patch_changes_the_rights_of_every_token_and_shows_no_secret(client):
+    made = (await client.post("/tokens", headers=OWNER, json={"name": "writer", "rights": ["read", "propose"]})).json()
+    r = await client.patch("/tokens/writer", headers=OWNER, json={"rights": ["read:preferences", "propose:tasks"]})
+    assert r.status_code == 200 and r.json() == {"name": "writer", "rights": ["propose:tasks", "read:preferences"]}
+    assert (await principals.by_token(made["token"])).rights == frozenset({"read:preferences", "propose:tasks"})
+    listed = await client.get("/tokens", headers=OWNER)
+    assert listed.json()["principals"][0]["rights"] == ["propose:tasks", "read:preferences"]
+    assert len(listed.json()["principals"][0]["tokens"]) == 1                 # no new token
+    full_hash = hashlib.sha256(made["token"].encode()).hexdigest()
+    for text in (r.text, listed.text):
+        assert made["token"] not in text and full_hash not in text and "token\":" not in text.replace(" ", "")
+
+
+async def test_patch_refuses_bad_rights_an_unknown_name_and_an_agent(client):
+    made = (await client.post("/tokens", headers=OWNER, json={"name": "writer", "rights": ["read"]})).json()
+    for body in ({"rights": ["read:secrets"]}, {"rights": []}, {"rights": "read"}, {}, {"rights": ["read"], "name": "x"}):
+        r = await client.patch("/tokens/writer", headers=OWNER, json=body)
+        assert r.status_code == 400 and r.json()["error"], (body, r.text)
+    r = await client.patch("/tokens/writer", headers=OWNER, content=b"not json")
+    assert r.status_code == 400
+    for name in ("nobody", "owner", "agents"):                              # unknown, the owner, an agent in config
+        assert (await client.patch(f"/tokens/{name}", headers=OWNER, json={"rights": ["read"]})).status_code == 404
+    me = {"authorization": f"Bearer {made['token']}"}
+    assert (await client.patch("/tokens/writer", headers=me, json={"rights": ["read", "decide"]})).status_code == 403
+    assert (await client.patch("/tokens/writer", headers=AGENT, json={"rights": ["read", "decide"]})).status_code == 403
+    assert (await principals.by_token(made["token"])).rights == frozenset({"read"})    # nothing changed
+    await client.delete("/tokens/writer", headers=OWNER)
+    r = await client.patch("/tokens/writer", headers=OWNER, json={"rights": ["read"]})
+    assert r.status_code == 404                                              # a revoked name stays revoked
+
+
+async def test_plug_in_refuses_a_name_in_use_and_never_makes_a_second_token(client):
+    await client.post("/tokens", headers=OWNER, json={"name": "writer", "rights": ["read"]})
+    r = await client.post("/tokens", headers=OWNER, json={"name": "writer", "rights": ["read"], "new": True})
+    assert r.status_code == 409 and r.json()["error"] == "'writer' is in use; choose another name" and "token" not in r.json()
+    await client.delete("/tokens/writer", headers=OWNER)
+    r = await client.post("/tokens", headers=OWNER, json={"name": "writer", "rights": ["read"], "new": True})
+    assert r.status_code == 409                                              # a revoked name too
+    (writer,) = (await client.get("/tokens", headers=OWNER)).json()["principals"]
+    assert len(writer["tokens"]) == 1
+    assert (await client.post("/tokens", headers=OWNER, json={"name": "fresh", "rights": ["read"], "new": True})).status_code == 201
+
+
+async def test_each_change_to_who_may_call_leaves_an_audit_row(client):
+    made = (await client.post("/tokens", headers=OWNER, json={"name": "writer", "rights": ["read"],
+                                                              "platform": "Paperclip"})).json()
+    await client.patch("/tokens/writer", headers=OWNER, json={"rights": ["propose"]})
+    await client.delete("/tokens/writer", headers=OWNER)
+    async with db.get_db() as c:
+        rows = [dict(r) for r in await (await c.execute(
+            "SELECT kind, ref, reason, principal FROM audit WHERE kind IN ('token_added', 'rights', 'token_revoked') "
+            "ORDER BY rowid")).fetchall()]
+    assert [(r["kind"], r["ref"], r["principal"]) for r in rows] == [
+        ("token_added", "writer", "owner"), ("rights", "writer", "owner"), ("token_revoked", "writer", "owner")]
+    assert json.loads(rows[0]["reason"]) == {"token": made["id"], "platform": "Paperclip", "to": ["read"]}
+    assert json.loads(rows[1]["reason"]) == {"from": ["read"], "to": ["propose"]}
+    assert json.loads(rows[2]["reason"]) == {"token": None}
+    assert made["token"] not in json.dumps(rows)                             # the secret is never written there
 
 
 async def test_the_secret_check_names_the_kind_and_never_echoes_the_text(client):

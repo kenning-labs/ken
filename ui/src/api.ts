@@ -61,18 +61,35 @@ export interface Change {
   card_id?: string;
   task_id?: string;
   answer?: string;
+  raised_by?: string | null; // an answered row, for the owner: the principal whose write raised the card
+  type?: "fact" | "change" | "commitment" | "conflict"; // an answered row (and a write for a card): the card's type
+  field?: string; // what the change set ("Status", "Deadline"); none for a record's note
+  was?: string; // before: for a caller that may decide
+  now?: string; // after
 }
 
 export interface ChangesResult {
   since: string;
   changes: Change[];
   more?: boolean;
+  // over every row, also the ones cut (a yes that wrote counts once, as the write): by_hour keys are local
+  // hours ("2026-12-01T22"); by_who, answers ({raiser: {yes: n, no: n}}) and answers_by_type only for the owner
+  counts?: {
+    by_kind: Record<string, number>;
+    by_hour?: Record<string, number>;
+    by_who?: Record<string, number>;
+    answers?: Record<string, Record<string, number>>;
+    answers_by_type?: Record<string, Record<string, number>>;
+  };
 }
 
 /** Who read Ken since a time: each caller, its reads, the entry it asked for most. The owner's view. */
 export interface ReadsResult {
   since: string;
   agents: { who: string; reads: number; top?: { entry: string; count: number } }[];
+  // the entries read most, across every caller: kind is the namespace (null: a name Ken does not hold), key the
+  // name or a commitment's id
+  entries?: { entry: string; kind: string | null; key: string; count: number }[];
 }
 
 /** What a write did: the engine's own word, never inferred. */
@@ -129,7 +146,7 @@ export async function callTool<T>(name: string, args: Record<string, unknown> = 
 export const api = {
   pending: () => callTool<Card[]>("pending"),
   tasks: (filter = "") => callTool<TasksResult>("tasks", { filter }),
-  changes: (since: string) => callTool<ChangesResult>("changes", { since }),
+  changes: (since: string, until?: string) => callTool<ChangesResult>("changes", until ? { since, until } : { since }),
   reads: (since: string) => callTool<ReadsResult>("reads", { since }),
   decide: (card_id: string, approved: boolean) => callTool<Outcome>("decide", { card_id, approved }),
   // the owner's own tick: provenance user, so it lands without a card
@@ -156,3 +173,41 @@ export async function login(token: string): Promise<void> {
 export async function logout(): Promise<void> {
   await fetch("/logout", { method: "POST", credentials: "same-origin", headers: UI_HEADER });
 }
+
+// ── the owner-only HTTP routes for the agents and their tokens. Not MCP tools: every OAuth app acts as
+// the owner, so a tool would let any app make tokens. The session cookie and X-Ken-UI make the call the owner's. ──
+
+/** One agent made with a token (`ken token add` or Plug in): its rights, and its tokens' short ids. Never a secret. */
+export interface Principal {
+  id: string;
+  rights: string[];
+  revoked: boolean;
+  platform: string | null;
+  created_at: number; // ms epoch
+  revoked_at: number | null;
+  tokens: { id: string; revoked: boolean; last_used_at: number | null }[];
+}
+
+async function ownerRoute<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? UI_HEADER : { ...UI_HEADER, "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (res.status === 401) throw new Unauthorized("log in to see this");
+  const out = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(out.error ?? `the engine answered ${res.status}`);
+  return out;
+}
+
+export const tokens = {
+  list: () => ownerRoute<{ principals: Principal[] }>("GET", "/tokens").then((r) => r.principals),
+  /** The token is in this answer only: Ken keeps its sha256. */
+  /** `new`: a name in use is refused (409), never a second token for it. */
+  add: (body: { name: string; rights: string[]; platform: string; new: true }) =>
+    ownerRoute<{ name: string; id: string; token: string }>("POST", "/tokens", body),
+  setRights: (name: string, rights: string[]) =>
+    ownerRoute<{ name: string; rights: string[] }>("PATCH", `/tokens/${encodeURIComponent(name)}`, { rights }),
+  revoke: (name: string) => ownerRoute<{ revoked: boolean }>("DELETE", `/tokens/${encodeURIComponent(name)}`),
+};

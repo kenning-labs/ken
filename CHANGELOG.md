@@ -6,6 +6,9 @@
   the foot of the sidebar. The top of the sidebar is the account: the Ken mark and "Your ledger". A click
   opens its menu, which holds Log out only. The theme is in Settings only. At 720 px and less, a top bar
   holds the account, Analytics and Settings, and a bottom tab bar holds Home, Ask, Ledger and Agents.
+  The top bar stays on screen when the page scrolls; Ask's pinned card sits under it. An agent's face
+  shows its platform badge on every page (one cached query of the token list). A name with no token
+  gets no badge.
 - The Agents, Analytics and Settings screens of the web UI, from the v10 design.
   - **Agents**: a card for each agent with a Thumbs face, its platform, status, rights and week.
     An agent's page shows its changes this week, its rights as switches (one click changes them)

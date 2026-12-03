@@ -12,7 +12,7 @@ import os
 import re
 import sqlite3
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -36,6 +36,21 @@ WHO: ContextVar[str] = ContextVar("ken_who", default="")
 CARD: ContextVar[str] = ContextVar("ken_card", default="")
 # the provenance and the evidence (json) of the write being applied: the gate sets it, each change row keeps it
 WHY: ContextVar[tuple[str | None, str | None]] = ContextVar("ken_why", default=(None, None))
+# when the writes in a block HAPPENED (a dated write's `at`, ms epoch); None = when they commit. See at().
+AT: ContextVar[int | None] = ContextVar("ken_at", default=None)
+# a copy of the database that get_db() opens instead (store.as_of: the ledger as it was at a time)
+SNAPSHOT: ContextVar[Path | None] = ContextVar("ken_snapshot", default=None)
+
+
+@contextmanager
+def at(ms: int | None):
+    """The writes in this block happened at `ms`: their change rows' valid_from, and the times a record keeps
+    (a commitment's changed_at and completed_at, a record's updated_at). None = when they commit."""
+    tok = AT.set(ms)
+    try:
+        yield
+    finally:
+        AT.reset(tok)
 
 # the fields of each ledger table that a change row records, as stored. The times Ken keeps for itself
 # (created_at, changed_at, completed_at, updated_at) and the old structured changelog are not facts of a
@@ -127,7 +142,9 @@ CREATE TABLE IF NOT EXISTS changes (
   provenance  TEXT,                               -- the write's provenance (WHY): user_stated | ... | world
   evidence    TEXT,                               -- json [{ref, source}]: the evidence the write came with (WHY)
   note        TEXT,                               -- how a record's save came about ("approved by you; proposed by kip")
-  at          INTEGER NOT NULL                    -- when it was committed (ms epoch)
+  at          INTEGER NOT NULL,                   -- when it was committed (ms epoch)
+  valid_from  INTEGER                             -- when it became true: a dated write's `at`, else `at`.
+                                                  -- NULL on rows from before this column: read as `at`
 );
 CREATE INDEX IF NOT EXISTS idx_changes_at ON changes(at);
 CREATE INDEX IF NOT EXISTS idx_changes_record ON changes(tbl, record);
@@ -368,7 +385,7 @@ async def get_db():
     """One connection, row access by name. A busy timeout lets a write wait for the
     other process (the CLI shares this WAL file) instead of failing at once with
     'database is locked'."""
-    p = db_path()
+    p = SNAPSHOT.get() or db_path()
     if not p.exists():                    # create it owner-only; SQLite's -wal/-shm copy this mode
         os.close(os.open(p, os.O_CREAT | os.O_RDWR, 0o600))
     conn = await aiosqlite.connect(p)
@@ -433,38 +450,82 @@ async def init_db() -> None:
         await _add_column(conn, "audit", "card", "TEXT")          # the card it went through (CARD)
         await _add_column(conn, "tokens", "last_used_at", "INTEGER")  # when the token last authenticated
         await _add_column(conn, "principals", "platform", "TEXT")     # where a caller runs, set when it is made
+        await _add_column(conn, "changes", "valid_from", "INTEGER")   # NULL on older rows: their `at`
         # the connector layer is gone (agents fetch through their own tools), and so are the
         # chat-client tables nothing read and the Today panel's `views`; drop them on a DB that
         # still has them. Idempotent.
         for t in ("raw_events", "metrics", "notes", "conversations", "channel_cursors", "agent_log", "views"):
             await conn.execute(f"DROP TABLE IF EXISTS {t}")
         await conn.commit()
-        await _backfill_changes(conn)
+        await _once(conn, "changes_backfilled", _backfill_changes)
+        await _once(conn, "changes_unnamed", _unname_forgotten)
+        # an as_of copy (store.as_of) left by a process that died during the read; a fresh one may be in use
+        for p in db_path().parent.glob("*.as-of.db*"):
+            if p.stat().st_mtime < time.time() - 3600:
+                p.unlink(missing_ok=True)
 
 
 _TASK_EDITS = ("task_added", "completed", "discarded", "rescheduled", "assigned", "linked", "unlinked",
                "event_logged", "consent_approve_forget", "forget_fast_track")
 
 
-async def _backfill_changes(conn) -> None:
-    """Once per database (kv `changes_backfilled`): the change rows that the old logs allow, oldest first.
-    A record's changelog gives each save (content, provenance, who, card, note). The audit trail gives the
-    commitment edits, the events, the dependencies and the forgets. The links, and the fields Ken kept no
-    history of, come from their rows as they are now. Who is NULL where Ken did not keep it (before #55).
-    An immediate transaction, so two processes that start together write it once."""
+async def _once(conn, key: str, step) -> None:
+    """Run `step(conn)` once per database (kv `key`, set to what it returns), in an immediate transaction, so
+    two processes that start together run it once."""
     await conn.execute("BEGIN IMMEDIATE")
     try:
-        if not await (await conn.execute("SELECT 1 FROM kv WHERE key='changes_backfilled'")).fetchone():
-            rows = await _old_changes(conn)
-            rows.sort(key=lambda r: r[-1])                 # by when; a record's own rows keep their order
-            await conn.executemany("INSERT INTO changes (tbl, record, op, diff, principal, card, provenance, note, at) "
-                                   "VALUES (?,?,?,?,?,?,?,?,?)", rows)
-            await conn.execute("INSERT INTO kv (key, value, updated_at) VALUES ('changes_backfilled', ?, ?)",
-                               (str(len(rows)), now_ms()))
+        if not await (await conn.execute("SELECT 1 FROM kv WHERE key=?", (key,))).fetchone():
+            n = await step(conn)
+            await conn.execute("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)", (key, str(n), now_ms()))
         await conn.commit()
     except BaseException:
         await conn.rollback()
         raise
+
+
+async def _backfill_changes(conn) -> int:
+    """The change rows that the old logs allow, oldest first. A record's changelog gives each save (content,
+    provenance, who, card, note). The audit trail gives the commitment edits, the events, the dependencies
+    and the forgets. The links, and the fields Ken kept no history of, come from their rows as they are now.
+    Who is NULL where Ken did not keep it (before #55)."""
+    rows = await _old_changes(conn)
+    rows.sort(key=lambda r: r[-1])                         # by when; a record's own rows keep their order
+    await conn.executemany("INSERT INTO changes (tbl, record, op, diff, principal, card, provenance, note, at) "
+                           "VALUES (?,?,?,?,?,?,?,?,?)", rows)
+    return len(rows)
+
+
+async def _unname_forgotten(conn) -> int:
+    """unname() each record forgotten before a forget did it itself."""
+    kinds = await (await conn.execute("SELECT DISTINCT record FROM changes WHERE tbl='structured' AND op='deleted'")).fetchall()
+    for (kind,) in kinds:
+        await unname(conn, kind)
+    return len(kinds)
+
+
+async def unname(c, kind: str) -> None:
+    """A forgotten record leaves the changes table, up to its last forget: its own rows and its links' rows
+    lose their values (diff, evidence), and a commitment's row that holds its key holds in its place what the
+    forget left there: no project, and as owner the name as given that the forget wrote (store._unown), else
+    none. Who, when and what stay. The one exception to append-only: a forget must forget."""
+    forget = await (await c.execute("SELECT seq, at, principal FROM changes WHERE tbl='structured' AND record=? "
+                                    "AND op='deleted' ORDER BY seq DESC LIMIT 1", (kind,))).fetchone()
+    if forget is None:
+        return
+    await c.execute("UPDATE changes SET diff='{}', evidence=NULL WHERE seq <= ?2 AND ((tbl='structured' AND record=?1) OR "
+                    "(tbl='links' AND (json_extract(record, '$[0]')=?1 OR json_extract(record, '$[2]')=?1)))",
+                    (kind, forget["seq"]))
+    rows = [(r["seq"], r["record"], json.loads(r["diff"]), r) for r in await (await c.execute(
+        "SELECT seq, record, diff, at, principal FROM changes WHERE tbl='tasks' AND seq <= ? AND instr(diff, ?) ORDER BY seq",
+        (forget["seq"], json.dumps(kind)))).fetchall()]
+    # the name each commitment got from the forget itself: its rows, by the same caller, within a second of it.
+    # ponytail: a time window; a forget id on each row if a forget ever takes longer
+    gave = {rec: d["owner"][1] for _, rec, d, r in rows if d.get("owner", [None])[0] == kind
+            and r["principal"] == forget["principal"] and r["at"] >= forget["at"] - 1000}
+    for seq, rec, d, _ in rows:
+        d = {f: [(gave.get(rec) if f == "owner" else None) if v == kind else v for v in pair] for f, pair in d.items()}
+        await c.execute("UPDATE changes SET diff=? WHERE seq=?",
+                        (json.dumps({f: pair for f, pair in d.items() if pair[0] != pair[1]}), seq))
 
 
 async def _old_changes(conn) -> list[tuple]:

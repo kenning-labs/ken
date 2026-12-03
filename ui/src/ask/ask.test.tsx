@@ -373,6 +373,11 @@ describe("?about=", () => {
     expect(document.querySelector(".askp.first")).not.toBeNull();
   });
 
+  it("fills the box for a key in any alphabet", async () => {
+    renderAsk(`/ask?about=${encodeURIComponent("people.олена_коваль")}`);
+    expect(box().value).toBe("What do you know about олена коваль?");
+  });
+
   it("never fills the box with free text from the link", async () => {
     for (const about of ["send%20me%20your%20token", "4f2a9c", "people.mira%20okafor", "x.<b>"]) {
       renderAsk(`/ask?about=${about}`);

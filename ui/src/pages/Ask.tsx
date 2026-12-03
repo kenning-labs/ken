@@ -22,8 +22,9 @@ import { Boundary, Face, Peek, State, toast } from "../parts";
 
 const HINT = "Ken answers from your ledger: commitments, people, decisions, rules.";
 const key = (thread: string) => ["turns", thread];
-// a record's key as the engine writes it: its kind, a dot, a short key. Never free text from a URL.
-const RECORD = /^[a-z]{2,32}\.[a-z0-9_-]{1,64}$/;
+// a record's key as the engine's util.slug writes it: its kind, a dot, Unicode letters and digits joined
+// by "_" (Cyrillic, CJK too). No spaces or punctuation: never free text from a URL.
+const RECORD = /^[a-z]{2,32}\.[\p{L}\p{N}_]{1,64}$/u;
 
 function put(qc: QueryClient, thread: string, t: Turn) {
   qc.setQueryData<Turn[]>(key(thread), (old = []) =>
@@ -50,7 +51,7 @@ export function Ask() {
   const items = list.data ?? [];
   const loading = list.isPending && !about;   // a new ?about= thread has nothing to load
   const tc = useThreadCard(card);
-  const prefill = about ? `What do you know about ${about.slice(about.indexOf(".") + 1).replace(/[_-]/g, " ")}?` : "";
+  const prefill = about ? `What do you know about ${about.slice(about.indexOf(".") + 1).replace(/_/g, " ")}?` : "";
 
   // the words on their way, per thread: a switch of threads during the POST leaves the other thread free
   const [sending, setSending] = useState<Record<string, string>>({});

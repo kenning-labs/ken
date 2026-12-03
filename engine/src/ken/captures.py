@@ -250,13 +250,10 @@ class Captures:
         kind, said = await self._project(project)
         who, owner_note = await self._owner(owner)
         details: dict = {}
-        r = await self._add_task(text, deadline or when, kind, details, owner=who)
+        with _db.at(at_ms):
+            r = await self._add_task(text, deadline or when, kind, details, owner=who)
         if r.outcome not in ("task", "task_exists", "pending"):
             return r                                  # collapsed or refused: no claim about a project
-        if at_ms is not None and r.outcome != "pending":
-            match = next((t for t in await store.open_tasks() if norm(t.text) == norm(text)), None)
-            if match:
-                await store.stamp_task(match.id, at_ms)
         if who and r.outcome == "task_exists":
             held = next((t.owner for t in await store.open_tasks() if norm(t.text) == norm(text)), who)
             owner_note = owner_note if held == who else " — it keeps the owner it already has"
@@ -336,9 +333,8 @@ class Captures:
         hit, miss = await self._one_open(task)
         if miss:
             return miss
-        out = await self.ctx.propose.complete(hit.id, provenance=self.provenance, evidence=self.evidence)
-        if out == "completed" and at_ms is not None:
-            await store.stamp_task(hit.id, at_ms, closed=True)
+        with _db.at(at_ms):
+            out = await self.ctx.propose.complete(hit.id, provenance=self.provenance, evidence=self.evidence)
         if out == "pending":
             return CaptureResult("not marked yet — a done? card is up", out)
         return CaptureResult("marked done" if out == "completed" else "already gone", out)
@@ -352,9 +348,8 @@ class Captures:
         hit, miss = await self._one_open(task)
         if miss:
             return miss
-        out = await self.ctx.propose.discard(hit.id, reason, provenance=self.provenance, evidence=self.evidence)
-        if out == "discarded" and at_ms is not None:
-            await store.stamp_task(hit.id, at_ms, closed=True)
+        with _db.at(at_ms):
+            out = await self.ctx.propose.discard(hit.id, reason, provenance=self.provenance, evidence=self.evidence)
         if out == "pending":
             return CaptureResult("not discarded yet — a discard? card is up", out)
         return CaptureResult("discarded, not counted as done" if out == "discarded" else "already gone", out)
@@ -373,12 +368,11 @@ class Captures:
         hit, miss = await self._one_open(task)
         if miss:
             return miss
-        out = await self.ctx.propose.reschedule(hit.id, at, provenance=self.provenance, evidence=self.evidence)
+        with _db.at(at_ms):
+            out = await self.ctx.propose.reschedule(hit.id, at, provenance=self.provenance, evidence=self.evidence)
         if out == "pending":
             return CaptureResult("not moved yet — a reschedule card is up", out)
         if out == "rescheduled":
-            if at_ms is not None:
-                await store.stamp_task(hit.id, at_ms)
             return CaptureResult(f"moved '{hit.text}' to {when_label(at, self.ctx.now)}", out)
         return CaptureResult("that task is no longer open", out)
 
@@ -428,13 +422,12 @@ class Captures:
         if miss:
             return miss
         who, note = await self._owner(owner)
-        out = await self.ctx.propose.assign(hit.id, who, provenance=self.provenance, evidence=self.evidence)
+        with _db.at(at_ms):
+            out = await self.ctx.propose.assign(hit.id, who, provenance=self.provenance, evidence=self.evidence)
         if out == "pending":
             return CaptureResult("not assigned yet — an assign? card is up", out)
         if out != "assigned":
             return CaptureResult("that task is no longer open", out)
-        if at_ms is not None:
-            await store.stamp_task(hit.id, at_ms)
         note += await self._owner_notes(hit.text, who)
         return CaptureResult(f"'{hit.text}' is now owned by {owner_label(who)}{note}" if who
                              else f"'{hit.text}' is yours again{note}", out)
@@ -573,9 +566,8 @@ class Captures:
         meta = {"links": resolved} if resolved else {}
         if url:
             meta["url"] = str(url).strip()
-        out = await self._propose(f"structured:{kind_id}", note, meta=meta or None)
-        if out == "applied" and at_ms is not None:
-            await store.stamp_structured(kind_id, at_ms)
+        with _db.at(at_ms):
+            out = await self._propose(f"structured:{kind_id}", note, meta=meta or None)
         if out == "collapsed" and resolved:
             notes.insert(0, f"{len(resolved)} link(s) saved onto the existing record")
         tail = (" — " + "; ".join(notes)) if notes else ""
@@ -604,10 +596,11 @@ class Captures:
         had = next((e for e in await store.get_structured(ns + ".") if e.kind == f"{ns}.{slug(name)}"), None)
         if stale := await self._stale_record(had, at_ms):
             return stale
-        out = await self.ctx.propose.capture(
-            Proposal(intent=f"retire:{ns}.{slug(name)}", content=f"forget {name}",
-                     evidence=self.evidence, provenance=self._prov(Provenance.AGENT_INFERRED)),
-            judge=None, message=self.message)
+        with _db.at(at_ms):
+            out = await self.ctx.propose.capture(
+                Proposal(intent=f"retire:{ns}.{slug(name)}", content=f"forget {name}",
+                         evidence=self.evidence, provenance=self._prov(Provenance.AGENT_INFERRED)),
+                judge=None, message=self.message)
         return CaptureResult(OUTCOME.get(out, "couldn't forget that"), out)
 
     # ── hydrate: a batch of records into a fresh world ─────────────────────

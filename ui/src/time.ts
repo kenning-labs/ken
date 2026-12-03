@@ -31,6 +31,8 @@ export function startOfDay(ms: number): number {
 export const longDate = (ms: number) => long.format(ms);
 /** "Today", or "Tue 1 Dec" */
 export const dayLabel = (ms: number, now: number) => (dayKey(ms) === dayKey(now) ? "Today" : short.format(ms));
+/** A deadline that is a date alone ("2026-12-04"): due all that day, with no time. */
+export const dateOnly = (s: string) => s.length === 10;
 /** "1 Dec" */
 export const shortDate = (ms: number) => dayMonth.format(ms);
 

@@ -3,7 +3,7 @@
 import { type Commitment, type Evidence, type Lane, type Outcome, callTool } from "../api";
 import { YOU, actorOf } from "../home/model";
 import type { Actor, IconName } from "../parts";
-import { DAY, dayKey, dayLabel, hm, parseLocal } from "../time";
+import { DAY, dateOnly, dayKey, dayLabel, hm, parseLocal } from "../time";
 
 /** A row of `world`: its id, name, note, when and who last changed it (who: null = hidden or unknown). */
 export interface Row {
@@ -40,6 +40,8 @@ export interface World {
 /** A commitment of `tasks(status=all)`: an open one has its lane; a closed one its status and when. */
 export type Task = Omit<Commitment, "lane"> & {
   lane?: Lane;
+  who?: string | null;     // who changed it last (tasks with status=all), as on a world row
+  by?: Row["by"];
   status: "open" | "done" | "dropped";
   completed?: string | null;
   created?: string;
@@ -47,13 +49,19 @@ export type Task = Omit<Commitment, "lane"> & {
   depends_on?: { id: string; text: string; status: string }[];
 };
 
-/** Who read Ken: each caller, its world() reads (each lists every kind it may read) and the names it looked up. */
+/** Who read Ken: each caller, its reads, and each name it looked up, keyed as Ken keys a record. */
 export interface Reader {
   who: string;
   reads: number;
-  world: number;
-  kinds: string[] | null;
   named?: Record<string, number>;
+}
+
+/** An agent made with a token (GET /tokens, the owner's route): its rights and its tokens. Never a secret. */
+export interface Agent {
+  id: string;
+  rights: string[];
+  revoked: boolean;
+  tokens: { id: string; revoked: boolean }[];
 }
 
 export interface Entry {
@@ -77,6 +85,12 @@ export const ledger = {
   entry: (name: string, kind: string) => callTool<Entry>("who_is", { name, kind }),
   reschedule: (task_id: string, deadline: string) => callTool<Outcome>("reschedule_task", { task_id, deadline, ...mine }),
   assign: (task_id: string, owner: string) => callTool<Outcome>("assign_task", { task_id, owner, ...mine }),
+  // ponytail: its own fetch of the owner's route; use the shared tokens client once api.ts has one
+  agents: async () => {
+    const res = await fetch("/tokens", { credentials: "same-origin", headers: { "x-ken-ui": "1" } });
+    if (!res.ok) throw new Error(`the engine answered ${res.status}`);
+    return ((await res.json()) as { principals: Agent[] }).principals;
+  },
 };
 
 // ── the kinds: the URL segment, the namespace, the words ──
@@ -110,17 +124,17 @@ export function laneOf(t: Task, now: number): Lane {
   if (t.lane) return t.lane;
   if (!t.deadline) return "someday";
   const d = parseLocal(t.deadline);
-  const end = t.deadline.length === 10 ? d + DAY : d;
+  const end = dateOnly(t.deadline) ? d + DAY : d;
   if (end < now) return "overdue";
   if (dayKey(d) === dayKey(now)) return "today";
   return d < now + 7 * DAY ? "this week" : "someday";
 }
 
-/** By when, in words: "Wed 2 Dec", or "Today · 18:00" when the deadline has a time. "" = none. */
+/** By when, in words: "Thu 3 Dec" for a date alone, "Today · 18:00" when the deadline has a time. "" = none. */
 export function dueLabel(t: Pick<Task, "deadline">, now: number): string {
   if (!t.deadline) return "";
   const d = parseLocal(t.deadline);
-  return t.deadline.length > 10 && !t.deadline.endsWith("T00:00") ? `${dayLabel(d, now)} · ${hm(d)}` : dayLabel(d, now);
+  return dateOnly(t.deadline) ? dayLabel(d, now) : `${dayLabel(d, now)} · ${hm(d)}`;
 }
 
 /** A commitment's owner as a face: an agent, a person, or you. */
@@ -131,24 +145,34 @@ export function ownerActor(t: Pick<Task, "owner" | "owner_type">): Actor {
 export const person = (name: string): Actor => ({ key: `person:${name}`, kind: "person", name });
 
 /** Who changed a row last, as a face. */
-export const changer = (r: Pick<Row, "who" | "by">): Actor => actorOf(r.who, r.by);
+type Changed = { who?: string | null; by?: Row["by"] };
+export const changer = (r: Changed): Actor => actorOf(r.who, r.by);
 
 /** The "Changed by" choices: you, each agent, Ken, as the rows hold them. */
-export function changers(rows: Pick<Row, "who" | "by">[]): Actor[] {
+export function changers(rows: Changed[]): Actor[] {
   const seen = new Map<string, Actor>();
   for (const r of rows) if (r.by) seen.set(changer(r).key, changer(r));
   return [...seen.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 const rank = (a: Actor) => (a.kind === "you" ? 0 : a.kind === "agent" ? 1 : 2);
 
-/** The agents that read an entry since the reads' start, with how many reads returned it: each world()
- *  read of a caller that may read its kind (a world read lists every rule and decision), plus each lookup
- *  of its name. Most first. */
-export function readersOf(name: string, ns: string, readers: Reader[]): { who: string; n: number }[] {
-  return readers
-    .map((r) => ({ who: r.who, n: (r.kinds === null || r.kinds.includes(ns) ? r.world : 0) + (r.named?.[name.toLowerCase()] ?? 0) }))
-    .filter((r) => r.n > 0)
-    .sort((a, b) => b.n - a.n || a.who.localeCompare(b.who));
+/** A record's key as Ken makes it from a name: lowercase, every run of other characters one "_". */
+export const keyOf = (name: string) => name.trim().toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, "_").replace(/^_+|_+$/g, "");
+
+/** The agents that may read a kind (a live agent with `read` or `read:<kind>`), each with how many times it
+ *  looked up this entry by name; plus any other caller that did. Paused: no live token. Most first. */
+export function readersOf(key: string, ns: string, readers: Reader[], agents: Agent[]): { who: string; n: number; paused: boolean }[] {
+  const n = (who: string) => readers.find((r) => r.who === who)?.named?.[key] ?? 0;
+  const may = agents.filter((a) => !a.revoked && (a.rights.includes("read") || a.rights.includes(`read:${ns}`)));
+  const out = may.map((a) => ({ who: a.id, n: n(a.id), paused: !a.tokens.some((t) => !t.revoked) }));
+  for (const r of readers) if (!may.some((a) => a.id === r.who) && n(r.who) > 0) out.push({ who: r.who, n: n(r.who), paused: false });
+  return out.sort((a, b) => b.n - a.n || a.who.localeCompare(b.who));
+}
+
+/** A decision's note in two parts: what was decided, and why (after "Why:"; "" when the note has none). */
+export function splitWhy(note = ""): [string, string] {
+  const m = /\s*\bWhy:\s*/i.exec(note);
+  return m ? [note.slice(0, m.index).trim(), note.slice(m.index + m[0].length).trim()] : [note, ""];
 }
 
 /** The decisions and rules that affect a record. */

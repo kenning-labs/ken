@@ -68,3 +68,19 @@ export function lastVisit(now = Date.now()): number {
 export function markSeen(ms: number) {
   seen = Math.max(seen ?? 0, ms);
 }
+
+/** Monday 00:00 of the week `ms` falls in. */
+export function weekStart(ms: number): number {
+  const d = new Date(startOfDay(ms));
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d.getTime();
+}
+
+/** How long ago: "just now", "4 min ago", "6 h ago", "yesterday", or "1 Dec". */
+export function ago(ms: number, now: number): string {
+  const m = Math.round((now - ms) / MIN);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  if (dayKey(ms) === dayKey(now)) return `${Math.round(m / 60)} h ago`;
+  return Math.round((startOfDay(now) - startOfDay(ms)) / DAY) === 1 ? "yesterday" : shortDate(ms);
+}

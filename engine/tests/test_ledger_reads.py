@@ -72,10 +72,15 @@ async def test_changes_says_what_changed_today_and_who_changed_it(tmp_path):
     assert out["changes"][0]["change"] == "done" and out["changes"][0]["task_id"] == task   # newest first
     answered = next(r for r in out["changes"] if r["change"] == "answered")
     assert answered["answer"] == "yes" and answered["raised_by"] == "coder"
-    assert out["counts"] == {"by_kind": {"tasks": 2, "people": 2}, "by_who": {"owner": 3, "coder": 1}}
+    hour = out["changes"][0]["at"][:13]
+    assert out["counts"] == {"by_kind": {"tasks": 2, "people": 2}, "by_hour": {hour: 4}, "by_who": {"owner": 3, "coder": 1},
+                             "answers": {"coder": {"yes": 1}}}       # the answers to each caller's cards
     assert out["since"].endswith("T00:00") and "more" not in out
     assert json.loads(await mcp_server.changes(since="2999-01-01"))["changes"] == []
+    assert json.loads(await mcp_server.changes(until="2000-01-01"))["changes"] == []   # a window that ends before them
+    assert len(json.loads(await mcp_server.changes(until="2999-01-01"))["changes"]) == 4
     assert "error" in json.loads(await mcp_server.changes(since="yesterday-ish"))
+    assert "error" in json.loads(await mcp_server.changes(until="soon"))
 
 
 async def test_a_caller_sees_only_the_kinds_it_reads_and_its_own_cards(tmp_path):
@@ -237,7 +242,7 @@ async def test_a_caller_that_cannot_decide_sees_no_other_callers(tmp_path):
     hr = principals.Principal("hr", frozenset({"read:people"}))
     out = await _as(hr, "changes")
     assert [(r["change"], r["who"], r["by"], "card_id" in r) for r in out["changes"]] == [("created", None, "agent", False)]
-    assert "by_who" not in out["counts"]
+    assert "by_who" not in out["counts"] and "answers" not in out["counts"]
     (h,) = (await _as(hr, "who_is", name="Nora Quist"))["history"]
     assert (h["who"], h["by"], "card_id" in h) == (None, "agent", False)
     await store.upsert_structured(StructuredEntry(id="people.nora_quist", kind="people.nora_quist", subject="Nora Quist",
@@ -286,6 +291,7 @@ async def test_reads_says_who_read_what_for_the_owner_only(tmp_path):
     await _as(coder, "tasks")
     out = await _as(principals.OWNER, "reads")
     assert out["agents"] == [{"who": "coder", "reads": 4, "top": {"entry": "nora quist", "count": 2}}]
+    assert out["entries"] == [{"entry": "nora quist", "count": 2}, {"entry": "ship the release notes", "count": 1}]
     assert out["since"].endswith("T00:00")
     assert (await _as(coder, "reads"))["outcome"] == "forbidden"         # an agent token: who read what is not its
     assert json.loads(await mcp_server.reads(since="2999-01-01"))["agents"] == []

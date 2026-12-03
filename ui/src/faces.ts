@@ -31,8 +31,18 @@ function subscribe(f: () => void) {
   return () => subs.delete(f);
 }
 
-/** True once the styles are loaded; a component that draws faces re-renders then. */
-export const useFacesReady = () => useSyncExternalStore(subscribe, () => lib !== null, () => false);
+// the owner may turn faces off in Settings (saved in this browser): then every face shows its first letter
+const FACES_KEY = "ken-faces";
+let on = typeof localStorage === "undefined" || localStorage.getItem(FACES_KEY) !== "off";
+export const facesOn = () => on;
+export function setFacesOn(next: boolean) {
+  on = next;
+  localStorage.setItem(FACES_KEY, next ? "on" : "off");
+  subs.forEach((f) => f());
+}
+
+/** True once the styles are loaded (and faces are on); a component that draws faces re-renders then. */
+export const useFacesReady = () => useSyncExternalStore(subscribe, () => lib !== null && on, () => false);
 
 // one blue ramp for agents, each its own lightness: [shape, eyes and mouth]
 const TONES = [["13285e", "ffffff"], ["2751b8", "ffffff"], ["4f76d8", "ffffff"], ["7d9beb", "1f1f1c"], ["3a5fc4", "ffffff"]];
@@ -46,7 +56,7 @@ export function hash(s: string): number {
 
 /** A face as a data URI, or null while the styles load. */
 export function faceUri(kind: "agent" | "person", seed: string): string | null {
-  if (!lib) return null;
+  if (!lib || !on) return null;
   const key = `${kind}:${seed}`;
   let uri = cache.get(key);
   if (uri === undefined) {

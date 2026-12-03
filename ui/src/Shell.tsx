@@ -81,7 +81,7 @@ function AccountMenu() {
     setTheme(next);
   };
   return (
-    <Menu.Root>
+    <Menu.Root onOpenChange={(o) => o && setTheme((localStorage.getItem(THEME_KEY) as Theme | null) ?? "system")}>
       <Menu.Trigger className="ghost">Account</Menu.Trigger>
       <Menu.Portal>
         <Menu.Content className="menu" side="top" align="start" sideOffset={6}>

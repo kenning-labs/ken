@@ -8,9 +8,13 @@ import { BrowserRouter, Route, Routes } from "react-router";
 import { Unauthorized } from "./api";
 import { Toasts, toast } from "./parts";
 import { Shell, applyTheme } from "./Shell";
+import { AgentPage, Agents } from "./pages/Agents";
+import { Analytics } from "./pages/Analytics";
 import { Home } from "./pages/Home";
 import { Login } from "./pages/Login";
 import { Placeholder } from "./pages/Placeholder";
+import { PlugIn } from "./pages/PlugIn";
+import { Settings } from "./pages/Settings";
 
 const queryClient = new QueryClient({
   queryCache: new QueryCache({
@@ -36,9 +40,11 @@ createRoot(document.getElementById("root")!).render(
             <Route index element={<Home />} />
             <Route path="ask" element={<Placeholder title="Ask" />} />
             <Route path="ledger/*" element={<Placeholder title="Ledger" />} />
-            <Route path="analytics" element={<Placeholder title="Analytics" />} />
-            <Route path="agents/*" element={<Placeholder title="Agents" />} />
-            <Route path="settings/*" element={<Placeholder title="Settings" />} />
+            <Route path="analytics" element={<Analytics />} />
+            <Route path="agents" element={<Agents />} />
+            <Route path="agents/new" element={<PlugIn />} />
+            <Route path="agents/:name" element={<AgentPage />} />
+            <Route path="settings" element={<Settings />} />
             <Route path="*" element={<Placeholder title="Not found" />} />
           </Route>
         </Routes>

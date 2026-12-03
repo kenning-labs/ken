@@ -157,17 +157,21 @@ def any_token_sync() -> bool:
         return False                      # no tokens table yet: no stored token
 
 
-async def add(name: str, rights: list[str] | None) -> tuple[str, str]:
-    """A new token for principal `name` (created with `rights` when new; an existing principal keeps
-    its rights unless `rights` is given). Returns (the token, shown once; its short id)."""
-    if not _NAME.match(name or ""):
-        raise ValueError("a name is 1-40 characters: a-z, 0-9 and '-', starting with a letter or digit")
-    if name == OWNER_ID or name in config_agents():
-        raise ValueError(f"'{name}' is taken (the owner, or an agent token in config)")
+def _check_rights(rights) -> None:
     bad = [r for r in rights or [] if not valid_right(r)]
     if bad:
         raise ValueError(f"unknown right(s) {', '.join(bad)}; rights are {', '.join(RIGHTS)}, "
                          f"or read:<kind> / propose:<kind> for a kind in {', '.join(KINDS)}")
+
+
+async def add(name: str, rights: list[str] | None, platform: str = "", note: str = "") -> tuple[str, str]:
+    """A new token for principal `name` (created with `rights`, `platform` and `note` when new; an existing
+    principal keeps them unless `rights` is given). Returns (the token, shown once; its short id)."""
+    if not _NAME.match(name or ""):
+        raise ValueError("a name is 1-40 characters: a-z, 0-9 and '-', starting with a letter or digit")
+    if name == OWNER_ID or name in config_agents():
+        raise ValueError(f"'{name}' is taken (the owner, or an agent token in config)")
+    _check_rights(rights)
     token = secrets.token_urlsafe(32)
     now = now_ms()
     async with _db.get_db() as c:
@@ -177,8 +181,8 @@ async def add(name: str, rights: list[str] | None) -> tuple[str, str]:
         if row is None:
             if not rights:
                 raise ValueError("a new principal needs --rights")
-            await c.execute("INSERT INTO principals (id, rights, created_at) VALUES (?,?,?)",
-                            (name, json.dumps(sorted(set(rights))), now))
+            await c.execute("INSERT INTO principals (id, rights, created_at, platform, note) VALUES (?,?,?,?,?)",
+                            (name, json.dumps(sorted(set(rights))), now, platform or None, note or None))
         elif rights:
             await c.execute("UPDATE principals SET rights=? WHERE id=?", (json.dumps(sorted(set(rights))), name))
         await c.execute("INSERT INTO tokens (hash, principal, created_at) VALUES (?,?,?)", (_hash(token), name, now))
@@ -186,14 +190,28 @@ async def add(name: str, rights: list[str] | None) -> tuple[str, str]:
     return token, _hash(token)[:8]
 
 
+async def set_rights(name: str, rights: list[str]) -> bool:
+    """Change the rights of the live principal `name`, as `ken token add NAME --rights` does, with no new
+    token. False when there is no such principal, or it is revoked."""
+    if not rights:
+        raise ValueError("send at least one right; to take every right away, revoke the name")
+    _check_rights(rights)
+    async with _db.get_db() as c:
+        cur = await c.execute("UPDATE principals SET rights=? WHERE id=? AND revoked_at IS NULL",
+                              (json.dumps(sorted(set(rights))), name))
+        await c.commit()
+    return cur.rowcount > 0
+
+
 async def listing() -> list[dict]:
-    """Every principal made with `ken token add`, with its rights and its tokens (short ids only), each with
-    last_used_at (ms epoch, None = never): when it last authenticated."""
+    """Every principal made with `ken token add`, with its rights, platform, note, when it was made (ms epoch)
+    and its tokens (short ids only), each with last_used_at (ms epoch, None = never): when it last authenticated."""
     async with _db.get_db() as c:
         ps = await (await c.execute("SELECT * FROM principals ORDER BY created_at")).fetchall()
         ts = await (await c.execute("SELECT hash, principal, created_at, revoked_at, last_used_at FROM tokens "
                                     "ORDER BY created_at")).fetchall()
     return [{"id": p["id"], "rights": json.loads(p["rights"]), "revoked": bool(p["revoked_at"]),
+             "platform": p["platform"], "note": p["note"], "created_at": p["created_at"],
              "tokens": [{"id": t["hash"][:8], "revoked": bool(t["revoked_at"]), "last_used_at": t["last_used_at"]}
                         for t in ts if t["principal"] == p["id"]]}
             for p in ps]

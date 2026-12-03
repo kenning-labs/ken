@@ -1,0 +1,222 @@
+// Plug in an agent: name → where it runs → rights → the token (POST /tokens, shown once) → the setup with the
+// token in it → the first call (its token's last_used_at). Every variant of a step sits in one cell, so a
+// click never changes the page height (rule 24).
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useState } from "react";
+import { Link } from "react-router";
+import { tokens } from "../api";
+import { RightsGrid, rightsLine, toggle } from "../agents/rights";
+import { Icon, Peek, toast } from "../parts";
+import { hm } from "../time";
+import "../screens.css";
+
+const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+export const PLATFORMS = [
+  ["claude", "Claude Code"], ["paperclip", "Paperclip"], ["grok", "Grok"], ["codex", "Codex"], ["n8n", "n8n"], ["mcp", "Any MCP / HTTP"],
+] as const;
+type Plat = (typeof PLATFORMS)[number][0];
+
+const same = (a: readonly string[], b: readonly string[]) => [...a].sort().join() === [...b].sort().join();
+const PRESETS = [
+  { key: "read", label: "Read only", rights: ["read"], line: "It reads every kind. It cannot propose." },
+  { key: "propose", label: "Read + propose", rights: ["read", "propose"], line: "It reads every kind and proposes changes. You decide on cards." },
+  { key: "write", label: "Write-only", rights: ["propose"], line: "It proposes. It reads nothing, as a bot that reads the web should." },
+] as const;
+
+/** What to paste where the agent runs: [how, the text]. The token goes in once it exists. */
+// a token from POST /tokens is 43 characters (32 random bytes, base64url). Each cell also holds a hidden copy
+// with a token of that length, so the cell keeps its height when the real one comes in.
+const DUMMY = "x".repeat(43);
+
+export function snippet(p: Plat, url: string, token: string | null, name: string): [string, string] {
+  const t = token ?? "<the token>";
+  switch (p) {
+    case "claude":
+      return ["Run this once in the agent's terminal.", `claude mcp add --transport http ken \\\n  ${url} \\\n  --header "Authorization: Bearer ${t}"`];
+    case "paperclip":
+      return ["Add this to the agent's MCP config. Then move the token to Paperclip's secret store.",
+        `{\n  "mcpServers": {\n    "ken": {\n      "type": "http",\n      "url": "${url}",\n      "headers": { "Authorization": "Bearer ${t}" }\n    }\n  }\n}`];
+    case "grok":
+      return ["In Grok: add a remote MCP server with this URL and header. A bot that reads the web gets Write-only.",
+        `URL     ${url}\nHeader  Authorization: Bearer ${t}`];
+    case "codex":
+      return ["Add this to ~/.codex/config.toml.", `[mcp_servers.ken]\nurl = "${url}"\nhttp_headers = { Authorization = "Bearer ${t}" }`];
+    case "n8n":
+      return ["An HTTP Request node. Put the token in an n8n credential (Header Auth).",
+        `POST ${url}\nAuthorization: Bearer ${t}\nAccept: application/json, text/event-stream\n{"jsonrpc": "2.0", "id": 1, "method": "tools/call",\n "params": {"name": "tell", "arguments": {"text": "…", "source": "${name || "your-agent"}"}}}`];
+    case "mcp":
+      return ["Any MCP client: this URL (streamable HTTP) and a Bearer header. Plain HTTP works too: POST JSON-RPC to the same URL.",
+        `curl -s ${url} \\\n  -H "Authorization: Bearer ${t}" \\\n  -H "Content-Type: application/json" \\\n  -H "Accept: application/json, text/event-stream" \\\n  -d '{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}'`];
+  }
+}
+
+/** Every variant in one grid cell, only `on` shown: the cell is as tall as the tallest. */
+function Stack({ parts, on, className = "" }: { parts: ReactNode[]; on: number; className?: string }) {
+  return (
+    <div className={`stk ${className}`}>
+      {parts.map((p, i) => (
+        <div key={i} className={i === on ? undefined : "off"} aria-hidden={i !== on} inert={i !== on}>{p}</div>
+      ))}
+    </div>
+  );
+}
+
+function Step(props: { n: number; done: boolean; todo?: boolean; title: ReactNode; children: ReactNode }) {
+  return (
+    <section className={`pstep${props.done ? " ok" : props.todo ? " todo" : ""}`}>
+      <span className="nb">{props.done ? <Icon name="check" /> : props.n}</span>
+      <div>
+        <h2>{props.title}</h2>
+        {props.children}
+      </div>
+    </section>
+  );
+}
+
+function copy(text: string, what: string) {
+  navigator.clipboard.writeText(text).then(() => toast(`Copied the ${what}.`), () => toast("Could not copy: select the text and copy it."));
+}
+
+export function PlugIn() {
+  const qc = useQueryClient();
+  const [name, setName] = useState("");
+  const [plat, setPlat] = useState<Plat>("claude");
+  const [rights, setRights] = useState<string[]>(["read", "propose"]);
+  const [made, setMade] = useState<{ token: string; id: string; at: number } | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const url = `${location.origin}/mcp`;
+  const label = PLATFORMS.find((p) => p[0] === plat)![1];
+  const ok = NAME.test(name);
+  const preset = PRESETS.findIndex((p) => same(p.rights, rights));   // -1: customized
+
+  // the first call: the new token's last_used_at, read every 3 s until it is set
+  const list = useQuery({
+    queryKey: ["tokens"], queryFn: tokens.list, enabled: made !== null,
+    refetchInterval: (q) => (made && !q.state.data?.find((p) => p.id === name)?.tokens.find((t) => t.id === made.id)?.last_used_at ? 3000 : false),
+  });
+  const first = made && list.data?.find((p) => p.id === name)?.tokens.find((t) => t.id === made.id)?.last_used_at;
+
+  const make = () => {
+    setBusy(true);
+    setError("");
+    tokens.add({ name, rights, platform: label }).then(
+      (r) => {
+        setMade({ token: r.token, id: r.id, at: Date.now() });
+        void qc.invalidateQueries({ queryKey: ["tokens"] });
+      },
+      (e: Error) => setError(e.message),
+    ).finally(() => setBusy(false));
+  };
+
+  const [peek, setPeek] = useState(false);
+  const n = name || "your agent";
+
+  return (
+    <div className="plug">
+      <Link className="back" to="/agents"><Icon name="go" />Agents</Link>
+      <div className="ph"><h1>Plug in an agent</h1></div>
+
+      <Step n={1} done={ok} title={<label htmlFor="ag-name">Name</label>}>
+        <input id="ag-name" type="text" autoComplete="off" spellCheck={false} placeholder="For example: writer" value={name}
+          disabled={made !== null} aria-describedby="ag-name-h" aria-invalid={name !== "" && !ok}
+          onChange={(e) => setName(e.target.value.toLowerCase().replace(/[\s_]+/g, "-"))} />
+        <Stack className="hint" on={name === "" || ok ? 0 : 1} parts={[
+          <small id="ag-name-h">Ken shows this name on every change it makes.</small>,
+          <small className="late">Use a-z, 0-9 and "-", up to 40 characters.</small>,
+        ]} />
+      </Step>
+
+      <Step n={2} done={made !== null} title={<span id="lb-plat">Where it runs</span>}>
+        <div className="seg" role="group" aria-labelledby="lb-plat">
+          {PLATFORMS.map(([k, l]) => (
+            <button key={k} type="button" aria-pressed={plat === k} disabled={made !== null && plat !== k} onClick={() => setPlat(k)}>{l}</button>
+          ))}
+        </div>
+      </Step>
+
+      <Step n={3} done={made !== null} title={<span id="lb-pre">Rights</span>}>
+        <div className="seg" role="group" aria-labelledby="lb-pre">
+          {PRESETS.map((p, i) => (
+            <button key={p.key} type="button" aria-pressed={preset === i} disabled={made !== null} onClick={() => setRights([...p.rights])}>{p.label}</button>
+          ))}
+        </div>
+        <Stack on={preset < 0 ? PRESETS.length : preset} parts={[...PRESETS.map((p) => p.line), `Custom: ${rightsLine(rights)}.`].map((line, i) => (
+          <small key={i}>
+            {line}{" "}
+            <button type="button" className="lnk in" aria-haspopup="dialog" disabled={made !== null} onClick={() => setPeek(true)}>Customize</button>
+          </small>
+        ))} />
+      </Step>
+
+      <Step n={4} done={made !== null} title="Token">
+        <Stack on={made ? 1 : 0} parts={[
+          <>
+            <div className="tok">
+              <button type="button" className="btn sm pri" disabled={!ok || busy} onClick={make}>Make the token</button>
+            </div>
+            <small className={error ? "late" : undefined} role={error ? "alert" : undefined}>
+              {error || (ok ? `For ${name}, with the rights above.` : "Give it a name first.")}
+            </small>
+          </>,
+          <>
+            <div className="tok">
+              <code aria-label="The new token">{made?.token}</code>
+              <button type="button" className="btn sm" disabled={!made} onClick={() => made && copy(made.token, "token")}>Copy</button>
+            </div>
+            <small>Shown once. Ken keeps only a fingerprint.</small>
+          </>,
+          <>
+            <div className="tok"><code>{DUMMY}</code><button type="button" className="btn sm" disabled>Copy</button></div>
+            <small>Shown once. Ken keeps only a fingerprint.</small>
+          </>,
+        ]} />
+      </Step>
+
+      <Step n={5} done={!!first} todo={!made} title={`${label} setup`}>
+        <Stack className="snips" on={PLATFORMS.findIndex((p) => p[0] === plat)} parts={[false, true].flatMap((dummy) => PLATFORMS.map(([k]) => {
+          const [how, text] = snippet(k, url, dummy ? DUMMY : made?.token ?? null, name);
+          return (
+            <div className="card snip">
+              <div className="top">
+                <b>{how}</b>
+                <button type="button" className="btn sm" disabled={dummy || !made} onClick={() => copy(text, "setup")}>Copy</button>
+              </div>
+              <pre>{text}</pre>
+            </div>
+          );
+        }))} />
+        <div className={first ? "live ok" : "live"} role="status">
+          {first ? (
+            <>
+              <span className="l1"><Icon name="check" />Connected · {hm(first)}</span>
+              <span className="l2">{name} made its first call. <Link to={`/agents/${name}`}>Open {name}</Link></span>
+            </>
+          ) : made ? (
+            <>
+              <span className="l1"><span className="dots" aria-hidden="true"><i /><i /><i /></span>Waiting for the first call…</span>
+              <span className="l2">From {n}. Paste the setup, then ask it anything.</span>
+            </>
+          ) : (
+            <>
+              <span className="l1">Not connected yet</span>
+              <span className="l2">Make the token first. The setup fills in with it.</span>
+            </>
+          )}
+        </div>
+      </Step>
+
+      <Peek open={peek} onOpenChange={setPeek} kicker="Rights" title={`What ${n} may do`}
+        footer={<button type="button" className="btn sm" onClick={() => setPeek(false)}>Done</button>}>
+        <p className="note">Read lets it see a kind. Propose lets it suggest a change; you answer each one on a card.</p>
+        <RightsGrid name={n} rights={rights} onToggle={(verb, kind) => {
+          const next = toggle(rights, verb, kind);
+          if (!next.length) return toast("Keep at least one right on.");
+          setRights(next);
+        }} />
+        <p className="note dim">{rightsLine(rights)}.</p>
+      </Peek>
+    </div>
+  );
+}

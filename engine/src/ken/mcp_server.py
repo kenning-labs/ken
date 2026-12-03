@@ -829,6 +829,7 @@ async def who_is(name: str) -> str:
 
 
 CHANGES_MAX = 200                # changes(): the newest rows; `more` says some were cut
+READS_TOP = 10                   # reads(): the entries read most, across every caller
 
 # the audit rows that are ledger changes: the row's kind -> the change it names
 _AUDIT_CHANGES = {"task_added": "created", "completed": "done", "discarded": "dropped",
@@ -888,16 +889,18 @@ def _card_record(kind: str) -> str:
     return _card_about(kind)[0]
 
 
-async def changes(since: str = "", now: int | None = None) -> str:
-    """What changed in the ledger since `since` (default: the start of today, local), newest first: each
-    row's entry, kind, change, who (+ by: owner | agent | ken), when, and the card it went through. Built
-    from the records' changelogs, the audit trail and the card answers. A caller sees only the kinds it
-    may read, and without `decide` only the answers to its own cards."""
+async def changes(since: str = "", now: int | None = None, until: str = "") -> str:
+    """What changed in the ledger since `since` (default: the start of today, local) and up to `until`
+    (default: now), newest first: each row's entry, kind, change, who (+ by: owner | agent | ken), when,
+    and the card it went through. Built from the records' changelogs, the audit trail and the card answers.
+    A caller sees only the kinds it may read, and without `decide` only the answers to its own cards."""
     now = now or now_ms()
     try:
         lo = local_ms(since) if str(since or "").strip() else _day_start(now)
+        hi = local_ms(until) if str(until or "").strip() else now
     except (ValueError, TypeError):
-        return json.dumps({"error": f"since must be a local ISO date or datetime, not {str(since)[:40]!r}"})
+        return json.dumps({"error": "since and until must be local ISO dates or datetimes, not "
+                                    f"{str(since)[:40]!r} / {str(until)[:40]!r}"})
     rows = []                                                # pid, card: shown at the end, by who may see them
     for kind, c in await store.changelog_since(lo):
         rows.append({"entry": title_of(kind), "kind": kind.split(".", 1)[0],
@@ -915,13 +918,13 @@ async def changes(since: str = "", now: int | None = None) -> str:
         rows.append({**about, "change": _AUDIT_CHANGES[a["kind"]], "at": a["at"], "pid": a["principal"],
                      "card": a["card"]})
     me = await _viewer()
-    answers, cut = await store.card_answers(lo, now, channel=None if me is None else _caller())   # else its own cards
+    answers, cut = await store.card_answers(lo, hi, channel=None if me is None else _caller())   # else its own cards
     for a in answers:
         ns, entry = _card_about(a["kind"])
         rows.append({"entry": entry, "kind": ns, "change": "answered", "answer": ANSWER_WORDS.get(a["outcome"], a["outcome"]),
                      "at": a["at"], "pid": a.get("decided_by"), "card": a["card_id"], "mine": True,
                      **({} if me is not None else {"raised_by": principals.id_of_channel(a["channel"])})})
-    rows = sorted((r for r in rows if _can(r["kind"])), key=lambda r: -r["at"])
+    rows = sorted((r for r in rows if _can(r["kind"]) and r["at"] <= hi), key=lambda r: -r["at"])
     owners = await _as_owner(r["pid"] for r in rows)
 
     def shown(r: dict) -> dict:
@@ -930,9 +933,16 @@ async def changes(since: str = "", now: int | None = None) -> str:
         return {**r, **_who(pid, owners, me), "at": _iso(r["at"]),
                 **({"card_id": card} if card and (me is None or mine or pid == me) else {})}
     out = {"since": _iso(lo), "changes": [shown(r) for r in rows]}
-    out["counts"] = {"by_kind": dict(Counter(r["kind"] for r in out["changes"]))}
+    out["counts"] = {"by_kind": dict(Counter(r["kind"] for r in out["changes"])),
+                     "by_hour": dict(Counter(r["at"][:13] for r in out["changes"]))}     # "2026-12-01T22": n
     if me is None:                                           # who changed what: for a caller that may decide
         out["counts"]["by_who"] = dict(Counter(r["who"] or "unknown" for r in out["changes"]))
+        answers: dict = {}                                   # the answers to each caller's cards
+        for r in out["changes"]:
+            if r["change"] == "answered":
+                by = answers.setdefault(r.get("raised_by") or "unknown", {})
+                by[r["answer"]] = by.get(r["answer"], 0) + 1
+        out["counts"]["answers"] = answers
     out["changes"] = out["changes"][:CHANGES_MAX]
     if len(rows) > CHANGES_MAX or cut:
         out["more"] = True                                   # the counts cover every row listed or cut here
@@ -942,7 +952,8 @@ async def changes(since: str = "", now: int | None = None) -> str:
 async def reads(since: str = "", now: int | None = None) -> str:
     """Who read Ken since `since` (default: the start of today, local), from the read log: each caller
     (never the owner), how many reads, and the entry it asked for most (a name or a commitment) with
-    its count. Most reads first. For the owner (the tool needs `decide`)."""
+    its count. Most reads first. `entries`: the entries read most across every caller. For the owner
+    (the tool needs `decide`)."""
     now = now or now_ms()
     try:
         lo = local_ms(since) if str(since or "").strip() else _day_start(now)
@@ -961,15 +972,20 @@ async def reads(since: str = "", now: int | None = None) -> str:
             continue
         if entry := a.get("name") or a.get("task_id") or a.get("task"):
             asked.setdefault(r["principal"], Counter())[str(entry)] += 1
+    async def named(entry: str) -> str:                     # a commitment's id -> its text
+        task = await store.task_by_id(entry)
+        return task.text if task else entry
+
     out = []
     for pid, count in n.most_common():
         row: dict = {"who": pid, "reads": count}
         if pid in asked:
             entry, times = asked[pid].most_common(1)[0]
-            task = await store.task_by_id(entry)
-            row["top"] = {"entry": task.text if task else entry, "count": times}
+            row["top"] = {"entry": await named(entry), "count": times}
         out.append(row)
-    return json.dumps({"since": _iso(lo), "agents": out})
+    every = sum(asked.values(), Counter())
+    top = [{"entry": await named(e), "count": c} for e, c in every.most_common(READS_TOP)]
+    return json.dumps({"since": _iso(lo), "agents": out, "entries": top})
 
 
 WORLD_NOTE = 240                 # a list row carries the gist; who_is(name) has the whole note
@@ -1288,10 +1304,12 @@ REQUIRES = {
 }
 ROUTE_REQUIRES = {"POST /": "propose:any", "GET /today": "read:tasks", "GET /pending": "read:any"}
 # the routes only the owner principal may call (http_app's not_owner); every HTTP route is here or above
-OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "DELETE /tokens/{name}", "POST /secret-check",
+OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "PATCH /tokens/{name}", "DELETE /tokens/{name}",
+                          "POST /secret-check",
                           "POST /turns", "GET /turns", "GET /turns/{turn_id}", "POST /turns/{turn_id}/stop",
                           "POST /turns/{turn_id}/thumb"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
+LABEL_MAX = {"platform": 40, "note": 200}      # POST /tokens: where a caller runs, and what it does
 # the web UI's routes (http_app), open to anyone: they hold no data. A GET of a path no route has also
 # gets the UI's files (the router's default); /login takes `http.token` once and sets a session cookie.
 PUBLIC_ROUTES = frozenset({"GET /", "GET /login", "POST /login", "POST /logout"})
@@ -1396,23 +1414,25 @@ def build_server():
         return await tasks(filter, status=status, since=since, owner=owner)
 
     @tool(name="changes", description=(
-        "What changed in Ken since `since` (a local ISO date or datetime; default: the start of today), "
-        "newest first. Each row: `entry` (its name or text), `kind` (tasks, events, people, projects, assets, "
+        "What changed in Ken since `since` and up to `until` (local ISO dates or datetimes; default: the start of "
+        "today, and now), newest first. Each row: `entry` (its name or text), `kind` (tasks, events, people, projects, assets, "
         "preferences, facts; batch for a set-up batch card), `change` (created | updated | done | dropped | "
         "rescheduled | assigned | linked | unlinked | forgotten | answered), `who` (the principal id; 'ken' for "
         "Ken itself; null for a change from before Ken kept it), `by` (owner | agent | ken; a device that writes "
         "as the owner reads owner), `at`, `card_id` when it went through a card (an answered row also has "
-        "`answer`: yes | no | not_same | failed), and `task_id` for a commitment. `counts`: by_kind and by_who "
-        "over every row; `more`: true when only the newest 200 are listed. You see only the kinds you may read. "
+        "`answer`: yes | no | not_same | failed), and `task_id` for a commitment. `counts` over every row: by_kind, "
+        "by_hour ({\"2026-12-01T22\": n}), by_who, and answers ({raiser: {yes: n, no: n}}: the answers to each "
+        "caller's cards); `more`: true when only the newest 200 are listed. You see only the kinds you may read. "
         "Unless you may decide, you see only the answers to your own cards, `who` only for your own changes "
-        "(null for any other caller, with `by`), no other caller's card ids and no by_who. Read-only."))
-    async def changes_tool(since: str = "") -> str:
-        return await changes(since)
+        "(null for any other caller, with `by`), no other caller's card ids, no by_who and no answers. Read-only."))
+    async def changes_tool(since: str = "", until: str = "") -> str:
+        return await changes(since, until=until)
 
     @tool(name="reads", description=(
         "For the owner (a token that may decide): who read Ken since `since` (a local ISO date or datetime; default: the start of "
         "today). Each row: `who` (a caller's principal id), `reads` (how many reads), `top` {entry, count} (the "
-        "name or commitment it asked for most). Most reads first."))
+        "name or commitment it asked for most). Most reads first. `entries`: the 10 entries read most, across "
+        "every caller, as {entry, count}."))
     async def reads_tool(since: str = "") -> str:
         return await reads(since)
 
@@ -1806,15 +1826,23 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         """Every principal made with `ken token add`, its rights and its tokens' short ids (no secret)."""
         return await not_owner() or JSONResponse({"principals": await principals.listing()})
 
+    def rights_of(body: dict | None) -> list | None:
+        rights = (body or {}).get("rights") or []
+        return rights if body is not None and isinstance(rights, list) and all(isinstance(r, str) for r in rights) else None
+
     @srv.custom_route("/tokens", methods=["POST"])
     async def tokens_add(request: Request) -> JSONResponse:
-        """{name, rights: [...]} -> 201 {name, id, token}: the token is in this answer only (Ken keeps its sha256)."""
+        """{name, rights: [...], platform?, note?} -> 201 {name, id, token}: the token is in this answer only (Ken
+        keeps its sha256). `platform` (where it runs) and `note` (what it does) are kept for a new name only."""
         if no := await not_owner():
             return no
         body = await json_body(request)
-        rights = (body or {}).get("rights") or []
-        if body is None or not isinstance(rights, list) or not all(isinstance(r, str) for r in rights):
-            return JSONResponse({"error": 'send JSON: {"name": "...", "rights": ["read:tasks", ...]}'}, 400)
+        rights = rights_of(body)
+        extra = {k: (body or {}).get(k) or "" for k in ("platform", "note")}
+        if rights is None or not all(isinstance(v, str) and len(v) <= LABEL_MAX[k] for k, v in extra.items()):
+            return JSONResponse({"error": 'send JSON: {"name": "...", "rights": ["read:tasks", ...], "platform": "...", '
+                                          f'"note": "..."}}; platform up to {LABEL_MAX["platform"]} characters, note up '
+                                          f'to {LABEL_MAX["note"]}'}, 400)
         name = str(body.get("name") or "")
         # one more token for a name keeps its rights: a different set here would change the rights of the
         # tokens it has already (changing rights is not this route's job)
@@ -1824,10 +1852,28 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         if have is not None and rights and sorted(set(rights)) != have["rights"]:
             return JSONResponse({"error": f"'{name}' exists with other rights; revoke it or use a new name"}, 409)
         try:
-            token, tid = await principals.add(name, rights or None)
+            token, tid = await principals.add(name, rights or None, extra["platform"].strip(), extra["note"].strip())
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, 400)
         return JSONResponse({"name": name, "id": tid, "token": token}, 201)
+
+    @srv.custom_route("/tokens/{name}", methods=["PATCH"])
+    async def tokens_rights(request: Request) -> JSONResponse:
+        """{rights: [...]} -> {name, rights}: new rights for the name and all its tokens, as `ken token add NAME
+        --rights` does. No new token, and no token in the answer."""
+        if no := await not_owner():
+            return no
+        rights = rights_of(body := await json_body(request))
+        if rights is None or set(body) - {"rights"}:
+            return JSONResponse({"error": 'send JSON: {"rights": ["read:tasks", ...]}'}, 400)
+        name = request.path_params["name"]
+        try:
+            ok = await principals.set_rights(name, rights)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, 400)
+        if not ok:
+            return JSONResponse({"error": f"no live name '{name}'"}, 404)
+        return JSONResponse({"name": name, "rights": sorted(set(rights))})
 
     @srv.custom_route("/tokens/{name}", methods=["DELETE"])
     async def tokens_revoke(request: Request) -> JSONResponse:

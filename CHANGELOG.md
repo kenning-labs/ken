@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- The Agents, Analytics and Settings screens of the web UI, from the v10 design.
+  - **Agents**: a card for each agent with a Thumbs face, its platform, status, rights and week.
+    An agent's page shows its changes this week, its rights as switches (one click changes them)
+    and Revoke, after a confirm. **Plug in an agent**: a name, the platform (Claude Code,
+    Paperclip, Grok, Codex, n8n, any MCP or HTTP client), the rights, then the token. The token
+    shows once, at creation; Copy stays off until it exists. The setup text holds the token, and
+    the page shows the agent's first call.
+  - **Analytics**: ledger activity only, on one page: changes by hour or day (a bar shows its
+    changes), reads and writes by agent, cards answered by who asked, changes by kind, most read.
+  - **Settings**: faces or initials, and the theme (system, light, dark), saved in the browser.
+- `PATCH /tokens/<name>` changes an agent's rights (`{"rights": [...]}`), owner only, with the same
+  checks as `POST /tokens`. It never answers with a token. `POST /tokens` takes an optional
+  `platform` (40 characters) and `note` (200), and `GET /tokens` gives them with `created_at`.
+- `changes` takes `until` and gives `counts.by_hour`, and `counts.answers` (yes and no by who
+  asked) to a caller with `decide`. `reads` gives `entries`, the 10 records read most.
 - Ask in the engine: the owner's chat with Ken moves here from the Ken Cloud gateway (`ask.py`). One
   turn is an agent loop on the `reasoning` model (`llm.overrides.Ask`) over the engine's own MCP
   tools, called in-process, with the gateway's limits (12 tool rounds, the last 24 turns), its skip

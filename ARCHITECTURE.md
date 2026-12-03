@@ -116,8 +116,9 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
 - **Plain HTTP,** for a client with no MCP (a phone Shortcut, a script), with the same tokens:
   `POST /` (text in, Ken's reply out), `GET /today` (the deadline lanes), `GET /pending` (the open
   cards). The owner's token alone also reaches `GET|POST /tokens`, `DELETE /tokens/<name>` (the
-  callers and their tokens, as `ken token`, with each token's `last_used_at`) and `POST /secret-check`
-  (the secret filter, for a chat outside the engine). They are not MCP tools: every OAuth app acts as the owner.
+  callers and their tokens, as `ken token`, with each token's `last_used_at`), `POST /secret-check`
+  (the secret filter, for a chat outside the engine) and `/turns` (Ask, below). They are not MCP
+  tools: every OAuth app acts as the owner.
 - **The web UI** (`ui/`, React, built into `ken/web/` and shipped in the wheel): `ken-mcp --http`
   serves its files at `/` and at every GET path that no route has (the router's default), to anyone,
   as they hold no data. The UI calls the MCP tools over `POST /mcp`. With a token set, the owner
@@ -127,6 +128,48 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
 - **Terminal:** `ken cards`, `ken decide`, `ken push` (the open cards to `push.url`),
   `ken status`, `ken activity`.
 
+## Ask in the engine
+
+Ask (`ask.py`) is the owner's chat with Ken. It is one agent loop on the engine's `reasoning` model
+(`llm.overrides.Ask` pins another) over the engine's own MCP tools, called in-process through the
+server (no MCP hop, and each tool's rights check still runs). The loop gets every tool but `tell`,
+`chat_history`, `inbox_chat` and `hydrate`, at most 12 tool rounds, and the thread's last 24 turns,
+each with what Ken did in it. It runs as the owner: a write is the owner's (provenance "user",
+source "Ken chat", unless the model set them) and goes through the inbox and the gate like any other.
+
+```mermaid
+flowchart LR
+  ui["owner · web UI or Ken Cloud"] -->|POST /turns| turn["turn · a task in ken-mcp"]
+  ui -->|"GET /turns/{id} · poll"| turn
+  turn -->|tools in-process| tools["MCP tools"] --> gate["inbox · gate"]
+  turn --> pick["data contracts, then a Jev choice"] --> db[("chat_turns")]
+```
+
+- **Who.** Only the owner: the owner's token, or the web UI's session. The routes are not MCP tools,
+  as `/tokens` is not: every OAuth app acts as the owner, and a tool would put Ken's own model loop in
+  every connected app's tool list. A tokenless loopback engine answers them, as it answers `/mcp`, so
+  each POST takes JSON only (a page on another site cannot send it without a preflight).
+- **A turn's life.** `POST /turns` `{text, thread?, card_id?}` stores the turn and answers 202 at once.
+  The turn runs as a task in the `ken-mcp` process. `GET /turns/{id}` returns it: `working` with the
+  tool steps so far (a write with its receipt), then `done`, `stopped` or `failed`. `POST
+  /turns/{id}/stop` cancels it and keeps what it did; a write it already sent still applies in the
+  engine. A turn left `working` by a restart reads as `stopped`. One turn at a time in a thread (409).
+  So no request stays open for the 30 to 90 s that a long turn takes, and no proxy timeout applies.
+- **The answer:** `{turn_id, lead, more, type, data, sources, jev, steps, thumb, …}`. `lead` is the
+  model's first paragraph, `more` the rest. `type` is one of the 13 message types in
+  `ask.CONTRACTS`: each names the tool results that can fill it and a builder that fills `data` from
+  them, never from the model's words. Code shows `choice` (the turn ended on a name with 2 to 4 near
+  matches) and `none` (every read found nothing). Else the types whose builder filled go to the
+  decisions client (`decisions.py`; `decisions.provider: jev` = TypeSafe Jev) as one choice question.
+  Text answers when there is no client, the call fails, or the confidence is under `ask.JEV_MIN`
+  (0.6). `jev` keeps the pick and its confidence, also when text won. `data` and `sources` carry entity
+  references (`{kind, name}`, a commitment's `{kind, id, name}`) for peeks, never a link.
+- **Threads.** `thread` is `chat` or a key the client picks. A card thread (`card_id`) has the key
+  `card:<card_id>`; the open card is in the system prompt, and the owner can answer it there
+  (`decide`). `GET /turns?thread=<key>` reads one thread, oldest first.
+- **Thumbs.** `POST /turns/{id}/thumb` `{thumb: up | down | null}`: one per turn, kept with `jev`.
+  The rows with a thumb are Jev's eval set.
+
 ## The pieces
 
 | Module | Role |
@@ -135,6 +178,7 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
 | `webui.py` | The web UI's built files: a file, else `index.html` for an app route, else 404; a page with the build command when there is no build. |
 | `engine.py` | The tick loop: a heartbeat, the inbox pump (a message is one `reconcile()` turn, a typed write one capture, a tap answers a card), then the maintainer and the Dreamer once a minute. |
 | `agents/assistant.py` | `reconcile()` (kip): the reader of free text, its prompt and its tools. |
+| `ask.py` | Ask, the owner's chat: the turn (the loop over the MCP tools, start, poll, stop), the data contracts of the 13 message types, the Jev pick and the thumbs, in `chat_turns`. |
 | `agents/base.py` | The `Context` a turn reads and the `Advice` it returns. |
 | `filters.py` | The secret filter: the first kind of secret in a text, or None. `mcp_server.py` calls it before every write. |
 | `captures.py` | The typed writes and `hydrate`. Each proposes through the gate and returns the true outcome. |

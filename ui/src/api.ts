@@ -62,19 +62,24 @@ export interface Change {
   task_id?: string;
   answer?: string;
   raised_by?: string | null; // an answered row, for the owner: the principal whose write raised the card
+  type?: "fact" | "change" | "commitment" | "conflict"; // an answered row (and a write for a card): the card's type
+  field?: string; // what the change set ("Status", "Deadline"); none for a record's note
+  was?: string; // before: for a caller that may decide
+  now?: string; // after
 }
 
 export interface ChangesResult {
   since: string;
   changes: Change[];
   more?: boolean;
-  // over every row, also the ones cut: by_hour keys are local hours ("2026-12-01T22"); by_who and
-  // answers ({raiser: {yes: n, no: n}}) only for the owner
+  // over every row, also the ones cut (a yes that wrote counts once, as the write): by_hour keys are local
+  // hours ("2026-12-01T22"); by_who, answers ({raiser: {yes: n, no: n}}) and answers_by_type only for the owner
   counts?: {
     by_kind: Record<string, number>;
     by_hour?: Record<string, number>;
     by_who?: Record<string, number>;
     answers?: Record<string, Record<string, number>>;
+    answers_by_type?: Record<string, Record<string, number>>;
   };
 }
 
@@ -82,7 +87,9 @@ export interface ChangesResult {
 export interface ReadsResult {
   since: string;
   agents: { who: string; reads: number; top?: { entry: string; count: number } }[];
-  entries?: { entry: string; count: number }[]; // the entries read most, across every caller
+  // the entries read most, across every caller: kind is the namespace (null: a name Ken does not hold), key the
+  // name or a commitment's id
+  entries?: { entry: string; kind: string | null; key: string; count: number }[];
 }
 
 /** What a write did: the engine's own word, never inferred. */
@@ -176,8 +183,8 @@ export interface Principal {
   rights: string[];
   revoked: boolean;
   platform: string | null;
-  note: string | null;
   created_at: number; // ms epoch
+  revoked_at: number | null;
   tokens: { id: string; revoked: boolean; last_used_at: number | null }[];
 }
 
@@ -197,7 +204,8 @@ async function ownerRoute<T>(method: string, path: string, body?: unknown): Prom
 export const tokens = {
   list: () => ownerRoute<{ principals: Principal[] }>("GET", "/tokens").then((r) => r.principals),
   /** The token is in this answer only: Ken keeps its sha256. */
-  add: (body: { name: string; rights: string[]; platform: string; note?: string }) =>
+  /** `new`: a name in use is refused (409), never a second token for it. */
+  add: (body: { name: string; rights: string[]; platform: string; new: true }) =>
     ownerRoute<{ name: string; id: string; token: string }>("POST", "/tokens", body),
   setRights: (name: string, rights: string[]) =>
     ownerRoute<{ name: string; rights: string[] }>("PATCH", `/tokens/${encodeURIComponent(name)}`, { rights }),

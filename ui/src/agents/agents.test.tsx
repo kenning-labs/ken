@@ -22,7 +22,7 @@ const mtok = vi.mocked(tokens);
 const NOW = Date.now();
 const TOKEN = "kt_••••";     // a placeholder: the real one is 43 random characters
 const agent = (id: string, more: Partial<Principal> = {}): Principal => ({
-  id, rights: ["read", "propose"], revoked: false, platform: "Claude Code", note: null, created_at: NOW - 86_400_000,
+  id, rights: ["read", "propose"], revoked: false, platform: "Claude Code", created_at: NOW - 86_400_000, revoked_at: null,
   tokens: [{ id: "ab12cd34", revoked: false, last_used_at: NOW - 4 * 60_000 }], ...more,
 });
 
@@ -49,7 +49,8 @@ beforeEach(() => {
   mapi.changes.mockResolvedValue({
     since: isoLocal(NOW),
     changes: [
-      { entry: "X post format", kind: "preferences", change: "updated", who: "writer", by: "agent", at: isoLocal(NOW - 3_600_000), card_id: "k1" },
+      { entry: "X post format", kind: "preferences", change: "updated", who: "writer", by: "agent", at: isoLocal(NOW - 3_600_000), card_id: "k1",
+        was: "Threads of 3", now: "One post, one ask" },
       { entry: "Mira Okafor", kind: "people", change: "answered", who: "owner", by: "owner", at: isoLocal(NOW - 1_800_000), answer: "no", raised_by: "writer" },
       { entry: "Ken GTM", kind: "projects", change: "updated", who: "builder", by: "agent", at: isoLocal(NOW - 600_000) },
     ],
@@ -73,7 +74,7 @@ describe("rights", () => {
 
 describe("Agents", () => {
   it("lists each agent with its platform, status, rights and week", async () => {
-    mtok.list.mockResolvedValue([agent("writer", { platform: "Paperclip" }), agent("old", { revoked: true })]);
+    mtok.list.mockResolvedValue([agent("writer", { platform: "Paperclip" }), agent("old", { revoked: true, revoked_at: NOW - 86_400_000, platform: "Grok" })]);
     show("/agents");
     const card = (await screen.findByText("writer")).closest("a")!;
     expect(card.getAttribute("href")).toBe("/agents/writer");
@@ -83,7 +84,13 @@ describe("Agents", () => {
     expect(await within(card).findByText("1 write · 1 yes this week")).toBeTruthy();
     expect(within(card).getByText("4 min ago")).toBeTruthy();
     expect(screen.getByText("1 active · 1 revoked")).toBeTruthy();
-    expect(screen.getByText("Revoked").closest("a")!.className).toContain("off");
+    const gone = within(screen.getByRole("region", { name: /Revoked/ }));    // under the grid, one hairline row
+    const row = gone.getByText("old").closest("a")!;
+    expect(row.getAttribute("href")).toBe("/agents/old");
+    expect(within(row).getByText("Grok")).toBeTruthy();
+    expect(within(row).getByText(/^Revoked \d/)).toBeTruthy();
+    expect(within(row).queryByText(/Reads all/)).toBeNull();                 // no rights line for a revoked agent
+    expect(screen.getAllByRole("link").filter((a) => a.className.includes("acard"))).toHaveLength(1);
   });
 
   it("says what to do when there is no agent yet", async () => {
@@ -96,11 +103,12 @@ describe("Agents", () => {
 
 describe("An agent's page", () => {
   it("shows its week and changes a right with PATCH", async () => {
-    mtok.list.mockResolvedValue([agent("writer", { note: "Three post drafts each morning." })]);
+    mtok.list.mockResolvedValue([agent("writer")]);
     mtok.setRights.mockResolvedValue({ name: "writer", rights: ["propose", "read:assets"] });
     show("/agents/writer");
-    expect(await screen.findByText("Three post drafts each morning.")).toBeTruthy();
     expect(await screen.findByText("X post format")).toBeTruthy();          // its own write, through a card
+    expect(screen.getByText("Threads of 3").tagName).toBe("DEL");           // what it changed, on a third line
+    expect(screen.getByText("One post, one ask").tagName).toBe("INS");
     expect(screen.getByText("You said yes")).toBeTruthy();
     expect(screen.getByText("You said no")).toBeTruthy();                   // its proposal you turned down
     expect(screen.queryByText("Ken GTM")).toBeNull();                       // another agent's change
@@ -112,6 +120,18 @@ describe("An agent's page", () => {
     expect(rights).toContain("propose");
     expect(rights).not.toContain("read:tasks");
     expect(await screen.findByRole("button", { name: "Read commitments" })).toHaveProperty("ariaPressed", "false");
+  });
+
+  it("keeps the last right on, and says so when a save fails", async () => {
+    mtok.list.mockResolvedValue([agent("writer", { rights: ["read:tasks"] })]);
+    mtok.setRights.mockRejectedValue(new Error("the engine answered 500"));
+    show("/agents/writer");
+    fireEvent.click(await screen.findByRole("button", { name: "Read commitments" }));    // the last right
+    expect(await screen.findByText(/Keep at least one right on/)).toBeTruthy();
+    expect(mtok.setRights).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Read people" }));
+    expect(await screen.findByText("Could not change the rights: the engine answered 500")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Read people" })).toHaveProperty("ariaPressed", "false");   // unchanged
   });
 
   it("says so for a name with no token", async () => {
@@ -132,6 +152,16 @@ describe("An agent's page", () => {
     await waitFor(() => expect(mtok.revoke).toHaveBeenCalledWith("writer"));
     expect(await screen.findByText(/Revoked writer/)).toBeTruthy();
     await waitFor(() => expect(screen.getByRole("button", { name: "Read commitments" })).toHaveProperty("disabled", true));
+  });
+
+  it("keeps the agent when a revoke fails", async () => {
+    mtok.list.mockResolvedValue([agent("writer")]);
+    mtok.revoke.mockRejectedValue(new Error("the engine answered 500"));
+    show("/agents/writer");
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Revoke" }));
+    expect(await screen.findByText("Could not revoke writer: the engine answered 500")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Read commitments" })).toHaveProperty("disabled", false);
   });
 
   it("keeps the agent when you choose Keep", async () => {
@@ -160,26 +190,59 @@ describe("Plug in an agent", () => {
     fireEvent.click(screen.getByRole("button", { name: "Write-only" }));
     expect(make.disabled).toBe(false);
     fireEvent.click(make);
-    await waitFor(() => expect(mtok.add).toHaveBeenCalledWith({ name: "writer", rights: ["propose"], platform: "Paperclip" }));
+    await waitFor(() => expect(mtok.add).toHaveBeenCalledWith({ name: "writer", rights: ["propose"], platform: "Paperclip", new: true }));
     const code = await screen.findByLabelText("The new token");
-    await waitFor(() => expect(code.textContent).toBe(TOKEN));
     expect(code.closest(".off")).toBeNull();                                  // the shown variant
-    const setup = screen.getAllByText(/Then move the token to Paperclip's secret store/).map((e) => e.closest(".snip")!)
-      .find((e) => !e.closest(".off"))!;
-    expect(setup.querySelector("pre")!.textContent).toContain(`Bearer ${TOKEN}`);
+    await waitFor(() => expect(code.textContent).toBe("•".repeat(43)));      // masked, its own length
+    const setup = screen.getByText(/Then move the token to Paperclip's secret store/).closest(".snip")!;
+    expect(setup.querySelector("pre")!.textContent).not.toContain(TOKEN);
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(code.textContent).toBe(TOKEN);
+    expect(setup.querySelector("pre")!.textContent).toContain(`"Authorization": "Bearer ${TOKEN}"`);
     expect((within(setup as HTMLElement).getByRole("button", { name: "Copy" }) as HTMLButtonElement).disabled).toBe(false);
     expect(await screen.findByText("Waiting for the first call…")).toBeTruthy();
     expect((screen.getByLabelText("Name") as HTMLInputElement).disabled).toBe(true);   // the token is made: locked
     unmount();
     show("/agents/new");                                                      // back again: the token is gone
     expect(screen.queryByText(TOKEN)).toBeNull();
-    expect(screen.getByLabelText("The new token").textContent).toBe("");
+    expect(screen.getByLabelText("The new token").textContent).not.toContain(TOKEN);
+    expect((screen.getAllByRole("button", { name: "Show", hidden: true })[0] as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows Connected after the first call, then stops asking", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mtok.add.mockResolvedValue({ name: "writer", id: "ab12cd34", token: TOKEN });
+      const fresh = [agent("writer", { tokens: [{ id: "ab12cd34", revoked: false, last_used_at: null }] })];
+      mtok.list.mockResolvedValueOnce(fresh).mockResolvedValueOnce(fresh).mockResolvedValue([agent("writer", { tokens: [{ id: "ab12cd34", revoked: false, last_used_at: NOW }] })]);
+      show("/agents/new");
+      fireEvent.change(screen.getByLabelText("Name"), { target: { value: "writer" } });
+      fireEvent.click(screen.getByRole("button", { name: "Make the token" }));
+      expect(await screen.findByText("Waiting for the first call…")).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(3_100);
+      await vi.advanceTimersByTimeAsync(3_100);
+      expect(await screen.findByText(/^Connected · /)).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Open writer" }).getAttribute("href")).toBe("/agents/writer");
+      const calls = mtok.list.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(mtok.list.mock.calls.length).toBe(calls);                       // no more polling
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives a bot that reads the web no read right", async () => {
+    show("/agents/new");
+    fireEvent.click(screen.getByRole("button", { name: "Grok" }));
+    expect(screen.getByRole("button", { name: "Write-only" })).toHaveProperty("ariaPressed", "true");
+    expect(screen.getByRole("button", { name: "Read only" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Read + propose" })).toHaveProperty("disabled", true);
   });
 
   it("keeps every platform's setup in one cell, so a switch never changes the height", () => {
     show("/agents/new");
     const cell = document.querySelector(".snips")!;
-    expect(cell.children).toHaveLength(12);                                   // and a hidden copy of each with a real-length token
+    expect(cell.children).toHaveLength(6);
     const shown = () => [...cell.children].filter((c) => !c.classList.contains("off"));
     expect(shown()).toHaveLength(1);
     expect(shown()[0]!.textContent).toContain("claude mcp add");

@@ -6,11 +6,8 @@ import { Link } from "react-router";
 import { tokens } from "../api";
 import { facesOn, setFacesOn, useFacesReady } from "../faces";
 import { Face } from "../parts";
-import { applyTheme } from "../Shell";
+import { type Theme, saveTheme, storedTheme } from "../Shell";
 import "../screens.css";
-
-type Theme = "system" | "light" | "dark";
-const THEME_KEY = "ken-theme";
 
 function Row(props: { title: string; line: string; children: ReactNode }) {
   return (
@@ -22,7 +19,7 @@ function Row(props: { title: string; line: string; children: ReactNode }) {
 }
 
 export function Settings() {
-  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem(THEME_KEY) as Theme | null) ?? "system");
+  const [theme, setTheme] = useState<Theme>(storedTheme);
   useFacesReady();                                   // draw the faces once they load
   const [on, setOn] = useState(facesOn);
   const faces = (next: boolean) => {
@@ -30,10 +27,9 @@ export function Settings() {
     setOn(next);
   };
   const list = useQuery({ queryKey: ["tokens"], queryFn: tokens.list });
-  const agents = (list.data ?? []).filter((p) => !p.revoked).slice(0, 4).map((p) => p.id);
+  const agents = (list.data ?? []).filter((p) => !p.revoked).slice(0, 4);
   const pick = (t: Theme) => {
-    localStorage.setItem(THEME_KEY, t);
-    applyTheme(t);
+    saveTheme(t);
     setTheme(t);
   };
   return (
@@ -42,11 +38,11 @@ export function Settings() {
 
       <section className="sec2" aria-labelledby="h-faces">
         <h2 id="h-faces">Faces</h2>
-        <p>An agent is a Thumbs face on a blue tile. A person is a hand-drawn face on a round sand disc. Ken itself is its mark.</p>
+        <p>An agent is a Thumbs face in its own seal, with a badge for where it runs. A person is a hand-drawn face on a round sand disc. Ken itself is its mark.</p>
         <div className="card">
           <div className="r2 fprev" aria-label="How faces look">
-            {(agents.length ? agents : ["writer", "builder"]).map((id) => (
-              <span key={id} className="who"><Face actor={{ key: id, kind: "agent", name: id }} size={32} /><span>{id}</span></span>
+            {(agents.length ? agents : [{ id: "writer", platform: "Paperclip" }, { id: "builder", platform: "Claude Code" }]).map((p) => (
+              <span key={p.id} className="who"><Face actor={{ key: p.id, kind: "agent", name: p.id }} size={32} platform={p.platform} /><span>{p.id}</span></span>
             ))}
             <span className="vr" aria-hidden="true" />
             <span className="who"><Face actor={{ key: "you", kind: "you", name: "You" }} size={32} /><span>You</span></span>

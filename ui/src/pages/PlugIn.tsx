@@ -1,6 +1,7 @@
 // Plug in an agent: name → where it runs → rights → the token (POST /tokens, shown once) → the setup with the
 // token in it → the first call (its token's last_used_at). Every variant of a step sits in one cell, so a
-// click never changes the page height (rule 24).
+// click never changes the page height (rule 24). The token shows as dots until you pick Show: dots of its
+// own length, so the text wraps the same way either way.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
@@ -24,19 +25,18 @@ const PRESETS = [
   { key: "write", label: "Write-only", rights: ["propose"], line: "It proposes. It reads nothing, as a bot that reads the web should." },
 ] as const;
 
-/** What to paste where the agent runs: [how, the text]. The token goes in once it exists. */
-// a token from POST /tokens is 43 characters (32 random bytes, base64url). Each cell also holds a hidden copy
-// with a token of that length, so the cell keeps its height when the real one comes in.
-const DUMMY = "x".repeat(43);
+// a token from POST /tokens is 43 characters (32 random bytes, base64url): the mask has the same length
+const MASK = "•".repeat(43);
+const MARK = "\u0000";       // where the token goes in a setup text, on screen
 
-export function snippet(p: Plat, url: string, token: string | null, name: string): [string, string] {
-  const t = token ?? "<the token>";
+/** What to paste where the agent runs: [how, the text with token `t` in it]. */
+export function snippet(p: Plat, url: string, t: string, name: string): [string, string] {
   switch (p) {
     case "claude":
       return ["Run this once in the agent's terminal.", `claude mcp add --transport http ken \\\n  ${url} \\\n  --header "Authorization: Bearer ${t}"`];
     case "paperclip":
       return ["Add this to the agent's MCP config. Then move the token to Paperclip's secret store.",
-        `{\n  "mcpServers": {\n    "ken": {\n      "type": "http",\n      "url": "${url}",\n      "headers": { "Authorization": "Bearer ${t}" }\n    }\n  }\n}`];
+        `{\n  "mcpServers": {\n    "ken": {\n      "type": "http",\n      "url": "${url}",\n      "headers": {\n        "Authorization": "Bearer ${t}"\n      }\n    }\n  }\n}`];
     case "grok":
       return ["In Grok: add a remote MCP server with this URL and header. A bot that reads the web gets Write-only.",
         `URL     ${url}\nHeader  Authorization: Bearer ${t}`];
@@ -83,13 +83,16 @@ export function PlugIn() {
   const [name, setName] = useState("");
   const [plat, setPlat] = useState<Plat>("claude");
   const [rights, setRights] = useState<string[]>(["read", "propose"]);
-  const [made, setMade] = useState<{ token: string; id: string; at: number } | null>(null);
+  const [made, setMade] = useState<{ token: string; id: string } | null>(null);
+  const [show, setShow] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const url = `${location.origin}/mcp`;
   const label = PLATFORMS.find((p) => p[0] === plat)![1];
   const ok = NAME.test(name);
   const preset = PRESETS.findIndex((p) => same(p.rights, rights));   // -1: customized
+  const web = plat === "grok";                                         // a bot that reads the web: no read right
+  const tok = made && show ? made.token : MASK;
 
   // the first call: the new token's last_used_at, read every 3 s until it is set
   const list = useQuery({
@@ -101,9 +104,9 @@ export function PlugIn() {
   const make = () => {
     setBusy(true);
     setError("");
-    tokens.add({ name, rights, platform: label }).then(
+    tokens.add({ name, rights, platform: label, new: true }).then(
       (r) => {
-        setMade({ token: r.token, id: r.id, at: Date.now() });
+        setMade({ token: r.token, id: r.id });
         void qc.invalidateQueries({ queryKey: ["tokens"] });
       },
       (e: Error) => setError(e.message),
@@ -131,7 +134,8 @@ export function PlugIn() {
       <Step n={2} done={made !== null} title={<span id="lb-plat">Where it runs</span>}>
         <div className="seg" role="group" aria-labelledby="lb-plat">
           {PLATFORMS.map(([k, l]) => (
-            <button key={k} type="button" aria-pressed={plat === k} disabled={made !== null && plat !== k} onClick={() => setPlat(k)}>{l}</button>
+            <button key={k} type="button" aria-pressed={plat === k} disabled={made !== null && plat !== k}
+              onClick={() => { setPlat(k); if (k === "grok") setRights(["propose"]); }}>{l}</button>
           ))}
         </div>
       </Step>
@@ -139,7 +143,8 @@ export function PlugIn() {
       <Step n={3} done={made !== null} title={<span id="lb-pre">Rights</span>}>
         <div className="seg" role="group" aria-labelledby="lb-pre">
           {PRESETS.map((p, i) => (
-            <button key={p.key} type="button" aria-pressed={preset === i} disabled={made !== null} onClick={() => setRights([...p.rights])}>{p.label}</button>
+            <button key={p.key} type="button" aria-pressed={preset === i} disabled={made !== null || (web && p.rights.some((r) => r === "read"))}
+              onClick={() => setRights([...p.rights])}>{p.label}</button>
           ))}
         </div>
         <Stack on={preset < 0 ? PRESETS.length : preset} parts={[...PRESETS.map((p) => p.line), `Custom: ${rightsLine(rights)}.`].map((line, i) => (
@@ -162,31 +167,28 @@ export function PlugIn() {
           </>,
           <>
             <div className="tok">
-              <code aria-label="The new token">{made?.token}</code>
+              <code aria-label="The new token">{tok}</code>
+              <button type="button" className="btn sm" aria-pressed={show} disabled={!made} onClick={() => setShow(!show)}>{show ? "Hide" : "Show"}</button>
               <button type="button" className="btn sm" disabled={!made} onClick={() => made && copy(made.token, "token")}>Copy</button>
             </div>
-            <small>Shown once. Ken keeps only a fingerprint.</small>
-          </>,
-          <>
-            <div className="tok"><code>{DUMMY}</code><button type="button" className="btn sm" disabled>Copy</button></div>
-            <small>Shown once. Ken keeps only a fingerprint.</small>
+            <small>Shown once: Ken keeps only a fingerprint. Copy it now.</small>
           </>,
         ]} />
       </Step>
 
       <Step n={5} done={!!first} todo={!made} title={`${label} setup`}>
-        <Stack className="snips" on={PLATFORMS.findIndex((p) => p[0] === plat)} parts={[false, true].flatMap((dummy) => PLATFORMS.map(([k]) => {
-          const [how, text] = snippet(k, url, dummy ? DUMMY : made?.token ?? null, name);
+        <Stack className="snips" on={PLATFORMS.findIndex((p) => p[0] === plat)} parts={PLATFORMS.map(([k]) => {
+          const [how, text] = snippet(k, url, MARK, name);
           return (
             <div className="card snip">
               <div className="top">
                 <b>{how}</b>
-                <button type="button" className="btn sm" disabled={dummy || !made} onClick={() => copy(text, "setup")}>Copy</button>
+                <button type="button" className="btn sm" disabled={!made} onClick={() => made && copy(snippet(k, url, made.token, name)[1], "setup")}>Copy</button>
               </div>
-              <pre>{text}</pre>
+              <pre>{text.split(MARK).flatMap((x, i) => (i ? [<span key={i} className="tk">{tok}</span>, x] : [x]))}</pre>
             </div>
           );
-        }))} />
+        })} />
         <div className={first ? "live ok" : "live"} role="status">
           {first ? (
             <>
@@ -211,6 +213,7 @@ export function PlugIn() {
         footer={<button type="button" className="btn sm" onClick={() => setPeek(false)}>Done</button>}>
         <p className="note">Read lets it see a kind. Propose lets it suggest a change; you answer each one on a card.</p>
         <RightsGrid name={n} rights={rights} onToggle={(verb, kind) => {
+          if (web && verb === "read") return toast("A bot that reads the web gets no read right: it proposes only.");
           const next = toggle(rights, verb, kind);
           if (!next.length) return toast("Keep at least one right on.");
           setRights(next);

@@ -34,18 +34,22 @@ function show(page: ReactNode) {
 beforeEach(() => {
   vi.resetAllMocks();
   mtok.list.mockResolvedValue([
-    { id: "writer", rights: ["read", "propose"], revoked: false, platform: "Paperclip", note: null, created_at: NOW - 5 * HOUR, tokens: [] },
-    { id: "grok", rights: ["propose"], revoked: false, platform: "Grok", note: null, created_at: NOW - 5 * HOUR, tokens: [] },
+    { id: "writer", rights: ["read", "propose"], revoked: false, platform: "Paperclip", created_at: NOW - 5 * HOUR, revoked_at: null, tokens: [] },
+    { id: "grok", rights: ["propose"], revoked: false, platform: "Grok", created_at: NOW - 5 * HOUR, revoked_at: null, tokens: [] },
   ]);
   mapi.pending.mockResolvedValue([card(NOW - HOUR, "grok")]);
   mapi.reads.mockResolvedValue({ since: isoLocal(NOW), agents: [{ who: "writer", reads: 75 }],
-    entries: [{ entry: "X voice", count: 18 }, { entry: "Ken", count: 8 }] });
+    entries: [{ entry: "x voice", kind: "preferences", key: "x voice", count: 18 }, { entry: "Ken", kind: null, key: "Ken", count: 8 }] });
   mapi.changes.mockImplementation(async (since, until) => until
-    ? { since, changes: [{ entry: "X post format", kind: "preferences", change: "updated", who: "writer", by: "agent", at: isoLocal(NOW - 2 * HOUR) }] }
+    ? { since, changes: [
+      { entry: "x post format", kind: "preferences", change: "updated", who: "writer", by: "agent", at: isoLocal(NOW - 2 * HOUR), card_id: "k1", now: "One post" },
+      { entry: "x post format", kind: "preferences", change: "answered", who: "owner", by: "owner", at: isoLocal(NOW - 2 * HOUR), card_id: "k1", answer: "yes" },
+    ] }
     : {
       since, changes: [],
       counts: { by_kind: { tasks: 11, preferences: 6 }, by_hour: { [hour(NOW - 3 * HOUR)]: 9, [hour(NOW - 2 * HOUR)]: 12 },
-        by_who: { writer: 27, owner: 3, grok: 2 }, answers: { writer: { yes: 6, no: 1 }, grok: { yes: 1 } } },
+        by_who: { writer: 27, owner: 3, grok: 2 }, answers: { writer: { yes: 6, no: 1 }, grok: { yes: 1 } },
+        answers_by_type: { fact: { yes: 5 }, change: { yes: 2, no: 1 }, conflict: { not_same: 1 } } },
     });
 });
 afterEach(cleanup);
@@ -62,34 +66,43 @@ describe("Analytics", () => {
     const bar = await screen.findByRole("button", { name: /12 changes\. Shows them below/ });
     expect(screen.getByRole("button", { name: /9 changes\. Shows them below/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /0 changes, 1 waiting for you/ })).toBeTruthy();
-    expect(screen.getByText(/By hour, from the day the ledger began/)).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Last 30 days" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Last 36 hours" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(bar);
     expect(bar.getAttribute("aria-pressed")).toBe("true");
-    expect(await screen.findByText("X post format")).toBeTruthy();         // that hour's changes, read with until
+    const entry = await screen.findByRole("link", { name: "x post format" });   // that hour's changes, read with until
+    expect(entry.getAttribute("href")).toBe("/ledger/rules/x%20post%20format");
     expect(mapi.changes.mock.calls.some(([, until]) => !!until)).toBe(true);
+    const li = entry.closest("li")!;                                           // the yes is that write: one row
+    expect(within(li).getByText(/Yes here/)).toBeTruthy();
+    expect(screen.queryByText(/answered a card on/)).toBeNull();
     const rw = screen.getByRole("heading", { name: "Reads and writes by agent" }).closest("section")!;
     expect(within(rw).getByText("75 reads")).toBeTruthy();
     expect(within(rw).getByText("27 writes")).toBeTruthy();
     expect(within(rw).getByText("Write-only: reads nothing")).toBeTruthy();  // grok has no read right
-    const cards = screen.getByRole("heading", { name: "Cards answered" }).closest("section")!;
-    expect(within(cards).getByText("6 yes · 1 no")).toBeTruthy();
-    expect(within(cards).getByText("1 yes · 0 no · 1 waiting")).toBeTruthy();
-    expect(within(cards).getByText(/8 answered · 1 waiting/)).toBeTruthy();
+    const cards = screen.getByRole("heading", { name: "Cards answered" }).closest("section")!;   // by card type
+    expect(within(cards).getByRole("img", { name: "5 yes, 0 no, 1 waiting" })).toBeTruthy();       // new facts: Mira waits
+    expect(within(cards).getByRole("img", { name: "2 yes, 1 no, 0 waiting" })).toBeTruthy();       // changes
+    expect(within(cards).getByRole("img", { name: "1 yes, 0 no, 0 waiting" })).toBeTruthy();       // a conflict: settled
+    expect(within(cards).getByText(/9 answered · 1 waiting/)).toBeTruthy();
     const kinds = screen.getByRole("heading", { name: "Changes by kind" }).closest("section")!;
-    expect(within(kinds).getByText("Commitments")).toBeTruthy();
+    expect(within(kinds).getByRole("link", { name: "Commitments" }).getAttribute("href")).toBe("/ledger/commitments");
     expect(within(kinds).getByText("11")).toBeTruthy();
     const most = screen.getByRole("heading", { name: "Most read" }).closest("section")!;
-    expect(within(most).getByText("X voice")).toBeTruthy();
+    expect(within(most).getByRole("link", { name: "x voice" }).getAttribute("href")).toBe("/ledger/rules/x%20voice");
+    expect(within(most).getByText("Ken").closest("a")).toBeNull();             // a name Ken does not hold: no link
     expect(within(most).getByText("18")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Last 30 days" }));
+    expect(await screen.findByRole("heading", { name: "Changes by day" })).toBeTruthy();
   });
 
-  it("says what will show when the ledger is empty", async () => {
+  it("says what will show when the range is empty", async () => {
     mapi.pending.mockResolvedValue([]);
+    mapi.reads.mockResolvedValue({ since: isoLocal(NOW), agents: [], entries: [] });
     mapi.changes.mockResolvedValue({ since: isoLocal(NOW), changes: [], counts: { by_kind: {}, by_hour: {}, by_who: {}, answers: {} } });
     show(<Analytics />);
-    expect(await screen.findByText("Nothing in the ledger yet.")).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Most read" })).toBeNull();
+    expect(await screen.findByText("No change in this range.", { selector: ".nobar" })).toBeTruthy();
+    expect(await screen.findByText(/No card in this range/)).toBeTruthy();
+    expect(screen.getByText("No agent asked for an entry by name in this range.")).toBeTruthy();
   });
 });
 

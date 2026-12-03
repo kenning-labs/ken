@@ -8,6 +8,7 @@ import { Link, useParams } from "react-router";
 import { type Card, type Change, type Principal, api, tokens } from "../api";
 import { RightsGrid, rightsLine, toggle, type Verb } from "../agents/rights";
 import { Face, Icon, State, toast } from "../parts";
+import { kindOfNoun } from "../ledger/data";
 import { ago, dayLabel, dayKey, hm, isoLocal, parseLocal, shortDate, weekStart } from "../time";
 import "../screens.css";
 
@@ -36,12 +37,28 @@ function useWeek(now: number) {
   return useQuery({ queryKey: ["changes", "week", since], queryFn: () => api.changes(isoLocal(since)) });
 }
 
+/** What a change did, on one line under it: "Status Open → Done", or "New" and what it holds. */
+export function Diff({ c }: { c: Change }) {
+  const now = c.field === "Deadline" && c.now ? `${shortDate(parseLocal(c.now))}, ${hm(parseLocal(c.now))}` : c.now;
+  if (c.change === "created") return now ? <span className="df"><span className="nw">New</span><span className="v">{now}</span></span> : null;
+  if (!now && !c.was) return null;
+  return (
+    <span className="df">
+      {c.field && <span>{c.field}</span>}
+      {c.was && <><del>{c.was}</del><Icon name="arrow" /></>}
+      {now && <ins>{now}</ins>}
+    </span>
+  );
+}
+
 export function Agents() {
   const [now] = useState(Date.now);
   const list = useQuery({ queryKey: ["tokens"], queryFn: tokens.list });
   const week = useWeek(now);
-  const ps = [...(list.data ?? [])].sort((a, b) => Number(a.revoked) - Number(b.revoked) || (lastUsed(b) ?? 0) - (lastUsed(a) ?? 0));
-  const counts = Object.entries(ps.reduce<Record<string, number>>((o, p) => {
+  const all = [...(list.data ?? [])].sort((a, b) => (lastUsed(b) ?? 0) - (lastUsed(a) ?? 0));
+  const ps = all.filter((p) => !p.revoked);
+  const gone = all.filter((p) => p.revoked).sort((a, b) => (b.revoked_at ?? 0) - (a.revoked_at ?? 0));
+  const counts = Object.entries(all.reduce<Record<string, number>>((o, p) => {
     const t = status(p).text.toLowerCase();
     return { ...o, [t]: (o[t] ?? 0) + 1 };
   }, {}));
@@ -52,25 +69,27 @@ export function Agents() {
         <h1>Agents</h1>
         <span className="sp" />
         <Link className="btn pri" to="/agents/new"><Icon name="plus" />Plug in an agent</Link>
-        {ps.length > 0 && <p className="sub">{counts.map(([t, n]) => `${n} ${t}`).join(" · ")}</p>}
+        {all.length > 0 && <p className="sub">{counts.map(([t, n]) => `${n} ${t}`).join(" · ")}</p>}
       </div>
       {list.isPending ? <State>Loading the agents…</State>
         : list.isError ? <State retry={() => void list.refetch()}>Could not load the agents: {list.error.message}</State>
-        : !ps.length ? (
+        : !all.length ? (
           <div className="empty">
             <p><b>No agents yet.</b> Plug in your first one: Claude Code, Paperclip, Grok, Codex, n8n or any MCP client.
               Each agent gets its own token and its own rights, and every change it makes shows its name.</p>
           </div>
         ) : (
+          <>
+          {ps.length > 0 ? (
           <div className="agrid">
             {ps.map((p) => {
               const used = lastUsed(p);
               const writes = c?.by_who?.[p.id] ?? 0;
               const yes = c?.answers?.[p.id]?.yes ?? 0;
               return (
-                <Link key={p.id} className={`card acard${p.revoked ? " off" : ""}`} to={`/agents/${encodeURIComponent(p.id)}`}>
+                <Link key={p.id} className={`card acard${status(p).cls === "gone" ? " off" : ""}`} to={`/agents/${encodeURIComponent(p.id)}`}>
                   <span className="top">
-                    <Face actor={agent(p.id)} size={56} />
+                    <Face actor={agent(p.id)} size={56} platform={p.platform} off={status(p).cls === "gone"} />
                     <span className="x">
                       <b>{p.id}</b>
                       <span className="p">{p.platform || "Platform not set"} · <Status p={p} /></span>
@@ -85,6 +104,25 @@ export function Agents() {
               );
             })}
           </div>
+          ) : <p className="dim">No live agent. Plug one in.</p>}
+          {gone.length > 0 && (
+            <section className="gone" aria-labelledby="h-gone">
+              <h2 className="sec" id="h-gone">Revoked <span className="n">{gone.length}</span></h2>
+              <ul>
+                {gone.map((p) => (
+                  <li key={p.id}>
+                    <Link to={`/agents/${encodeURIComponent(p.id)}`}>
+                      <Face actor={agent(p.id)} size={24} off />
+                      <b>{p.id}</b>
+                      <span className="dim">{p.platform || "Platform not set"}</span>
+                      <span className="dim">{p.revoked_at ? `Revoked ${shortDate(p.revoked_at)}` : "Revoked"}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          </>
         )}
     </div>
   );
@@ -96,14 +134,22 @@ const VERB: Record<string, string> = {
 };
 const ANSWER: Record<string, string> = { no: "You said no", not_same: "You said not the same", failed: "Could not apply" };
 
-type Row = { key: string; at: number; entry: string; verb: string; st: string; wait?: boolean };
+type Row = { key: string; at: number; entry: string; verb: string; st: string; wait?: boolean; c?: Change; to?: string };
 
-/** This agent's week: its writes, its proposals you said no to, and its cards that wait. */
+/** The entry's page in the Ledger: a commitment by its id, a record by its name. */
+export function entryLink(c: Pick<Change, "kind" | "entry" | "task_id">): string | undefined {
+  const k = kindOfNoun(c.kind);
+  return k && (c.kind !== "tasks" || c.task_id) ? `/ledger/${k.seg}/${encodeURIComponent(c.task_id ?? c.entry)}` : undefined;
+}
+
+/** This agent's week: its writes (a yes on its card is that write: "You said yes"), its proposals you said
+ *  no to, and its cards that wait. */
 function weekRows(name: string, changes: Change[], cards: Card[]): Row[] {
   const rows: Row[] = [];
   changes.forEach((c, i) => {
     if (c.who === name && c.change !== "answered") {
-      rows.push({ key: `c${i}`, at: parseLocal(c.at), entry: c.entry, verb: VERB[c.change] ?? c.change, st: c.card_id ? "You said yes" : "Applied" });
+      rows.push({ key: `c${i}`, at: parseLocal(c.at), entry: c.entry, verb: VERB[c.change] ?? c.change,
+        st: c.card_id ? "You said yes" : "Applied", c, to: entryLink(c) });
     } else if (c.change === "answered" && c.raised_by === name && c.answer !== "yes") {
       rows.push({ key: `c${i}`, at: parseLocal(c.at), entry: c.entry, verb: "Proposed", st: ANSWER[c.answer ?? ""] ?? c.answer ?? "" });
     }
@@ -154,6 +200,7 @@ export function AgentPage() {
 
   const flip = (verb: Verb, kind: string) => {
     const next = toggle(p.rights, verb, kind);
+    if (!next.length) return toast("Keep at least one right on. To stop this agent, revoke it.");
     setBusy(true);
     tokens.setRights(name, next).then(
       (r) => {
@@ -169,13 +216,12 @@ export function AgentPage() {
       <div className="mc">
         <Back />
         <div className="ahead">
-          <Face actor={agent(name)} size={72} />
+          <Face actor={agent(name)} size={72} platform={p.platform} off={status(p).cls === "gone"} />
           <div>
             <h1>{name}</h1>
             <span className="p">{p.platform || "Platform not set"} · <Status p={p} /></span>
           </div>
         </div>
-        {p.note && <p className="role">{p.note}</p>}
 
         <h2 className="sec">This week <span className="n">{shortDate(since)} – today · {plural(rows.length, "change")}</span></h2>
         {week.isPending ? <State>Loading the week…</State>
@@ -190,7 +236,11 @@ export function AgentPage() {
                     {rs.map((r) => (
                       <li key={r.key} className="wr">
                         <time>{hm(r.at)}</time>
-                        <span className="x"><b>{r.entry}</b><span className="dim">{r.verb}</span></span>
+                        <span className="x">
+                          {r.to ? <Link to={r.to}>{r.entry}</Link> : <b>{r.entry}</b>}
+                          <span className="dim">{r.verb}</span>
+                          {r.c && <Diff c={r.c} />}
+                        </span>
                         {r.wait ? <Link className="st w" to="/">Waits for you</Link> : <span className="st">{r.st}</span>}
                       </li>
                     ))}
@@ -259,7 +309,7 @@ function Revoke({ p }: { p: Principal }) {
             aria-hidden={p.revoked}>Revoke</button>
         </Popover.Trigger>
         <Popover.Portal>
-          <Popover.Content className="pop confirm" role="alertdialog" aria-label={`Revoke ${p.id}`} side="top" align="start"
+          <Popover.Content className="pop confirm" role="alertdialog" aria-label={`Revoke ${p.id}`} side="bottom" align="start"
             sideOffset={8} collisionPadding={16}>
             <p>Its token stops at once. What it wrote stays.</p>
             <div className="inl">

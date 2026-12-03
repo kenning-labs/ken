@@ -51,7 +51,7 @@ JEV_MIN = 0.6
 JEV_TIMEOUT = 10.0       # seconds for the whole pick; then text
 MAX_RUNNING = 3          # turns working at once in one engine (one per thread)
 THREAD = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-STOPPED = "You stopped Ken. What it did before that is listed below."
+STOPPED = "You stopped Ken."
 FAILED = ("Ken stopped before it finished (the model did not answer). What it did is listed below; "
           "ask again for the rest.")
 LOST = ("Ken restarted before this answer was done. Check what it did, listed below, before you ask "
@@ -80,6 +80,22 @@ You cannot answer the card: the user answers it with the card's own Yes and No b
 is answered or saved."""
 CARD_GONE = "(this card is no longer open: it was answered or replaced)"
 
+# what a step says while it works, in plain words; a write also says what it did. Any other read is
+# "Reading the ledger", any other write "Saving a change".
+STEPS = {"tasks": "Reading your commitments", "changes": "Reading what changed", "events": "Reading what happened",
+         "get_context": "Reading a commitment", "who_is": "Looking up a name", "find": "Searching the ledger",
+         "reads": "Reading who read Ken", "pending": "Reading the open cards", "inbox": "Reading the Inbox"}
+WRITES = {"add_task": ("Adding a commitment", "Added a commitment"),
+          "complete_task": ("Marking a commitment done", "Marked a commitment done"),
+          "discard_task": ("Dropping a commitment", "Dropped a commitment"),
+          "reschedule_task": ("Moving a deadline", "Moved a deadline"),
+          "assign_task": ("Giving a commitment an owner", "Gave a commitment an owner"),
+          "link_tasks": ("Linking two commitments", "Linked two commitments"),
+          "schedule_task": ("Planning a time", "Planned a time"),
+          "log_event": ("Logging what happened", "Logged what happened"),
+          "inbox_close": ("Closing an Inbox item", "Closed an Inbox item")}
+SAVING = ("Saving a change", "Saved a change")
+
 PICK = ("Pick how Ken shows its answer to the user's question: one element under the one-line answer. Each "
         "choice names what it shows; every choice here has the data it needs. Text = the words only.")
 
@@ -94,7 +110,7 @@ _RUNNING: dict[str, tuple[str, asyncio.Task | None]] = {}   # turn id -> (thread
 def _cm(r: dict) -> dict:
     return {"kind": "commitment", "id": r.get("id"), "name": r.get("text"), "deadline": r.get("deadline"),
             "lane": r.get("lane"), "status": r.get("status") or "open", "owner": r.get("owner"),
-            "project": r.get("project")}
+            "owner_type": r.get("owner_type"), "project": r.get("project")}
 
 
 def _change(r: dict) -> dict:
@@ -194,10 +210,13 @@ def _diff(results):
 
 
 def _choice(results):
-    """The turn ended on a name Ken could not place, with 2 to 4 near matches."""
+    """The turn ended on a name Ken could not place, with 2 to 4 near matches, each with its kind."""
     name, e = results[-1] if results else ("", None)
     similar = (e or {}).get("similar") or [] if name == "who_is" and isinstance(e, dict) else []
-    return {"options": [{"name": n} for n in similar]} if 2 <= len(similar) <= 4 and not e.get("known") else None
+    if not 2 <= len(similar) <= 4 or e.get("known"):
+        return None
+    kinds = e.get("similar_kinds") or {}
+    return {"options": [{"kind": kinds.get(n), "name": n} for n in similar]}
 
 
 _EMPTY = {"find": lambda o: not (o.get("beliefs") or o.get("tasks") or o.get("events")),
@@ -240,8 +259,23 @@ CONTRACTS: dict[str, Contract] = {
 }
 
 
-def _sources(results) -> list[dict]:
-    """The entities the turn read, as refs for peeks: commitments by id, the rest by kind and name."""
+def _names(data, out: set | None = None) -> set:
+    """Every `name` in an element's data, lowercased."""
+    out = set() if out is None else out
+    if isinstance(data, dict):
+        if isinstance(data.get("name"), str):
+            out.add(data["name"].lower())
+        for v in data.values():
+            _names(v, out)
+    elif isinstance(data, list):
+        for v in data:
+            _names(v, out)
+    return out
+
+
+def _sources(results, reply: str | None = None, data=None) -> list[dict]:
+    """The entities the turn read, as refs for peeks: commitments by id, the rest by kind and name. With
+    `reply`: only those the reply or the element names ("From Ken GTM", not every row a read returned)."""
     refs: dict[tuple, dict] = {}
 
     def add(ref: dict) -> None:
@@ -261,6 +295,9 @@ def _sources(results) -> list[dict]:
             add({"kind": "commitment", "id": out["task"].get("id"), "name": out["task"].get("text")})
             for r in out.get("related") or []:
                 add({"kind": r.get("kind"), "name": r.get("name")})
+    if reply is not None:
+        said, shown = reply.lower(), _names(data)
+        refs = {k: r for k, r in refs.items() if r["name"].lower() in said or r["name"].lower() in shown}
     return list(refs.values())[:SOURCES_MAX]
 
 
@@ -322,13 +359,19 @@ def _decisions():
     return build_decisions(own if isinstance(own, dict) else config.section("decisions"), config.section("llm"))
 
 
-def _receipt(out, title: str) -> dict:
-    """A write as a receipt: its outcome word, whether it worked, the text the user reads."""
+def _receipt(out, name: str) -> dict:
+    """A write as a receipt: its outcome word, whether it worked, the plain words the user reads (`text`),
+    and the tool's own words (`said`), which the model reads in the next turn."""
     if isinstance(out, dict):
-        outcome, text = str(out.get("outcome") or "done"), str(out.get("text") or out.get("reply") or "")
+        outcome, said = str(out.get("outcome") or "done"), str(out.get("text") or out.get("reply") or "")
     else:
-        outcome, text = "done", str(out)
-    return {"outcome": outcome, "ok": outcome not in FAIL, "text": (text or title)[:300]}
+        outcome, said = "done", str(out)
+    doing, did = WRITES.get(name, SAVING)
+    ok = outcome not in FAIL
+    text = (f"{doing}: not done" if not ok else f"{doing}: sent, Ken still applies it" if outcome == "queued"
+            else f"{doing}: Ken asks you first, on Home" if outcome == "pending" or (isinstance(out, dict) and out.get("cards"))
+            else did)
+    return {"outcome": outcome, "ok": ok, "text": text, "said": (said or text)[:300]}
 
 
 def _settle(steps: list, *, lost: bool = False) -> list:
@@ -361,8 +404,9 @@ async def _tools(srv, turn_id: str, steps: list, results: list) -> list[Tool]:
         if t.name in SKIP:
             continue
         write = not (t.annotations and t.annotations.read_only_hint)
+        title = WRITES.get(t.name, SAVING)[0] if write else STEPS.get(t.name, "Reading the ledger")
         out.append(Tool(t.name, t.description or "", t.input_schema,
-                        _call(srv, t.name, t.title or t.name, write, t.input_schema, turn_id, steps, results)))
+                        _call(srv, t.name, title, write, t.input_schema, turn_id, steps, results)))
     return out
 
 
@@ -394,7 +438,7 @@ def _call(srv, name, title, write, schema, turn_id, steps, results):
         results.append((name, out))
         if write:
             step.pop("sent")
-            step.update(_receipt(out, title))
+            step.update(_receipt(out, name))
             await _save(turn_id, steps=steps)
         return text[:TOOL_CAP] if not failed else json.dumps(out)
     return call
@@ -427,7 +471,7 @@ def _history(turns: list[dict]) -> list[dict]:
         writes = [s for s in t["steps"] if s.get("write") and "ok" in s]
         for label, ok, cap in (("done earlier", True, 600), ("tried earlier, NOT done", False, 400),
                                ("unknown whether done, check before you repeat", None, 400)):
-            if said := [s["text"] for s in writes if s["ok"] is ok]:
+            if said := [s.get("said") or s["text"] for s in writes if s["ok"] is ok]:
                 reply += f"\n[{label}: " + "; ".join(said)[:cap] + "]"
         out += [{"role": "user", "content": t["text"]}, {"role": "assistant", "content": reply}]
     return out
@@ -450,8 +494,9 @@ async def _run(srv, llm, turn_id: str, thread: str, card_id: str, text: str) -> 
         reply = (await llm.complete(_system(srv, card_id), [*card, *_history(past), {"role": "user", "content": text}],
                                     tools=tools, max_hops=MAX_HOPS)).strip()
         reply = reply or ("Done." if any(s.get("ok") for s in steps) else "I have no answer to that.")
-        sources = _sources(results)
+        sources = _sources(results, reply)
         kind, data, jev = await pick(_decisions(), text, results)
+        sources = _sources(results, reply, data)
     except asyncio.CancelledError:
         asyncio.current_task().uncancel()          # Stop: handled here, the save below still runs
         status, kind, data, jev = "stopped", "text", None, None

@@ -7,10 +7,11 @@ import { useQuery } from "@tanstack/react-query";
 import { type KeyboardEvent, type MouseEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { type Card, api } from "../api";
-import { Face, Icon, type IconName, Peek, State } from "../parts";
+import { useHints } from "../ask/hints";
+import { Face, Icon, type IconName, KenCharacter, Peek, State } from "../parts";
 import { dayKey, hm, parseLocal, shortDate } from "../time";
-import { Readers } from "../ledger/shared";
-import { type Answer, KEN, actorOf, askerOf, cardLabel, iconOf } from "./model";
+import { Readers, useAgents } from "../ledger/shared";
+import { type Answer, actorOf, askerOf, cardLabel, iconOf } from "./model";
 
 interface Props {
   cards: Card[]; // every card of this visit, in a fixed order: the cell holds them all
@@ -111,20 +112,14 @@ export function NeedsYou({ slot, ...p }: Props) {
         ) : p.failed && !p.cards.length ? (
           <div className="rcpt"><State retry={p.retry}>Could not load the cards.</State></div>
         ) : !p.cards.length ? (
-          <div className="rcpt" tabIndex={-1}>
-            <Face actor={KEN} size={32} />
-            <div className="x">
-              <b>Nothing needs you</b>
-              <p>When an agent proposes a change that Ken cannot settle alone, it waits here as a card.</p>
-            </div>
-          </div>
+          <AllClear answered={[]} over={false} />
         ) : (
           <div className="stk">
             {p.cards.map((c) => (
               <CardView key={c.card_id} card={c} active={c.card_id === front?.card_id} busy={p.busy} now={p.now}
                 canSkip={p.queue.length > 1} onAnswer={answer} onSkip={p.onSkip} onContext={() => setPeek({ card: c })} />
             ))}
-            {!front && <Receipt answered={p.answered} />}
+            {!front && <AllClear answered={p.answered} over />}
           </div>
         )}
       </div>
@@ -142,7 +137,7 @@ export function NeedsYou({ slot, ...p }: Props) {
           </>
         )}
         <span className="sp" />
-        {p.answered.length > 0 && front && (
+        {p.answered.length > 0 && (
           <button type="button" className="lnk dn" aria-haspopup="dialog" onClick={() => setPeek("done")}>
             <Icon name="check" />You answered · {p.answered.length}
           </button>
@@ -309,20 +304,27 @@ function NowProposed({ card }: { card: Card }) {
   );
 }
 
-/** All answered: what you answered on this visit, one line each, over the cards it answered (the cell
- *  keeps their height; a long list scrolls inside it). Ken cannot undo an answer, so there is no Undo. */
-function Receipt({ answered }: { answered: Answer[] }) {
+/** Nothing waits for you: Ken's character, one line, and what to do next, from your own ledger: questions
+ *  that open Ask, and Plug in an agent while fewer than 2 agents have a live token. After your answers it
+ *  lies over the answered cards, which keep the cell's height; what you answered is in the peek below. */
+function AllClear({ answered, over }: { answered: Answer[]; over: boolean }) {
+  const qs = useHints() ?? [];
+  const agents = useAgents();
+  const plug = agents.isSuccess && agents.data.filter((a) => !a.revoked && a.tokens.some((t) => !t.revoked)).length < 2;
   const yes = answered.filter((a) => a.yes).length;
   const no = answered.length - yes;
   const counts = [yes && `yes to ${yes}`, no && `no to ${no}`].filter(Boolean).join(", ");
   const last = Math.max(...answered.map((a) => a.at));
   return (
-    <div className="rcpt over" role="status" tabIndex={-1}>
-      <Face actor={KEN} size={32} />
-      <div className="x">
-        <b>All clear{answered.length ? ` · ${hm(last)}` : ""}</b>
-        {answered.length > 0 && <p>You said {counts}.</p>}
-        <AnsweredList answered={answered} />
+    <div className={over ? "rcpt clear over" : "rcpt clear"} role="status" tabIndex={-1}>
+      <KenCharacter size={56} />
+      <b>{answered.length ? `All clear · ${hm(last)}` : "Nothing needs you"}</b>
+      <p>{answered.length ? `You said ${counts}.` : "When an agent proposes a change that Ken cannot settle alone, it waits here."}</p>
+      <div className="hints">
+        {qs.slice(0, plug ? 2 : 3).map((q) => (
+          <Link key={q} className="btn sm" to="/ask" state={{ ask: q }}><Icon name="chat" /><span>{q}</span></Link>
+        ))}
+        {plug && <Link className="btn sm" to="/agents/new"><Icon name="plug" /><span>Plug in an agent</span></Link>}
       </div>
     </div>
   );

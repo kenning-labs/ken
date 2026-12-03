@@ -530,6 +530,16 @@ async def changelog(kind: str) -> list[dict]:
     return [e for e in json.loads(row["changelog"] or "[]") if isinstance(e, dict)] if row else []
 
 
+async def last_audit_who(refs: list[str], kinds: tuple[str, ...]) -> dict[str, str | None]:
+    """The principal of the newest audit row of `kinds` for each ref (a task id): who changed it last."""
+    if not refs:
+        return {}
+    async with _db.get_db() as c:
+        cur = await c.execute(f"SELECT ref, principal FROM audit WHERE kind IN ({','.join('?' * len(kinds))}) "
+                              f"AND ref IN ({','.join('?' * len(refs))}) ORDER BY at, rowid", (*kinds, *refs))
+        return {r["ref"]: r["principal"] for r in await cur.fetchall()}     # the newest row wins
+
+
 async def last_who() -> dict[str, str | None]:
     """Each record's last changelog `who`: the principal of its last change ('' = Ken itself; None on an
     entry from before Ken kept who). One read for a caller that lists the whole world."""

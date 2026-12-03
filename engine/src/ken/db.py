@@ -82,7 +82,7 @@ CREATE INDEX IF NOT EXISTS idx_structured_kind ON structured(kind);
 CREATE TABLE IF NOT EXISTS links (
   src       TEXT NOT NULL,                    -- the record that holds the link (a structured id)
   dst       TEXT NOT NULL,                    -- the record it points to
-  rel       TEXT NOT NULL,                    -- member | owner | asset | part_of | client
+  rel       TEXT NOT NULL,                    -- member | owner | part_of | client | affects (`asset` is stored as part_of)
   evidence  TEXT,                             -- json: [{ref, source}]
   at        INTEGER NOT NULL,
   PRIMARY KEY (src, dst, rel)

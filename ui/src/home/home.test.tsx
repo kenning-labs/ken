@@ -2,9 +2,9 @@
 // Home with the engine's tools mocked: the card flow, your lane on the timeline, and the Done tick.
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Card, type Commitment, api, tokens } from "../api";
+import { type Card, type Commitment, type Principal, api, callTool, tokens } from "../api";
 import { Home } from "../pages/Home";
 import { Toasts } from "../parts";
 import { Shell, onQueryError } from "../Shell";
@@ -18,6 +18,7 @@ vi.mock("../api", async (real) => ({
     context: vi.fn(), whoIs: vi.fn(),
   },
   tokens: { list: vi.fn() },
+  callTool: vi.fn(),
 }));
 const mock = vi.mocked(api);
 
@@ -36,10 +37,15 @@ function renderHome() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter><Home /><Toasts /></MemoryRouter>
+      <MemoryRouter><Routes><Route index element={<Home />} /><Route path="ask" element={<AskGot />} /></Routes><Toasts /></MemoryRouter>
     </QueryClientProvider>,
   );
 }
+// Ask, as far as Home sees it: the question it was handed
+function AskGot() {
+  return <p>Ask got: {String((useLocation().state as { ask?: string } | null)?.ask)}</p>;
+}
+const agent = (id: string): Principal => ({ id, rights: ["read"], revoked: false, platform: null, created_at: 0, revoked_at: null, tokens: [{ id: "t", revoked: false, last_used_at: null }] });
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -47,6 +53,8 @@ beforeEach(() => {
   mock.tasks.mockResolvedValue({ tasks: [], open_questions: 0 });
   mock.pending.mockResolvedValue([]);
   mock.reads.mockResolvedValue({ since: isoLocal(NOW), agents: [] });
+  vi.mocked(tokens).list.mockResolvedValue([]);
+  vi.mocked(callTool).mockResolvedValue({});   // world(): an empty ledger
 });
 const EMPTY = { answers: {}, ticks: {}, gone: {} };
 afterEach(cleanup);
@@ -118,6 +126,40 @@ describe("Needs you", () => {
     expect(await screen.findByText(/already answered in another place/)).toBeTruthy();
     expect(screen.queryByText(/You said yes/)).toBeNull();
     expect(screen.queryByText(/You answered/)).toBeNull();
+  });
+
+  it("is all clear with Ken, one line, and next steps from your own data", async () => {
+    mock.tasks.mockResolvedValue({ tasks: [{ ...task("t1", "Send the brief"), lane: "overdue" }], open_questions: 0 });
+    vi.mocked(callTool).mockResolvedValue({ people: [{ name: "Nadia Brandt" }], projects: [] });
+    renderHome();
+    const clear = (await screen.findByText("Nothing needs you")).closest(".rcpt")!;
+    expect(clear.querySelector(".kch")).not.toBeNull();
+    // 2 questions and Plug in an agent: no agent has a live token
+    await waitFor(() => expect(within(clear as HTMLElement).getAllByRole("link").map((a) => a.textContent))
+      .toEqual(["What's overdue?", "Who is Nadia Brandt?", "Plug in an agent"]));
+    expect(within(clear as HTMLElement).getByRole("link", { name: "Plug in an agent" }).getAttribute("href")).toBe("/agents/new");
+    // a question opens Ask with it
+    fireEvent.click(within(clear as HTMLElement).getByRole("link", { name: "What's overdue?" }));
+    expect(await screen.findByText("Ask got: What's overdue?")).toBeTruthy();
+  });
+
+  it("asks you 3 questions and no Plug in once 2 agents are live", async () => {
+    vi.mocked(tokens).list.mockResolvedValue([agent("writer"), agent("builder")]);
+    renderHome();
+    const clear = (await screen.findByText("Nothing needs you")).closest(".rcpt") as HTMLElement;
+    await waitFor(() => expect(within(clear).getAllByRole("link").map((a) => a.textContent))
+      .toEqual(["What can you help me with?", "What is due this week?", "What changed today?"]));
+  });
+
+  it("is all clear after your last answer, with what you said and the next steps", async () => {
+    mock.pending.mockResolvedValueOnce([card("c1", "nina")]).mockResolvedValue([]);
+    mock.decide.mockResolvedValue({ outcome: "applied" });
+    renderHome();
+    fireEvent.click(await screen.findByRole("button", { name: "Yes, add" }));
+    const clear = (await screen.findByText(/^All clear · \d\d:\d\d$/)).closest(".rcpt") as HTMLElement;
+    expect(within(clear).getByText("You said yes to 1.")).toBeTruthy();
+    expect(await within(clear).findByRole("link", { name: "What can you help me with?" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /You answered · 1/ })).toBeTruthy();   // the list is in the peek
   });
 
   it("puts the card back when the answer fails", async () => {

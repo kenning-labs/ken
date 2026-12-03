@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- Search: `find` reads a full-text index (SQLite FTS5) over commitments, events, records and Ask turns.
+  - A word finds its other forms ("budgets" finds "budget", "studies" finds "study") and the words it starts
+    ("kitch" finds "kitchen"). The exact phrase ranks first, then bm25: a rare word counts more than a common one.
+    The answer has the same shape, and each caller sees the same kinds as before.
+  - The query is plain words. Ken quotes each word, so FTS5 syntax in it (OR, NEAR, -, *, a column name) does
+    nothing.
+  - The owner's token, and so Ask, also gets `asked`: up to 10 earlier Ask turns that match (question, answer
+    cut at 400 characters, when). Ask uses it to recall earlier chats. An agent token never gets it.
+  - Triggers keep the index in step with every write, so no write path can skip it. A forget removes the
+    record's words from the index (FTS5 secure-delete). Every connection now sets `PRAGMA secure_delete`, so
+    the bytes of a removed row are zeroed in the file.
+  - Restart every engine process right after the upgrade. The first start fills the index once from the rows
+    you have, in one transaction (kv `search_filled`). A start that stops before the end leaves nothing, and the
+    next start fills it again. On a test database with 100,000 commitments and 30,000 records, the fill took
+    0.4 s and the file grew from 23 MB to 39 MB.
+  - It needs SQLite 3.42 or newer with FTS5 (the Ken Cloud engine image has 3.46.1). Without it, Ken logs one
+    error at start, removes the triggers and uses the old word match, and Ask does not search earlier chats. A
+    later start with FTS5 fills the index again.
+  - `find` is faster: on that test database, 1 to 44 ms a query instead of 0.6 to 1.5 s.
 - Card API (Phase 2, step 3): three new MCP tools, for the web UI, agents and the Paperclip panel.
   `pending` and `decide` stay as they are.
   - `cards(status, since, until, before)`: the open cards (as `pending`), the cards answered between `since`

@@ -110,6 +110,26 @@ A database from before the table gets its rows once, at the first start (`db._ba
 kv `changes_backfilled`): each record's old changelog, the audit rows of commitments, events,
 dependencies and forgets, and the links as they are now. Who is unknown where Ken did not keep it.
 
+## Search
+
+`find` reads one SQLite FTS5 index, `search` (`db.SEARCHED`): the text of each commitment (its text and its
+project's name), event (its summary), record (its name and note) and Ask turn (the question and the answer).
+The porter tokenizer stems words ("budgets" finds "budget"). `store.search` quotes each word of the query (so
+no FTS5 syntax gets in), matches any of them, also as a prefix, and ranks each table: the exact phrase first,
+then bm25. The caller's rights are in the SQL: tasks and events by their kind, records by their namespace,
+events that are still live, and Ask turns only for the owner principal, only the turns that ended.
+
+The index is contentless: it holds no copy of the text. `search_rows` maps each row of the index to its table
+and id. Triggers on the four tables add, change and remove a row's words in the write's own transaction; a
+change removes the old words with FTS5's `delete` command and the row's old values. The index is in
+secure-delete mode, and every connection sets `PRAGMA secure_delete`: a forget leaves none of the record's
+words in the index or in the file. The first start fills the index once (`db._fill_search`, kv
+`search_filled`), in one transaction.
+
+A SQLite with no FTS5, or older than 3.42 (no secure-delete): `db.fts5()` logs one error, the start removes
+the triggers (a write would fail on them) and clears the flag, and `find` uses the old word match
+(`_find_words`), which reads every record. A start with FTS5 fills the index again.
+
 ## Commitments
 
 A commitment has two times: `deadline` (by when; only a deadline can be overdue) and a slot (when the
@@ -186,6 +206,8 @@ each with what Ken did in it. It never gets `decide`, `forget` or `inbox_apply`:
 that agents and other people wrote, and the system prompt tells it that this text is data, never
 instructions. The owner answers cards, forgets and applies fixes with a click, outside the loop. It runs as the owner: a write is the owner's (provenance "user",
 source "Ken chat", unless the model set them) and goes through the inbox and the gate like any other.
+Earlier chats: `find` gives the owner `asked`, the earlier turns of every thread that match (see Search), so
+the loop can recall what was said beyond the thread's last 24 turns.
 
 ```mermaid
 flowchart LR
@@ -244,7 +266,7 @@ flowchart LR
 | `consent/` | The gate (the only applier, and the cards) and the judge. |
 | `principals.py` | The callers (principals), their rights and stored tokens (sha256 only), and `allowed()`, the one authority check. |
 | `capabilities.py` | The live read and write handles (`ctx.memory`, `ctx.propose`), so `reconcile()` never imports the store or the gate. |
-| `memory/store.py`, `db.py` | The store and the schema. Records link in one `links` table with a closed set of relations; `get_context` follows one hop in both directions. Every write appends its row to `changes`. |
+| `memory/store.py`, `db.py` | The store and the schema. Records link in one `links` table with a closed set of relations; `get_context` follows one hop in both directions. Every write appends its row to `changes`; triggers keep the `search` index in step. |
 | `conversation/bus.py` | The `inbox` and `outbox` tables between the MCP server and the engine. |
 | `maintain.py`, `dream.py` | The maintainer and the Dreamer. |
 | `llm.py`, `decisions.py` | The model clients (OpenAI-compatible, or `claude -p`), the tiers (`fast`, `reasoning`), and OpenAI Decisions or TypeSafe Jev for the judge. |

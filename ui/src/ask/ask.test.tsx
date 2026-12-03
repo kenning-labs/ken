@@ -10,6 +10,7 @@ import { Ask } from "../pages/Ask";
 import { Toasts } from "../parts";
 import { HttpError, POLL, type Turn, turns } from "./client";
 import fixtures from "./fixtures.json";
+import { hints } from "./hints";
 
 vi.mock("./client", async (real) => ({
   ...(await real<typeof import("./client")>()),
@@ -36,7 +37,7 @@ const turn = (over: Partial<Turn> = {}): Turn => ({
 });
 const working = (over: Partial<Turn> = {}) => turn({ status: "working", lead: null, ...over });
 
-function renderAsk(url = "/ask") {
+function renderAsk(url: string | { pathname: string; state: unknown } = "/ask") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
@@ -68,13 +69,14 @@ beforeEach(() => {
   Object.assign(POLL, { first: 5, max: 20, grow: 1.5 });
   T.thread.mockResolvedValue([]);
   A.pending.mockResolvedValue([]);
+  A.tasks.mockResolvedValue({ tasks: [], open_questions: 0 });
   CT.mockImplementation(async (name: string) => (name === "reads" ? { since: "2026-11-03T00:00", agents: [] } : {}) as never);
   setVisible("visible");
 });
 afterEach(cleanup);
 
 describe("the composer", () => {
-  it("sits under the title in an empty Ask, with one grey line and no suggestions", async () => {
+  it("sits in the middle of an empty Ask, under Ken and one grey line", async () => {
     renderAsk();
     expect(await screen.findByText(/Ken answers from your ledger/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true);
@@ -361,6 +363,54 @@ describe("a card thread", () => {
     fireEvent.keyDown(box(), { key: "Enter" });
     expect(T.start).toHaveBeenCalledWith("who is she?", "card:c1", "c1");
     expect(A.decide).not.toHaveBeenCalled();
+  });
+});
+
+describe("the empty Ask", () => {
+  const late = { id: "k1", text: "Send the brief", lane: "overdue" as const, deadline: "2026-12-01", project: null, owner: null };
+  const world = async (n: string) => (n === "world" ? { people: [{ name: "Nadia Brandt" }], projects: [{ name: "Harbor Launch" }] }
+    : n === "reads" ? { since: "2026-11-03T00:00", agents: [] } : {}) as never;
+
+  it("shows Ken's character and questions from your own ledger", async () => {
+    A.tasks.mockResolvedValue({ tasks: [late], open_questions: 0 });
+    CT.mockImplementation(world);
+    renderAsk();
+    const qs = await screen.findByRole("group", { name: "Questions to start with" });
+    await waitFor(() => expect(within(qs).getAllByRole("button").map((b) => b.textContent)).toEqual(
+      ["What's overdue?", "Who is Nadia Brandt?", "Where is Harbor Launch at?", "What changed today?"]));
+    expect(document.querySelector(".askp.first .aemp .kch")).not.toBeNull();
+  });
+
+  it("sends a question on a click, and the thread starts", async () => {
+    T.start.mockResolvedValue(working({ text: "What changed today?" }));
+    T.get.mockResolvedValue(turn({ text: "What changed today?", lead: "Two entries changed." }));
+    renderAsk();
+    fireEvent.click(await screen.findByRole("button", { name: "What changed today?" }));
+    expect(T.start).toHaveBeenCalledWith("What changed today?", "chat", undefined);
+    expect(await screen.findByText("Two entries changed.")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Questions to start with" })).toBeNull();   // only while empty
+  });
+
+  it("fills the box with a question Home handed over, and sends nothing", async () => {
+    renderAsk({ pathname: "/ask", state: { ask: "What's overdue?" } });
+    await waitFor(() => expect(box().value).toBe("What's overdue?"));
+    expect(T.start).not.toHaveBeenCalled();
+  });
+});
+
+describe("hints", () => {
+  const t = (lane: "overdue" | "today" | "someday") => ({ id: lane, text: lane, lane, deadline: null, project: null, owner: null });
+  it("follow the data: late or due work, the busiest person and project", () => {
+    expect(hints([t("overdue"), t("today")], { people: [], projects: [] })[0]).toBe("What's overdue?");
+    expect(hints([t("today")])[0]).toBe("What is due this week?");
+    const later = hints([t("someday")], { people: [{ name: "Ola" } as never], projects: [{ name: "Garden" } as never] });
+    expect(later).toEqual(["Who is Ola?", "Where is Garden at?", "What changed today?", "What can you help me with?"]);
+    expect(later).not.toContain("What's overdue?");
+  });
+
+  it("are plain questions for an empty ledger", () => {
+    expect(hints([], { people: [], projects: [] })).toEqual(["What can you help me with?", "What is due this week?", "What changed today?"]);
+    expect(hints()).toHaveLength(3);
   });
 });
 

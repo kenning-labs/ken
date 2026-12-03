@@ -1,24 +1,27 @@
-// Ask: the owner's chat with the ledger. The text box is the main control. An empty thread has the box
-// under the title; after the first send it docks at the bottom of the column. A turn starts with POST
-// /turns (202) and is read until it ends: soon, then less often, and not while the tab is hidden.
+// Ask: the owner's chat with the ledger. The text box is the main control. An empty thread has Ken's
+// character, the box and questions to start with, in the middle of the page; after the first send the box
+// docks at the bottom of the column. A turn starts with POST /turns (202) and is read until it ends: soon,
+// then less often, and not while the tab is hidden.
 //   /ask              the thread "chat"
 //   /ask?thread=<key> another thread
 //   /ask?card=<id>    a thread about one card, the card pinned on top (Home's "Discuss in Ask")
 //   /ask?about=<key>  a new thread, the box filled with a question about that record; nothing is sent
+//   /ask + state.ask  the box filled with a question from Home's all clear (never from the URL); nothing is sent
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
 import { Unauthorized } from "../api";
 import { CardHead, useThreadCard } from "../ask/CardHead";
 import { HttpError, POLL, type Turn, turns } from "../ask/client";
 import { Composer } from "../ask/Composer";
 import { Glyph, PeekCtx, type View } from "../ask/elements";
+import { useHints } from "../ask/hints";
 import { PeekBody, peekHead } from "../ask/PeekBody";
 import { TurnView } from "../ask/Turn";
 import "../ask/ask.css";
 import { Context } from "../home/NeedsYou";
 import { KEN } from "../home/model";
-import { Boundary, Face, Peek, State, toast } from "../parts";
+import { Boundary, Face, KenCharacter, Peek, State, toast } from "../parts";
 
 const HINT = "Ken answers from your ledger: commitments, people, decisions, rules.";
 const key = (thread: string) => ["turns", thread];
@@ -51,7 +54,9 @@ export function Ask() {
   const items = list.data ?? [];
   const loading = list.isPending && !about;   // a new ?about= thread has nothing to load
   const tc = useThreadCard(card);
-  const prefill = about ? `What do you know about ${about.slice(about.indexOf(".") + 1).replace(/_/g, " ")}?` : "";
+  const asked = (useLocation().state as { ask?: unknown } | null)?.ask;
+  const prefill = about ? `What do you know about ${about.slice(about.indexOf(".") + 1).replace(/_/g, " ")}?`
+    : typeof asked === "string" ? asked : "";
 
   // the words on their way, per thread: a switch of threads during the POST leaves the other thread free
   const [sending, setSending] = useState<Record<string, string>>({});
@@ -191,7 +196,12 @@ export function Ask() {
     <PeekCtx.Provider value={peek}>
       <div className={first ? "askp first" : "askp"}>
         <h1>Ask</h1>
-        {first && <p className="hint">{HINT}</p>}
+        {first && (
+          <div className="aemp">
+            <KenCharacter />
+            <p className="hint">{HINT}</p>
+          </div>
+        )}
         {!first && card && <CardHead t={tc} now={now} />}
         {!first && (
           <div className="thread" ref={body}>
@@ -222,6 +232,7 @@ export function Ask() {
         {/* one place in the tree in both layouts, so the box keeps your words when the thread starts */}
         <Composer prefill={prefill} onSend={send} onStop={stop} working={!!working} canSend={!busy}
           canStop={!!working && !stopping} placeholder={card ? "Ask about this card" : "Ask about your ledger"} />
+        {first && <Hints busy={busy} onSend={send} />}
       </div>
       <Peek open={!!top} onOpenChange={(o) => !o && setStack([])} title={title}
         kicker={<>{stack.length > 1 && (
@@ -232,5 +243,17 @@ export function Ask() {
         </PeekCtx.Provider>
       </Peek>
     </PeekCtx.Provider>
+  );
+}
+
+/** Questions to start with, from your own ledger. A click sends one. */
+function Hints({ busy, onSend }: { busy: boolean; onSend: (text: string) => Promise<boolean> }) {
+  const qs = useHints();
+  return (
+    <div className="hints ahints" role="group" aria-label="Questions to start with">
+      {qs?.map((q) => (
+        <button key={q} type="button" className="btn sm" disabled={busy} onClick={() => void onSend(q)}><span>{q}</span></button>
+      ))}
+    </div>
   );
 }

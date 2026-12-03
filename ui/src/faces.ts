@@ -72,18 +72,25 @@ export function hash(s: string): number {
   return Math.abs(h);
 }
 
+// Ken's own character (an empty state): upright, eyes closed, a small smile, in the accent tone
+const CALM: import("@dicebear/thumbs").Options = {
+  eyes: ["variant2W12"], mouth: ["variant3"], face: ["variant3"], shapeRotation: [0], shapeOffsetX: [0], shapeOffsetY: [0],
+  faceRotation: [0], faceOffsetX: [0], faceOffsetY: [0],
+};
+
 /** A face as a data URI, or null while the styles load. */
-export function faceUri(kind: "agent" | "person", seed: string): string | null {
+export function faceUri(kind: "agent" | "person" | "ken", seed: string): string | null {
   if (!lib || !on) return null;
   const tone = dark() ? "dark" : "light";
-  const key = `${kind}:${seed}:${kind === "agent" ? tone : ""}`;
+  const key = `${kind}:${seed}:${kind === "person" ? "" : tone}`;
   let uri = cache.get(key);
   if (uri === undefined) {
     let svg: string;
-    if (kind === "agent") {
-      const [shape, eyes] = TONES[tone][hash(seed) % TONES[tone].length]!;
+    if (kind !== "person") {
+      const [shape, eyes] = TONES[tone][kind === "ken" ? 1 : hash(seed) % TONES[tone].length]!;
       svg = lib.createAvatar(lib.thumbs, {     // the face that sits inside its seal (parts.tsx Face)
         seed, shapeColor: [shape!], eyesColor: [eyes!], mouthColor: [eyes!], backgroundColor: ["transparent"], scale: 100,
+        ...(kind === "ken" ? CALM : {}),
       }).toString();
     } else {
       // head and shoulders, no hands, no badge

@@ -112,13 +112,18 @@ const lanes: [Lane, string][] = [["overdue", "Overdue"], ["today", "Today"], ["t
 export const LANES = lanes;
 export const RECENT = 7 * DAY;   // a closed commitment shows on the board for a week
 
-/** The deadline lane, as the engine sets it for an open commitment; a closed one gets it from its deadline
- *  the same way. A date alone is due for its whole day. */
+/** A commitment's lane on the board. An open one: its deadline lane, as the engine sets it. A closed one is never
+ *  overdue: it sits in the lane of the day it closed, today or this week (the board shows a week of them). */
 export function laneOf(t: Task, now: number): Lane {
-  if (t.lane) return t.lane;
-  if (!t.deadline) return "someday";
-  const d = parseLocal(t.deadline);
-  const end = dateOnly(t.deadline) ? d + DAY : d;
+  if (t.status !== "open") return t.completed && dayKey(parseLocal(t.completed)) === dayKey(now) ? "today" : "this week";
+  return t.lane ?? deadlineLane(t.deadline, now);
+}
+
+/** The lane of a deadline alone, as the engine sets it. A date alone is due for its whole day. */
+export function deadlineLane(deadline: string | null | undefined, now: number): Lane {
+  if (!deadline) return "someday";
+  const d = parseLocal(deadline);
+  const end = dateOnly(deadline) ? d + DAY : d;
   if (end < now) return "overdue";
   if (dayKey(d) === dayKey(now)) return "today";
   return d < now + 7 * DAY ? "this week" : "someday";

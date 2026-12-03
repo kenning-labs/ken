@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Ledger board: a closed commitment is never overdue. A commitment done in the last 7 days sits in the
+  lane of the day it closed (Today or This week), drawn as done. Each lane counts its open commitments only.
+  A lane shows 8 cards, open ones first, then a "Show N more" button that opens the rest in place.
 - Web UI: empty states with Ken's character (a calm face) and next steps from your own ledger, with no
   model call. An empty Ask shows Ken, the box and up to 4 questions in the middle of the page (what is
   overdue, the busiest person and project, what changed today; plain questions on an empty ledger); a

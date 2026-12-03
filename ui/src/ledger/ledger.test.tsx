@@ -9,7 +9,7 @@ import { type Principal, api, tokens } from "../api";
 import { Ledger } from "../pages/Ledger";
 import { Toasts } from "../parts";
 import { DAY, isoLocal } from "../time";
-import { type Reader, type Ruling, type Task, type World, dueLabel, keyOf, laneOf, ledger, readersOf, splitWhy } from "./data";
+import { type Reader, type Ruling, type Task, type World, deadlineLane, dueLabel, keyOf, laneOf, ledger, readersOf, splitWhy } from "./data";
 
 vi.mock("../api", async (real) => ({
   ...(await real<typeof import("../api")>()),
@@ -90,14 +90,28 @@ describe("commitments", () => {
     const late = screen.getByRole("region", { name: "Overdue" });
     expect(within(late).getByText("Send the deck")).toBeTruthy();
     expect(within(late).getByText("writer")).toBeTruthy();
-    // a closed commitment keeps the lane of its deadline, and the lane counts every card in it
-    expect(within(late).getByText("Ship the page")).toBeTruthy();
-    expect(within(late).getByRole("heading").textContent).toContain("2");
     expect(screen.getByRole("link", { name: /All/ }).textContent).toContain("3");
     fireEvent.click(screen.getByRole("checkbox", { name: "Done: Draft the post" }));
     expect(mapi.completeTask).toHaveBeenCalledWith("t1");
     expect(screen.getByRole("checkbox", { name: "Done: Draft the post" }).getAttribute("aria-checked")).toBe("true");
     expect(await screen.findByText("Marked done: Draft the post")).toBeTruthy();
+  });
+
+  it("never shows a closed commitment as overdue: it sits in the lane of the day it closed, and lanes count open ones", async () => {
+    mock.tasks.mockResolvedValue({ tasks: [...TASKS,
+      task("t4", "Fix the footer", { status: "done", lane: undefined, completed: isoLocal(NOW), deadline: day(-3) })] });
+    open("/ledger/commitments");
+    const late = await screen.findByRole("region", { name: "Overdue" });
+    expect(within(late).queryByText("Ship the page")).toBeNull();
+    expect(within(late).queryByText("Fix the footer")).toBeNull();
+    expect(within(late).getByRole("heading").textContent).toBe("Overdue 1");
+    const today = screen.getByRole("region", { name: "Today" });
+    expect(within(today).getByText("Fix the footer")).toBeTruthy();                 // closed today
+    expect(within(today).getByRole("heading").textContent).toBe("Today 1");          // open ones only
+    const week = screen.getByRole("region", { name: "This week" });
+    expect(within(week).getByText("Ship the page")).toBeTruthy();                   // closed yesterday
+    expect(within(week).getByRole("heading").textContent).toBe("This week 0");
+    expect(within(week).getByText("Done")).toBeTruthy();
   });
 
   it("undoes the tick and says why when Ken does not mark it done", async () => {
@@ -228,6 +242,12 @@ describe("entry page", () => {
     open("/ledger/commitments/nope");
     expect(await screen.findByText(/Ken holds no commitment with this id/)).toBeTruthy();
   });
+
+  it("says when a done commitment was due, and never calls it overdue", async () => {
+    open("/ledger/commitments/t3");
+    expect(await screen.findByText(/Done. It was due/)).toBeTruthy();
+    expect(screen.queryByText(/Overdue/)).toBeNull();
+  });
 });
 
 describe("a commitment's own edits", () => {
@@ -314,13 +334,21 @@ describe("a commitment's own edits", () => {
 });
 
 describe("helpers", () => {
-  it("gives a closed commitment the lane of its deadline", () => {
-    const t = (deadline: string | null): Task => task("x", "x", { lane: undefined, status: "done", deadline });
-    expect(laneOf(t(day(-1)), NOW)).toBe("overdue");
-    expect(laneOf(t(day(0)), NOW)).toBe("today");
-    expect(laneOf(t(day(3)), NOW)).toBe("this week");
-    expect(laneOf(t(day(30)), NOW)).toBe("someday");
-    expect(laneOf(t(null), NOW)).toBe("someday");
+  it("gives a closed commitment the lane of the day it closed, never overdue", () => {
+    const t = (completed: string | null, status: Task["status"] = "done"): Task =>
+      task("x", "x", { lane: undefined, status, deadline: day(-5), completed });
+    expect(laneOf(t(isoLocal(NOW)), NOW)).toBe("today");
+    expect(laneOf(t(isoLocal(NOW - 2 * DAY)), NOW)).toBe("this week");
+    expect(laneOf(t(isoLocal(NOW), "dropped"), NOW)).toBe("today");
+    expect(laneOf(t(null), NOW)).toBe("this week");
+  });
+
+  it("gives a deadline its lane, a date alone due all day", () => {
+    expect(deadlineLane(day(-1), NOW)).toBe("overdue");
+    expect(deadlineLane(day(0), NOW)).toBe("today");
+    expect(deadlineLane(day(3), NOW)).toBe("this week");
+    expect(deadlineLane(day(30), NOW)).toBe("someday");
+    expect(deadlineLane(null, NOW)).toBe("someday");
   });
 
   it("shows a time only when the deadline has one", () => {

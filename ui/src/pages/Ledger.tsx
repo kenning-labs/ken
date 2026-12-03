@@ -130,7 +130,7 @@ function Commitments({ scope, by, setBy }: { scope: "" | "open"; by: string; set
             const late = lane === "overdue";
             return (
               <section key={lane} className={`bcol${late ? " late" : ""}`} aria-label={label}>
-                <h2>{late && <Icon name="alert" />}{label} <span className="n">{g.length}</span></h2>
+                <h2>{late && <Icon name="alert" />}{label} <span className="n">{g.filter((t) => !done(t)).length}</span></h2>
                 {g.length ? (
                   <ul>{g.map((t) => <CommitmentCard key={t.id} t={t} now={now} done={done(t)} late={late} onTick={tick} />)}</ul>
                 ) : (

@@ -1,5 +1,5 @@
 """The changes table: one row per committed write, in the write's own transaction. The current state is
-a projection of it; an old database gets its history once."""
+a projection of it; a forget blanks the forgotten record's values; an old database gets its history once."""
 import json
 
 from ken import db, mcp_server, principals
@@ -132,6 +132,25 @@ async def test_an_agent_card_write_keeps_who_the_card_and_the_evidence(tmp_path)
     assert json.loads(row["evidence"]) == json.loads(stored) == [e.__dict__ for e in task.evidence]
 
 
+async def test_a_forget_blanks_the_values_and_ends_the_history(tmp_path):
+    await _setup(tmp_path)
+    for note in ("Ruth runs ops.", "Ruth runs ops and hiring."):
+        await _send(OWNER, "remember", kind="person", name="Ruth Lin", note=note)
+        await _yes()
+    await _send(OWNER, "forget", kind="person", name="Ruth Lin")
+    await _yes()
+    rows = await _rows("structured", "people.ruth_lin")
+    assert [(r["op"], r["diff"], r["evidence"], r["principal"]) for r in rows] == [
+        ("created", "{}", None, "owner"), ("updated", "{}", None, "owner"), ("deleted", "{}", None, "owner")]
+    assert "runs ops" not in json.dumps(json.loads(await mcp_server.changes()))
+    changed = [r["change"] for r in json.loads(await mcp_server.changes())["changes"] if r["change"] != "answered"]
+    assert changed == ["forgotten", "updated", "created"]
+    await _send(OWNER, "remember", kind="person", name="Ruth Lin", note="Ruth is back.")
+    await _yes()
+    (h,) = json.loads(await mcp_server.who_is("Ruth Lin"))["history"]
+    assert h["what"] == "created"                                               # the old life is not her history
+
+
 async def test_an_old_database_gets_its_history_once(tmp_path):
     await _setup(tmp_path)
     t = [local_ms("2026-11-20T10:00") + i * 60_000 for i in range(8)]
@@ -168,3 +187,13 @@ async def test_an_old_database_gets_its_history_once(tmp_path):
     await db.init_db()
     await db.init_db()                                                                # once only
     assert await _projection() == await _ledger()
+    out = json.loads(await mcp_server.changes(since="2026-11-20", now=t[7]))
+    assert sorted((r["entry"], r["change"], r["who"]) for r in out["changes"]) == sorted([
+        ("ruth", "created", "coder"), ("ruth", "updated", "owner"), ("ruth", "linked", None), ("docs", "created", None),
+        ("ship it", "created", "owner"), ("ship it", "rescheduled", "coder"), ("ship it", "linked", "coder"),
+        ("ship it", "assigned", "owner"), ("ship it", "done", "owner"), ("old idea", "created", None),
+        ("old idea", "dropped", None), ("write intro", "created", None), ("met Ruth", "created", "owner"),
+        ("tone", "forgotten", "owner")])
+    history = json.loads(await mcp_server.who_is("Ruth"))["history"]
+    assert [(h["what"], h["who"], h.get("was"), h.get("card_id"), h["detail"]) for h in history] == [
+        ("updated", "owner", "Ruth v1", None, "approved by you"), ("created", "coder", None, "c1", "proposed by kip")]

@@ -183,10 +183,7 @@ async def test_replayed_approve_is_idempotent(tmp_path):
     # a crash-replay (acted, not yet acked) re-runs the same approve
     assert await gate.resolve(ask_id, approved=True, conversation_id=bus.MAIN) == "no_pending"
 
-    async with db.get_db() as c:
-        cur = await c.execute("SELECT changelog FROM structured WHERE id='goals.race'")
-        row = await cur.fetchone()
-    assert len(json.loads(row["changelog"])) == 1           # applied once, not twice
+    assert len(await store.history("structured", "goals.race", 5)) == 1      # applied once, not twice
 
 
 async def test_unknown_token_does_nothing_but_audit(tmp_path):

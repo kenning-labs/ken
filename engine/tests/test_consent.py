@@ -938,16 +938,15 @@ async def test_an_identity_ask_and_a_plain_ask_for_the_same_record_are_one_quest
     assert row["kind"] == "people.ann_lee" and card.body["question"] == "Ann Lee, our Crumbly designer"
 
 
-async def test_a_revision_keeps_the_previous_content_in_the_changelog(tmp_path):
+async def test_a_revision_keeps_the_previous_content_in_its_change_row(tmp_path):
     await _setup(tmp_path)
     await _person("people.lucas", "Lucas", "Tallyhouse contact")
     await _person("people.lucas", "Lucas", "Tallyhouse contact, now at Acme")
     (e,) = await store.get_structured("people.")
     assert e.content == "Tallyhouse contact, now at Acme"
-    async with db.get_db() as c:
-        (raw,) = await (await c.execute("SELECT changelog FROM structured WHERE id='people.lucas'")).fetchone()
-    log = json.loads(raw)
-    assert len(log) == 2 and log[1]["prev"] == "Tallyhouse contact" and "prev" not in log[0]
+    new, first = await store.history("structured", "people.lucas", 5)
+    assert (first["op"], new["op"]) == ("created", "updated")
+    assert new["diff"]["content"] == ["Tallyhouse contact", "Tallyhouse contact, now at Acme"]
 
 
 # ── links and assets ──────────────────────────────────────────────────────────

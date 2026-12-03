@@ -9,7 +9,6 @@ from datetime import datetime
 
 from .. import db as _db
 from ..contracts import (
-    Change,
     Event,
     Evidence,
     Provenance,
@@ -548,33 +547,24 @@ async def latest_report(task_id: str) -> Event | None:
 
 _UPSERT_STRUCTURED_SQL = (
     "INSERT INTO structured "
-    "(id, kind, subject, content, evidence, confidence, provenance, changelog, updated_at, url) "
-    "VALUES (?,?,?,?,?,?,?, json_array(json(?)), ?, ?) "
+    "(id, kind, subject, content, evidence, confidence, provenance, updated_at, url) "
+    "VALUES (?,?,?,?,?,?,?,?,?) "
     "ON CONFLICT(id) DO UPDATE SET content=excluded.content, subject=excluded.subject, "
     "evidence=excluded.evidence, confidence=excluded.confidence, "
     "provenance=excluded.provenance, updated_at=excluded.updated_at, "
-    "url=COALESCE(excluded.url, structured.url), "
-    "changelog=json_insert(COALESCE(structured.changelog,'[]'), '$[#]', "
-    "json_set(json(?), '$.prev', structured.content))"
+    "url=COALESCE(excluded.url, structured.url)"
 )
 
 
 async def upsert_structured(entry: StructuredEntry, *, change_note: str, conn=None) -> None:
-    """Insert a new belief, or revise one and append to its changelog. Only the
-    consent gate should call this. The changelog is appended atomically in SQL
-    (no read-modify-write), so concurrent writers cannot lose an entry; a revision's
-    entry carries `prev`, the content it replaced, so no version is ever lost.
+    """Insert a new belief, or revise one. Only the consent gate should call this. The change row (what
+    changed, who, the card, `change_note`) lands in the same transaction, so no version is ever lost.
 
     Pass `conn` to run inside an existing transaction — the consent gate uses this
     to apply the write and clear the pending ask together, so a mid-write failure
     cannot lose an approval. When `conn` is given, the caller commits."""
-    change = Change(at=now_ms(), by=entry.provenance, note=change_note)
-    # who: the principal the write belongs to ('' = Ken itself); card: the card it went through
-    change_json = json.dumps({"at": change.at, "by": change.by.value, "note": change.note, "who": _db.WHO.get(),
-                              **({"card": _db.CARD.get()} if _db.CARD.get() else {})})
-    params = (entry.id, entry.kind, entry.subject, entry.content,
-              evidence_dump(entry.evidence), entry.confidence, entry.provenance.value,
-              change_json, now_ms(), entry.url, change_json)
+    params = (entry.id, entry.kind, entry.subject, entry.content, evidence_dump(entry.evidence),
+              entry.confidence, entry.provenance.value, now_ms(), entry.url)
 
     async def _do(c) -> None:
         before = await _row(c, "structured", entry.id)
@@ -589,57 +579,41 @@ async def upsert_structured(entry: StructuredEntry, *, change_note: str, conn=No
         await c.commit()
 
 
-async def changelog(kind: str) -> list[dict]:
-    """One record's changelog, oldest first: [{at, by (provenance), note, who?, card?, prev?}]. `prev` = the
-    content a revision replaced; `who` is missing on entries written before Ken kept it."""
-    async with _db.get_db() as c:
-        row = await (await c.execute("SELECT changelog FROM structured WHERE id=?", (kind,))).fetchone()
-    return [e for e in json.loads(row["changelog"] or "[]") if isinstance(e, dict)] if row else []
+def _change(r) -> dict:
+    return {**dict(r), "diff": json.loads(r["diff"] or "{}")}
 
 
-async def last_audit_who(refs: list[str], kinds: tuple[str, ...]) -> dict[str, str | None]:
-    """The principal of the newest audit row of `kinds` for each ref (a task id): who changed it last."""
-    if not refs:
-        return {}
-    async with _db.get_db() as c:
-        cur = await c.execute(f"SELECT ref, principal FROM audit WHERE kind IN ({','.join('?' * len(kinds))}) "
-                              f"AND ref IN ({','.join('?' * len(refs))}) ORDER BY at, rowid", (*kinds, *refs))
-        return {r["ref"]: r["principal"] for r in await cur.fetchall()}     # the newest row wins
-
-
-async def last_who() -> dict[str, str | None]:
-    """Each record's last changelog `who`: the principal of its last change ('' = Ken itself; None on an
-    entry from before Ken kept who). One read for a caller that lists the whole world."""
-    async with _db.get_db() as c:
-        cur = await c.execute("SELECT id, json_extract(changelog, '$[#-1].who') AS who FROM structured")
-        return {r["id"]: r["who"] for r in await cur.fetchall()}
-
-
-async def changelog_since(lo: int) -> list[tuple[str, dict, str]]:
-    """Every changelog entry written at or after `lo`, across all records: [(kind, entry, the content right
-    after it)]. The content after an entry is the next entry's `prev`, or the record's content now.
-    ponytail: scans every record's changelog in SQL; a `changes` table (Phase 2) when it grows."""
-    async with _db.get_db() as c:
-        cur = await c.execute("SELECT s.id AS kind, s.content AS content, j.value AS entry FROM structured s, "
-                              "json_each(COALESCE(s.changelog, '[]')) j WHERE json_extract(j.value, '$.at') >= ? "
-                              "ORDER BY s.id, j.key", (lo,))
-        rows = [(r["kind"], json.loads(r["entry"]), r["content"]) for r in await cur.fetchall()]
-    nxt = rows[1:] + [None]
-    return [(kind, e, n[1].get("prev", content) if n and n[0] == kind else content)
-            for (kind, e, content), n in zip(rows, nxt)]
-
-
-async def audit_since(lo: int, kinds: tuple[str, ...]) -> list[dict]:
-    """The audit rows of `kinds` written at or after `lo`, newest first, with who and the card, and the
-    text of the task or the event the row names (its ref is that id): [{kind, ref, reason, at, principal,
-    card, task, event}]."""
-    marks = ",".join("?" * len(kinds))
+async def history(tbl: str, record: str, limit: int) -> list[dict]:
+    """One record's change rows, newest first, since it was last forgotten: a forget ends its history."""
     async with _db.get_db() as c:
         cur = await c.execute(
-            "SELECT a.kind, a.ref, a.reason, a.at, a.principal, a.card, t.text AS task, e.summary AS event FROM audit a "
-            "LEFT JOIN tasks t ON t.id = a.ref LEFT JOIN events e ON e.id = a.ref "
-            f"WHERE a.kind IN ({marks}) AND a.at >= ? ORDER BY a.at DESC, a.rowid DESC", (*kinds, lo))
-        return [dict(r) for r in await cur.fetchall()]
+            "SELECT * FROM changes WHERE tbl=?1 AND record=?2 AND seq > COALESCE((SELECT max(seq) FROM changes "
+            "WHERE tbl=?1 AND record=?2 AND op='deleted'), 0) ORDER BY seq DESC LIMIT ?3", (tbl, record, limit))
+        return [_change(r) for r in await cur.fetchall()]
+
+
+async def last_who(tbl: str) -> dict[str, str | None]:
+    """Who changed each record of `tbl` last: {id: principal} ('' = Ken itself; None = not known). For
+    "tasks", a dependency added or removed is a change of the waiting task. One read for a whole list.
+    ponytail: reads every row of the table's history; a max(seq) per record when it grows."""
+    async with _db.get_db() as c:
+        cur = await c.execute("SELECT CASE tbl WHEN 'task_deps' THEN json_extract(record, '$[0]') ELSE record END AS id, "
+                              "principal FROM changes WHERE tbl IN (?, ?) ORDER BY seq",
+                              (tbl, "task_deps" if tbl == "tasks" else tbl))
+        return {r["id"]: r["principal"] for r in await cur.fetchall()}     # the newest row wins
+
+
+async def changes_between(lo: int, hi: int) -> list[dict]:
+    """The change rows committed in [lo, hi], newest first, each with the text of the task (a dependency:
+    the waiting task) or the event it names, as `task` / `event` (None when it names neither)."""
+    async with _db.get_db() as c:
+        cur = await c.execute(
+            "SELECT ch.*, t.text AS task, e.summary AS event FROM changes ch "
+            "LEFT JOIN tasks t ON t.id = CASE ch.tbl WHEN 'tasks' THEN ch.record "
+            "WHEN 'task_deps' THEN json_extract(ch.record, '$[0]') END "
+            "LEFT JOIN events e ON ch.tbl = 'events' AND e.id = ch.record "
+            "WHERE ch.at BETWEEN ? AND ? ORDER BY ch.at DESC, ch.seq DESC", (lo, hi))
+        return [_change(r) for r in await cur.fetchall()]
 
 
 async def _unown(c, kind: str) -> None:

@@ -1238,18 +1238,13 @@ async def world(now: int | None = None, budget_chars: int = 60_000) -> str:
 FIND_HINT = "nothing matched these words; tasks() and world() show everything Ken holds"
 FIND_NOTE = ("beliefs and open tasks are the current state; events are dated history, newest first — "
              "when an event and a belief disagree, the belief is current")
+FIND_ASKED = "asked: earlier Ask chats, what was said then; the beliefs and tasks are the current state"
+FIND_TURNS = 10                  # find: the earlier Ask turns it lists
 
 
-@_dated
-async def find(query: str) -> str:
-    """Search across tasks (open and done), events, people, projects, preferences by WORDS:
-    a hit holds at least one of the query's words, ranked by how many it holds; the exact
-    phrase ranks first. 'kitchen budget' finds the project whose note states the budget."""
-    q = norm(str(query))
-    words = find_words(query)
-    if not q or not words:
-        return json.dumps({"tasks": [], "events": [], "beliefs": [], "hint": FIND_HINT})
-
+async def _find_words(q: str, words: list[str]) -> tuple[list, list, list]:
+    """find without the search index (an SQLite with no FTS5): each row that holds at least one of the words, ranked
+    by how many it holds, the exact phrase first. Reads every record."""
     def score(*texts: str) -> int:
         t = " ".join(norm(x or "") for x in texts)
         return sum(w in t for w in words) + (len(words) if q in t else 0)
@@ -1263,16 +1258,39 @@ async def find(query: str) -> str:
     ranked_t = sorted(tasks.values(), key=lambda t: -score(t.text, t.project or ""))[:20]
     ranked_e = sorted(events.values(), key=lambda e: -score(e.summary))[:20]
     beliefs = [(score(_title(e), e.content), e) for e in await store.get_structured() if _can_record(e.kind)]
-    ranked_b = [e for n, e in sorted((x for x in beliefs if x[0]), key=lambda x: -x[0])][:20]
+    return ranked_t, ranked_e, [e for n, e in sorted((x for x in beliefs if x[0]), key=lambda x: -x[0])][:20]
+
+
+@_dated
+async def find(query: str) -> str:
+    """Search across tasks (open and done), events, people, projects, preferences by WORDS, with the
+    search index (db.SEARCHED): a hit holds at least one of the query's words (stemmed, or a word it
+    starts); the exact phrase ranks first, then bm25, where a rare word weighs more. 'kitchen budget'
+    finds the project whose note states the budget. The owner also gets `asked`: earlier Ask turns."""
+    q = norm(str(query))
+    words = find_words(query)
+    if not q or not words:
+        return json.dumps({"tasks": [], "events": [], "beliefs": [], "hint": FIND_HINT})
+    turns = []
+    if db.fts5():
+        p = await _principal()
+        hits = await store.search(query, tasks=_can("tasks"), events=_can("events"), kinds=_READABLE.get(),
+                                  turns=p is not None and p.id == principals.OWNER_ID)    # the owner's chat
+        ranked_t, ranked_e, ranked_b = hits["tasks"], hits["events"], hits["structured"]
+        turns = hits["chat_turns"][:FIND_TURNS]
+    else:
+        ranked_t, ranked_e, ranked_b = await _find_words(q, words)
     deps = await store.deps_map()
     ts = [_task_row(t, None, deps, status=t.status, **({"drop_reason": t.drop_reason} if t.status == "dropped" else {}))
           for t in ranked_t]
     es = [{"what": e.summary, "when": _iso(e.at)} for e in sorted(ranked_e, key=lambda e: -(e.at or 0))]
     bs = [{"kind": e.kind, "name": _title(e), "note": e.content, "updated": _iso(e.updated_at)} for e in ranked_b]
+    asked = [{"question": r["text"], "answer": _clip(r["reply"] or "", NOTE_CAP), "when": _iso(r["at"])} for r in turns]
+    note = "; ".join([FIND_NOTE] * bool(es) + [FIND_ASKED] * bool(asked))
     # what is true NOW first; events are dated history, newest first: an older event's value
     # may since have changed, and the reader must not quote it as current
-    return json.dumps({"beliefs": bs, "tasks": ts, "events": es,
-                       **({"note": FIND_NOTE} if es else {}), **({} if ts or es or bs else {"hint": FIND_HINT})})
+    return json.dumps({"beliefs": bs, "tasks": ts, "events": es, **({"asked": asked} if asked else {}),
+                       **({"note": note} if note else {}), **({} if ts or es or bs or asked else {"hint": FIND_HINT})})
 
 
 EVENTS_DAYS = 30
@@ -1736,9 +1754,11 @@ def build_server():
 
     @tool(name="find", description=(
         "A word search for something specific in commitments (open and done), events, people, projects, "
-        "preferences: a hit holds at least one query word, best matches first. `beliefs` and open "
+        "preferences: a hit holds at least one query word (any form: 'budgets' finds 'budget'), best matches "
+        "first (the exact phrase, then the rarer words). `beliefs` and open "
         "commitments are the CURRENT state; `events` are dated history, newest first — when they disagree, "
-        "the belief is current. If it finds nothing, look in tasks() or world() before concluding "
+        "the belief is current. For the owner's token, `asked`: earlier Ask chats that match (question, answer, "
+        "when), what was said then. If it finds nothing, look in tasks() or world() before concluding "
         "Ken does not know." + _AS_OF))
     async def find_tool(query: str, as_of: str = "") -> str:
         return await find(query, as_of=as_of)

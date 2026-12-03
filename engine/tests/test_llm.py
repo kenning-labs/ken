@@ -2,7 +2,11 @@
 
 No network: a fake LLM stands in for the real client.
 """
+import asyncio
 import json
+import os
+
+import pytest
 
 from ken import db
 from ken.agents.assistant import reconcile
@@ -286,6 +290,30 @@ async def test_claude_code_runs_in_ken_home_and_creates_it(tmp_path, monkeypatch
     fake.chmod(0o755)
     out = await ClaudeCodeLLM(model="sonnet", binary=str(fake)).complete("sys", [{"role": "user", "content": "hi"}])
     assert out == str(home.resolve())
+
+
+async def test_a_cancel_kills_claude_and_its_children(tmp_path):
+    pidfile = tmp_path / "child.pid"
+    fake = tmp_path / "claude"
+    fake.write_text(f'#!/bin/sh\nsleep 30 &\necho $! > "{pidfile}"\nwait\n')
+    fake.chmod(0o755)
+    task = asyncio.create_task(ClaudeCodeLLM(model="sonnet", binary=str(fake)).complete("s", [{"role": "user", "content": "hi"}]))
+    for _ in range(200):
+        if pidfile.exists() and pidfile.read_text().strip():
+            break
+        await asyncio.sleep(0.01)
+    child = int(pidfile.read_text())
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    for _ in range(200):                                  # the child (a tool claude ran) dies with it
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        await asyncio.sleep(0.01)
+    else:
+        raise AssertionError("claude's child process outlived the cancel")
 
 
 async def test_claude_code_plain_completion_runs_one_process(monkeypatch):

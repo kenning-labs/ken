@@ -1,9 +1,9 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { NavLink, Outlet, useMatch } from "react-router";
+import { NavLink, Outlet, useLocation, useMatch } from "react-router";
 import { api, logout } from "./api";
-import { Icon, type IconName } from "./parts";
+import { Boundary, Icon, type IconName } from "./parts";
 
 // tab: on a phone, the page sits in the bottom tab bar; the others are icons in the top bar
 const NAV: { to: string; label: string; icon: IconName; tab: boolean }[] = [
@@ -38,6 +38,7 @@ export function Shell() {
   const cards = useQuery({ queryKey: ["pending"], queryFn: api.pending });
   const open = cards.data?.length ?? 0;
   const home = useMatch({ path: "/", end: true });     // Home is wide: its timeline spans the window
+  const location = useLocation();   // a page that broke shows its message; another page draws again
   return (
     <div className="app">
       <aside className="side">
@@ -74,7 +75,7 @@ export function Shell() {
         ))}
       </nav>
       <main className={home ? "page wide" : "page"}>
-        <Outlet />
+        <Boundary key={location.pathname}><Outlet /></Boundary>
       </main>
     </div>
   );

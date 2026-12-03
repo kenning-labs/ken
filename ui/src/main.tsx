@@ -10,6 +10,7 @@ import { Toasts, toast } from "./parts";
 import { Shell, applyTheme } from "./Shell";
 import { AgentPage, Agents } from "./pages/Agents";
 import { Analytics } from "./pages/Analytics";
+import { Ask } from "./pages/Ask";
 import { Home } from "./pages/Home";
 import { Ledger } from "./pages/Ledger";
 import { Login } from "./pages/Login";
@@ -39,7 +40,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="/login" element={<Login />} />
           <Route element={<Shell />}>
             <Route index element={<Home />} />
-            <Route path="ask" element={<Placeholder title="Ask" />} />
+            <Route path="ask" element={<Ask />} />
             <Route path="ledger/*" element={<Ledger />} />
             <Route path="analytics" element={<Analytics />} />
             <Route path="agents" element={<Agents />} />

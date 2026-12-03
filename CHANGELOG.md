@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Ledger fixes after the review of #59:
+  - A deadline that is a date alone (stored at 09:00) is due all that day. It no longer goes overdue at
+    09:00. `tasks` and `get_context` send it as a date (`2026-12-04`), and the web UI shows no time for it.
+  - A card that an agent reads names only the linked records that the agent may read.
+  - `who_is` with an unknown `kind` gives an error. Before, it looked in every kind.
+  - Kip does not write an `affects` link yet.
+  - `tasks(status="all")` gives each row `who` and `by`: who changed it last, as in `changes()`.
+  - `reads` keys each looked-up name as Ken keys a record ("Post-Format" and "post format" are one key).
+    It no longer gives `world` and `kinds`: they counted reads that did not name the entry.
+  - The UI counts an edit as done only on the outcome that says so. Any other outcome keeps the side
+    panel open with Ken's reason. Mark done keeps the actions and the line under the title in place.
+  - "Read by" lists every live agent that may read the kind, with its lookups of that entry (0 in
+    muted text; "revoked" when it has no live token). Rules say "For", and "Every agent" when they
+    name nothing. A decision's note splits at "Why:". Your yes on a card is its own History row.
+    Commitments have a "Changed by" filter. Reassign picks from a list.
 - Ask in the engine: the owner's chat with Ken moves here from the Ken Cloud gateway (`ask.py`). One
   turn is an agent loop on the `reasoning` model (`llm.overrides.Ask`) over the engine's own MCP
   tools, called in-process, with the gateway's limits (12 tool rounds, the last 24 turns), its skip

@@ -6,7 +6,7 @@ import { Link } from "react-router";
 import { api } from "../api";
 import { Face, Icon, toast } from "../parts";
 import { DAY, isoLocal, parseLocal, shortDate, startOfDay } from "../time";
-import { type Kind, type Ruling, type Task, entryPath, kindOfNoun, ledger, person, readersOf } from "./data";
+import { type Kind, type Ruling, type Task, entryPath, keyOf, kindOfNoun, ledger, person, readersOf } from "./data";
 
 export const useWorld = () => useQuery({ queryKey: ["world"], queryFn: ledger.world });
 export const useTasks = () => useQuery({ queryKey: ["tasks", "all"], queryFn: ledger.tasks });
@@ -15,6 +15,8 @@ export function useReads() {
   const [since] = useState(() => isoLocal(startOfDay(Date.now() - 30 * DAY)));
   return { since, ...useQuery({ queryKey: ["reads", "ledger", since], queryFn: () => ledger.reads(since), staleTime: 60_000 }) };
 }
+/** The agents and their rights, from the owner's token list. */
+export const useAgents = () => useQuery({ queryKey: ["agents", "tokens"], queryFn: ledger.agents, staleTime: 60_000 });
 
 /** Mark a commitment done: your own tick, so it lands without a card. The row stays where it is. */
 export function useDone() {
@@ -34,7 +36,10 @@ export function useDone() {
         return rest;
       });
       toast(`Could not mark it done: ${e.message}`);
-    }).finally(() => void qc.invalidateQueries({ queryKey: ["tasks"] }));
+    }).finally(() => {
+      void qc.invalidateQueries({ queryKey: ["tasks"] });
+      void qc.invalidateQueries({ queryKey: ["changes"] });   // the entry's History
+    });
   };
   return { done: (t: Task) => t.status === "done" || !!ticks[t.id], tick };
 }
@@ -49,9 +54,9 @@ export function Empty({ k, children }: { k: Kind; children: string }) {
   );
 }
 
-/** Links to what a decision or a rule affects. */
+/** Links to what a decision or a rule affects; none: it holds for every agent. */
 export function AffectChips({ r }: { r: Ruling }) {
-  if (!r.affects.length) return <span className="dim">Names nothing yet</span>;
+  if (!r.affects.length) return <span className="chips"><span className="chip"><Icon name="agents" /><span>Every agent</span></span></span>;
   return (
     <span className="chips">
       {r.affects.map((a) => {
@@ -66,21 +71,27 @@ export function AffectChips({ r }: { r: Ruling }) {
   );
 }
 
-/** The agents that read an entry, each with its face and how many of its reads returned it. */
-export function Readers({ name, ns, compact }: { name: string; ns: string; compact?: boolean }) {
+/** Every agent that may read the entry's kind, with its face and how many times it looked the entry up by
+ *  name since the reads' start (0 in muted text). `id` is the world row's id ("decisions.no_video"). */
+export function Readers({ id, name, ns, compact }: { id?: string; name: string; ns: string; compact?: boolean }) {
   const reads = useReads();
-  if (reads.isPending) return <span className="dim">…</span>;
+  const agents = useAgents();
+  if (reads.isPending || agents.isPending) return <span className="dim">…</span>;
   if (reads.isError) return <span className="dim">Not known</span>;
-  const rs = readersOf(name, ns, reads.data.agents);
-  if (!rs.length) return <span className="dim">{compact ? "None yet" : `No agent read it since ${shortDate(parseLocal(reads.since))}`}</span>;
+  const key = id ? id.slice(id.indexOf(".") + 1) : keyOf(name);
+  const rs = readersOf(key, ns, reads.data.agents, agents.data ?? []);
+  if (!rs.length) return <span className="dim">No agent may read it</span>;
+  const since = shortDate(parseLocal(reads.since));
+  const said = (r: (typeof rs)[number]) => `${r.who}${r.revoked ? ", revoked" : ""}`;
   return (
-    <span className={`rdrs${compact ? "" : " col"}`} role="img" aria-label={`Read by ${rs.map((r) => `${r.who}, ${r.n} ${r.n === 1 ? "read" : "reads"}`).join("; ")}`}>
+    <span className={`rdrs${compact ? "" : " col"}`} role="img"
+      aria-label={`Read by ${rs.map((r) => `${said(r)}: ${r.n} ${r.n === 1 ? "read" : "reads"}`).join("; ")} since ${since}`}>
       {rs.map((r) => (
-        <span key={r.who} className="rdr" title={`${r.who}: ${r.n} ${r.n === 1 ? "read" : "reads"} since ${shortDate(parseLocal(reads.since))}`}>
-          <Face actor={{ key: `agent:${r.who}`, kind: "agent", name: r.who }} size={20} /><b>{r.n}</b>{!compact && <span className="nm">{r.who}</span>}
+        <span key={r.who} className={`rdr${r.n ? "" : " off"}`} title={`${said(r)}: ${r.n} ${r.n === 1 ? "read" : "reads"} since ${since}`}>
+          <Face actor={{ key: `agent:${r.who}`, kind: "agent", name: r.who }} size={20} /><b>{r.n}</b>
+          {!compact && <span className="nm">{said(r)}</span>}
         </span>
       ))}
     </span>
   );
 }
-

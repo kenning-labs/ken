@@ -82,7 +82,7 @@ export function Readers({ id, name, ns, compact }: { id?: string; name: string; 
   const rs = readersOf(key, ns, reads.data.agents, agents.data ?? []);
   if (!rs.length) return <span className="dim">No agent may read it</span>;
   const since = shortDate(parseLocal(reads.since));
-  const said = (r: (typeof rs)[number]) => `${r.who}${r.paused ? ", paused" : ""}`;
+  const said = (r: (typeof rs)[number]) => `${r.who}${r.revoked ? ", revoked" : ""}`;
   return (
     <span className={`rdrs${compact ? "" : " col"}`} role="img"
       aria-label={`Read by ${rs.map((r) => `${said(r)}: ${r.n} ${r.n === 1 ? "read" : "reads"}`).join("; ")} since ${since}`}>

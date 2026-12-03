@@ -14,7 +14,7 @@
   - The UI counts an edit as done only on the outcome that says so. Any other outcome keeps the side
     panel open with Ken's reason. Mark done keeps the actions and the line under the title in place.
   - "Read by" lists every live agent that may read the kind, with its lookups of that entry (0 in
-    muted text; "paused" when it has no live token). Rules say "For", and "Every agent" when they
+    muted text; "revoked" when it has no live token). Rules say "For", and "Every agent" when they
     name nothing. A decision's note splits at "Why:". Your yes on a card is its own History row.
     Commitments have a "Changed by" filter. Reassign picks from a list.
 - Ask in the engine: the owner's chat with Ken moves here from the Ken Cloud gateway (`ask.py`). One

@@ -148,8 +148,8 @@ describe("record kinds", () => {
     expect(within(r).getByText("one person posts by hand.")).toBeTruthy();
     expect(within(r).getByRole("link", { name: "launch" }).getAttribute("href")).toBe("/ledger/projects/launch");
     const rd = await within(r).findByRole("img", { name: /^Read by/ });
-    expect(rd.getAttribute("aria-label")).toMatch(/^Read by writer: 3 reads; builder: 0 reads; coder, paused: 0 reads since/);
-    expect(within(rd).getByText("coder, paused").closest(".rdr")!.className).toContain("off");
+    expect(rd.getAttribute("aria-label")).toMatch(/^Read by writer: 3 reads; builder: 0 reads; coder, revoked: 0 reads since/);
+    expect(within(rd).getByText("coder, revoked").closest(".rdr")!.className).toContain("off");
     expect(rd.textContent).not.toContain("grok");                    // it may not read decisions
     expect(within(r).getByText("Decided")).toBeTruthy();
     expect(within(r).getByText("nora quist")).toBeTruthy();
@@ -329,9 +329,9 @@ describe("helpers", () => {
     const agents = [agent("writer", ["read:projects"]), agent("old", ["read"], false), { ...agent("gone", ["read"]), revoked: true }];
     const reads: Reader[] = [{ who: "writer", reads: 2, named: { launch: 2 } }, { who: "grok", reads: 1, named: { no_video: 1 } }];
     expect(readersOf("launch", "projects", reads, agents)).toEqual([
-      { who: "writer", n: 2, paused: false }, { who: "old", n: 0, paused: true }]);
+      { who: "writer", n: 2, revoked: false }, { who: "old", n: 0, revoked: true }]);
     expect(readersOf("no_video", "decisions", reads, agents)).toEqual([
-      { who: "grok", n: 1, paused: false }, { who: "old", n: 0, paused: true }]);
+      { who: "grok", n: 1, revoked: false }, { who: "old", n: 0, revoked: true }]);
   });
 
   it("keys a name as Ken does, and splits a decision at its why", () => {

@@ -160,12 +160,12 @@ const rank = (a: Actor) => (a.kind === "you" ? 0 : a.kind === "agent" ? 1 : 2);
 export const keyOf = (name: string) => name.trim().toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, "_").replace(/^_+|_+$/g, "");
 
 /** The agents that may read a kind (a live agent with `read` or `read:<kind>`), each with how many times it
- *  looked up this entry by name; plus any other caller that did. Paused: no live token. Most first. */
-export function readersOf(key: string, ns: string, readers: Reader[], agents: Agent[]): { who: string; n: number; paused: boolean }[] {
+ *  looked up this entry by name; plus any other caller that did. Revoked: no live token. Most first. */
+export function readersOf(key: string, ns: string, readers: Reader[], agents: Agent[]): { who: string; n: number; revoked: boolean }[] {
   const n = (who: string) => readers.find((r) => r.who === who)?.named?.[key] ?? 0;
   const may = agents.filter((a) => !a.revoked && (a.rights.includes("read") || a.rights.includes(`read:${ns}`)));
-  const out = may.map((a) => ({ who: a.id, n: n(a.id), paused: !a.tokens.some((t) => !t.revoked) }));
-  for (const r of readers) if (!may.some((a) => a.id === r.who) && n(r.who) > 0) out.push({ who: r.who, n: n(r.who), paused: false });
+  const out = may.map((a) => ({ who: a.id, n: n(a.id), revoked: !a.tokens.some((t) => !t.revoked) }));
+  for (const r of readers) if (!may.some((a) => a.id === r.who) && n(r.who) > 0) out.push({ who: r.who, n: n(r.who), revoked: false });
   return out.sort((a, b) => b.n - a.n || a.who.localeCompare(b.who));
 }
 

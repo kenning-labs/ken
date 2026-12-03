@@ -712,11 +712,14 @@ async def as_of(at: int):
 
 async def _unown(c, kind: str) -> None:
     """Tasks owned by a record being removed keep its name as given: still that person's,
-    never silently the user's, and never taken over by a later record with the same slug."""
+    never silently the user's, and never taken over by a later record with the same slug. The name is the
+    record's subject, else its title: a saved record's subject is often "you" (the gate's word for "about
+    the user"), which is no one's name."""
     row = await (await c.execute("SELECT subject FROM structured WHERE id=?", (kind,))).fetchone()
     if row is not None:
+        name = row["subject"] if row["subject"] not in (None, "", "you") else title_of(kind)
         for (tid,) in await (await c.execute("SELECT id FROM tasks WHERE owner=?", (kind,))).fetchall():
-            await _update(c, "tasks", tid, "UPDATE tasks SET owner=? WHERE id=?", (row["subject"] or kind.split(".", 1)[-1], tid))
+            await _update(c, "tasks", tid, "UPDATE tasks SET owner=? WHERE id=?", (name, tid))
 
 
 def _names(v, name: str) -> bool:

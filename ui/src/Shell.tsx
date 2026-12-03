@@ -2,8 +2,8 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useMemo } from "react";
 import { NavLink, Outlet, useLocation, useMatch } from "react-router";
-import { api, logout, tokens } from "./api";
-import { Boundary, Icon, type IconName, KenMark, Platforms } from "./parts";
+import { Unauthorized, api, logout, tokens } from "./api";
+import { Boundary, Icon, type IconName, KenMark, Platforms, toast } from "./parts";
 
 // tab: on a phone, the page sits in the bottom tab bar; the others are icons in the top bar.
 // In the sidebar, Settings sits apart, at the foot.
@@ -33,12 +33,27 @@ export function saveTheme(theme: Theme) {
   applyTheme(theme);
 }
 
+/** A full page load: no owner data stays in memory. An object, so a test can watch it. */
+export const nav = { assign: (url: string) => window.location.assign(url) };
+
+/** Every failed query: no session goes to /login, else a toast. The tokens list is quiet: on most pages it
+ * only adds the faces' badges, and Agents shows its own error. */
+export function onQueryError(error: Error, query: { queryKey: readonly unknown[] }) {
+  if (error instanceof Unauthorized) nav.assign("/login");
+  else if (query.queryKey[0] !== "tokens") toast(error.message);
+}
+
 export function Shell() {
   // the open cards: the badge on Home. On every page, so a page with no data of its own also
   // sends an owner with no session to /login.
   const cards = useQuery({ queryKey: ["pending"], queryFn: api.pending });
   const open = cards.data?.length ?? 0;
-  const badge = open > 0 && <span className="badge" aria-label={`${open} open cards`}>{open}</span>;
+  const badge = open > 0 && (
+    <>
+      <span className="badge" aria-hidden="true">{open}</span>
+      <span className="sr-only">{open} open cards</span>
+    </>
+  );
   // the agents' platforms: the badge on each agent's face, on every page. One query, shared with Agents.
   const agents = useQuery({ queryKey: ["tokens"], queryFn: tokens.list, staleTime: 60_000 });
   const platforms = useMemo(() => new Map((agents.data ?? []).map((p) => [p.id, p.platform])), [agents.data]);
@@ -88,14 +103,17 @@ export function Shell() {
 function AccountMenu() {
   return (
     <Menu.Root>
-      <Menu.Trigger className="ws" aria-label="Account">
+      <Menu.Trigger className="ws">
         <span className="logo"><KenMark /></span>
         <span className="x"><b>Ken</b><small>Your ledger</small></span>
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Content className="menu" side="bottom" align="start" sideOffset={6}>
           <Menu.Label className="menu-label">Signed in with the owner's token</Menu.Label>
-          <Menu.Item className="menu-item" onSelect={() => void logout().then(() => window.location.assign("/login"))}>
+          <Menu.Item className="menu-item" onSelect={() => void logout().then(
+            () => nav.assign("/login"),
+            () => toast("Log out did not work. Try again."),
+          )}>
             Log out
           </Menu.Item>
         </Menu.Content>

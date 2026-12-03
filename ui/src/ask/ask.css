@@ -257,7 +257,7 @@ button.pk:hover { text-decoration-color: var(--ink); }
   .cta { min-height: 44px; }
 }
 @media (max-width: 720px) {
-  .cthw { top: 57px; margin-inline: -16px; padding-inline: 16px; }   /* pinned under the top bar */
+  .cthw { top: var(--topbar); margin-inline: -16px; padding-inline: 16px; }   /* pinned under the top bar */
   .dock::before { left: -16px; right: -16px; }
   /* the box sits above the tab bar */
   .page:has(> .askp) { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }

@@ -5,17 +5,18 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Card, api, tokens } from "./api";
+import { type Card, api, logout, tokens } from "./api";
 import { Analytics, bins } from "./pages/Analytics";
 import { Settings } from "./pages/Settings";
-import { Face } from "./parts";
-import { Shell } from "./Shell";
+import { Face, Toasts } from "./parts";
+import { Shell, nav } from "./Shell";
 import { isoLocal } from "./time";
 
 vi.mock("./api", async (real) => ({
   ...(await real<typeof import("./api")>()),
   api: { pending: vi.fn(), changes: vi.fn(), reads: vi.fn() },
   tokens: { list: vi.fn(), add: vi.fn(), setRights: vi.fn(), revoke: vi.fn() },
+  logout: vi.fn(),
 }));
 const mapi = vi.mocked(api);
 const mtok = vi.mocked(tokens);
@@ -129,18 +130,38 @@ describe("Settings", () => {
 describe("Shell", () => {
   it("lists each page with its icon, keeps Settings apart, and puts only Log out in the account menu", async () => {
     show(<Shell />);
-    expect(await screen.findAllByLabelText("1 open cards")).toHaveLength(2);   // the sidebar and the tab bar
+    expect(await screen.findAllByText("1 open cards")).toHaveLength(2);   // read aloud, in the sidebar and the tab bar
     const side = within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
-    expect(side.map((a) => a.textContent)).toEqual(["Home1", "Ask", "Ledger", "Analytics", "Agents", "Settings"]);
+    expect(side.map((a) => a.getAttribute("href"))).toEqual(["/", "/ask", "/ledger", "/analytics", "/agents", "/settings"]);
+    expect(within(side[0]!).getByText("1 open cards")).toBeTruthy();
     expect(side.every((a) => a.querySelector("svg.si"))).toBe(true);
     expect(side.at(-1)!.previousElementSibling!.className).toBe("sp");          // Settings at the foot, apart
     const tabs = within(screen.getByRole("navigation", { name: "Pages" })).getAllByRole("link");
     expect(tabs.map((a) => a.getAttribute("href"))).toEqual(["/", "/ask", "/ledger", "/agents"]);
     const tops = within(screen.getByRole("navigation", { name: "More" })).getAllByRole("link");
     expect(tops.map((a) => a.getAttribute("aria-label"))).toEqual(["Analytics", "Settings"]);
-    fireEvent.keyDown(screen.getByRole("button", { name: "Account" }), { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("button", { name: /Your ledger/ }), { key: "Enter" });   // its visible text
     expect((await screen.findAllByRole("menuitem")).map((i) => i.textContent)).toEqual(["Log out"]);
     expect(screen.queryByRole("menuitemradio")).toBeNull();                      // the theme is in Settings only
+  });
+
+  it("logs out and goes to /login; a failed log out toasts and stays", async () => {
+    const go = vi.spyOn(nav, "assign").mockImplementation(() => {});
+    const out = vi.mocked(logout);
+    const logOut = async () => {
+      fireEvent.keyDown(screen.getByRole("button", { name: /Your ledger/ }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Log out" }));
+    };
+    show(<><Shell /><Toasts /></>);
+    out.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await logOut();
+    expect(await screen.findByText("Log out did not work. Try again.")).toBeTruthy();
+    expect(go).not.toHaveBeenCalled();
+    out.mockResolvedValueOnce(undefined);
+    await logOut();
+    await waitFor(() => expect(go).toHaveBeenCalledWith("/login"));
+    expect(out).toHaveBeenCalledTimes(2);
+    go.mockRestore();
   });
 
   it("badges an agent's face with its platform from one tokens query, and no name without a token", async () => {

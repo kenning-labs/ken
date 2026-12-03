@@ -170,6 +170,8 @@ async def test_an_old_database_gets_its_history_once(tmp_path):
         ("INSERT INTO tasks (id, text, status, provenance, created_at) VALUES ('t3', 'write intro', 'open', 'user_stated', ?)", (t[0],)),
         ("INSERT INTO task_deps (task, depends_on, at) VALUES ('t1', 't3', ?)", (t[3],)),
         ("INSERT INTO events (id, summary, at, provenance, evidence) VALUES ('e1', 'met Ruth', ?, 'user_stated', '[]')", (t[1],)),
+        ("INSERT INTO events (id, summary, at, provenance, evidence) VALUES ('e2', 'the launch', ?, 'user_stated', '[]')",
+         (local_ms("2999-01-01T10:00"),)),                                            # ahead, with no audit row
     ]
     audit = [("task_added", "t1", "by kip: added", t[0], "owner"), ("rescheduled", "t1", f"by kip: {t[7] * 2}", t[3], "coder"),
              ("linked", "t1", "by kip: depends on t3", t[3], "coder"), ("assigned", "t1", "by kip: people.ruth", t[4], "owner"),
@@ -187,6 +189,7 @@ async def test_an_old_database_gets_its_history_once(tmp_path):
     await db.init_db()
     await db.init_db()                                                                # once only
     assert await _projection() == await _ledger()
+    assert (await _rows("events", "e2"))[0]["at"] <= now_ms()                          # logged by now, not in 2999
     out = json.loads(await mcp_server.changes(since="2026-11-20", now=t[7]))
     assert sorted((r["entry"], r["change"], r["who"]) for r in out["changes"]) == sorted([
         ("ruth", "created", "coder"), ("ruth", "updated", "owner"), ("ruth", "linked", None), ("docs", "created", None),

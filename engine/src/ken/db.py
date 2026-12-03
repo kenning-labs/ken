@@ -542,7 +542,8 @@ async def _old_changes(conn) -> list[tuple]:
             add("task_deps", key, "created", {}, d["at"])
     for e in await (await conn.execute("SELECT * FROM events")).fetchall():
         a = next(iter(audit.get(e["id"], [])), None)
-        add("events", e["id"], "created", made(e, "events"), a["at"] if a else e["at"], a, e["provenance"])
+        # no audit row: the event's own time, but never later than now (an event ahead is not made yet)
+        add("events", e["id"], "created", made(e, "events"), a["at"] if a else min(e["at"], now_ms()), a, e["provenance"])
     for lk in await (await conn.execute("SELECT * FROM links")).fetchall():
         add("links", json.dumps([lk["src"], lk["rel"], lk["dst"]]), "created", made(lk, "links"), lk["at"])
     for ref, log in audit.items():

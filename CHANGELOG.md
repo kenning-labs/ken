@@ -4,9 +4,10 @@
 
 - Card API (Phase 2, step 3): three new MCP tools, for the web UI, agents and the Paperclip panel.
   `pending` and `decide` stay as they are.
-  - `cards(status, since, until)`: the open cards (as `pending`), the cards answered between `since`
+  - `cards(status, since, until, before)`: the open cards (as `pending`), the cards answered between `since`
     and `until` (default: the last 30 days up to now), newest first, or all. Each card has `status`:
-    open | answered. `next`: older answers were cut; ask again with `until=next`.
+    open | answered. `next`: older answers were cut; ask again with `before=next`. It names the last
+    answer listed (its time and row), so a page always moves on.
   - `card(card_id)`: one card. An answered card has its `answer`, `when`, `title`, `evidence` and
     `changes`: what the answer changed in the ledger, as `changes()` lists it (the first 50; `more`
     when cut). An id that is not a card's id is an error. `raised_by` (the author) and `who` (the

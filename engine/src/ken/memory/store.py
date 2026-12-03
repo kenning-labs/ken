@@ -504,18 +504,22 @@ async def events_between(lo: int, hi: int, *, now: int | None = None, limit: int
 
 
 async def card_answers(lo: int, hi: int, *, channel: str | None = None, limit: int | None = 200,
-                       card: str | None = None) -> tuple[list[dict], bool]:
+                       card: str | None = None, before: tuple[int, int] | None = None) -> tuple[list[dict], bool]:
     """The user's answers to cards in [lo, hi], newest first, from the gate's card_outcome rows:
     {card_id, kind, ask_type, outcome (approved | rejected | not_same), channel, at, kept?, dropped?,
     held?, decided_by? (the principal that answered)}. With `channel`, only the cards that channel raised (an agent token sees its own cards,
     never another's), filtered in SQL (a pre-JSON row is skipped, never an error). One answer per
     card: the newest row IN THE WINDOW wins (a failed apply retried by a second tap leaves two rows).
     Returns (answers, more): `more` when the limit cut the OLDEST answers (page with an earlier until).
-    `limit=None`: every answer in the window (changes() counts them all). `card`: that card's answer only."""
-    sql = ("SELECT ref, reason, at FROM audit WHERE kind='card_outcome' AND at BETWEEN ? AND ?"
+    `limit=None`: every answer in the window (changes() counts them all). `card`: that card's answer only.
+    Each answer has `seq` (its row); `before` = (at, seq) of the last answer of a page: the next page starts
+    after it, so it moves on even when more than `limit` answers share one millisecond."""
+    sql = ("SELECT rowid, ref, reason, at FROM audit WHERE kind='card_outcome' AND at BETWEEN ? AND ?"
            + (" AND json_valid(reason) AND json_extract(reason, '$.channel') = ?" if channel is not None else "")
-           + (" AND ref = ?" if card is not None else "") + " ORDER BY at DESC, rowid DESC")
-    args = (lo, hi) + ((channel,) if channel is not None else ()) + ((card,) if card is not None else ())
+           + (" AND ref = ?" if card is not None else "")
+           + (" AND (at < ? OR (at = ? AND rowid < ?))" if before is not None else "") + " ORDER BY at DESC, rowid DESC")
+    args = ((lo, hi) + ((channel,) if channel is not None else ()) + ((card,) if card is not None else ())
+            + ((before[0], before[0], before[1]) if before is not None else ()))
     out, seen, more = [], set(), False
     async with _db.get_db() as c:
         cur = await c.execute(sql, args)
@@ -531,7 +535,7 @@ async def card_answers(lo: int, hi: int, *, channel: str | None = None, limit: i
                 continue
             seen.add(r["ref"])
             out.append({"card_id": r["ref"], "kind": d.get("kind", ""), "ask_type": d.get("ask_type", ""),
-                        "outcome": d.get("outcome", ""), "channel": d.get("channel", ""), "at": r["at"],
+                        "outcome": d.get("outcome", ""), "channel": d.get("channel", ""), "at": r["at"], "seq": r["rowid"],
                         **{k: d[k] for k in ("kept", "dropped", "held", "decided_by", "origin", "author", "title") if k in d}})
     return out, more
 

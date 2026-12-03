@@ -83,14 +83,14 @@ async def test_an_agent_sees_only_its_own_cards_and_cannot_answer(tmp_path):
     assert (await _call(WRITER, "card", card_id=theirs))["changes"] == []          # a no changes nothing
 
 
-async def _answered_rows(n: int, kind=lambda i: f"task:t{i}") -> list[str]:
-    """`n` answers as the gate stores them (card_outcome audit rows), one a minute, oldest first."""
+async def _answered_rows(n: int, kind=lambda i: f"task:t{i}", step: int = 60_000) -> list[str]:
+    """`n` answers as the gate stores them (card_outcome audit rows), one each `step` ms, oldest first."""
     ids, now = [new_id() for _ in range(n)], now_ms()
     async with db.get_db() as c:
         for i, cid in enumerate(ids):
             await c.execute("INSERT INTO audit (id, kind, ref, reason, at) VALUES (?, 'card_outcome', ?, ?, ?)", (
                 new_id(), cid, json.dumps({"author": "kip", "ask_type": "task", "outcome": "approved", "kind": kind(i),
-                                           "channel": "mcp:user"}), now - (n - i) * 60_000))
+                                           "channel": "mcp:user"}), now - 60_000 - (n - i) * step))
         await c.commit()
     return ids
 
@@ -109,17 +109,28 @@ async def test_card_refuses_an_id_that_is_not_a_card_and_caps_its_changes(tmp_pa
     assert (await _call(OWNER, "card", card_id=second))["status"] == "open"
 
 
+async def _pages(**args) -> list[str]:
+    seen = []
+    for _ in range(5):
+        page = await _call(OWNER, "cards", status="answered", since="2000-01-01", **args)
+        seen += [c["card_id"] for c in page["cards"]]
+        if "next" not in page:
+            return seen
+        args["before"] = page["next"]
+    raise AssertionError("next never ends")
+
+
 async def test_cards_pages_back_to_the_oldest_answer(tmp_path):
     await _setup(tmp_path)
     ids = await _answered_rows(205)
-    seen, args = [], {"status": "answered", "since": "2000-01-01"}
-    for _ in range(5):
-        page = await _call(OWNER, "cards", **args)
-        seen += [c["card_id"] for c in page["cards"]]
-        if "next" not in page:
-            break
-        args["until"] = page["next"]
-    assert set(seen) == set(ids) and seen[-1] == ids[0]                          # c000 is reachable
+    assert await _pages() == ids[::-1]                                              # c000 is reachable
+
+
+async def test_cards_pages_on_when_more_answers_than_a_page_share_one_ms(tmp_path):
+    await _setup(tmp_path)
+    ids = await _answered_rows(205, step=0)
+    assert sorted(await _pages()) == sorted(ids)
+    assert "error" in await _call(OWNER, "cards", status="answered", before="9" * 40)
 
 
 async def test_answer_shows_the_card_only_to_a_caller_that_may_read_it(tmp_path):

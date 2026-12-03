@@ -1307,6 +1307,7 @@ async def events(since: str = "", until: str = "", now: int | None = None, answe
 
 CARDS_DAYS = 30                  # cards(status=answered): the default window, as events()
 CARDS_MAX = 200                  # cards(status=answered): the newest answers; `next` pages to older ones
+_CURSOR = re.compile(r"(\d{1,18})-(\d{1,18})")      # cards(before=): `next`, the (at, seq) of a page's last answer
 CARD_CHANGES_MAX = 50            # card(): the changes one answer made; `more` says some were cut
 _CARD_ID = re.compile(r"[0-9a-f]{8,64}")   # a card id as Ken makes it (new_id)
 
@@ -1336,11 +1337,12 @@ def _readable_card(kind: str) -> bool:
     return _can(_card_about(kind)[0])
 
 
-async def cards(status: str = "open", since: str = "", until: str = "", now: int | None = None) -> str:
+async def cards(status: str = "open", since: str = "", until: str = "", before: str = "",
+                now: int | None = None) -> str:
     """The cards: the open ones, oldest first (as pending()), then the ones answered in [since, until] (default:
     the last CARDS_DAYS days up to now), newest first. Each has `status`: open | answered. An agent token sees
     only the cards its own writes raised, and every caller only the kinds it may read. When older answers were
-    cut, `next` is the `until` of the next page (it repeats the oldest answer listed)."""
+    cut, `next` is the `before` of the next page: it starts after the last answer listed."""
     now = now or now_ms()
     status = str(status or "open").strip().lower()
     if status not in ("open", "answered", "all"):
@@ -1351,15 +1353,18 @@ async def cards(status: str = "open", since: str = "", until: str = "", now: int
     except (ValueError, TypeError):
         return json.dumps({"error": "since and until must be local ISO dates or datetimes, not "
                                     f"{str(since)[:40]!r} / {str(until)[:40]!r}"})
+    cursor = _CURSOR.fullmatch(str(before or "").strip())
+    if str(before or "").strip() and cursor is None:
+        return json.dumps({"error": f"before must be a `next` that cards() returned, not {str(before)[:40]!r}"})
     mine, out = await _mine(), {"cards": []}
     if status != "answered":
         out["cards"] += [{**c, "status": "open"} for c in await pending_cards(channel=mine) if _readable_card(c["kind"])]
     if status != "open":
-        rows, more = await store.card_answers(lo, hi, channel=mine, limit=CARDS_MAX)
+        rows, more = await store.card_answers(lo, hi, channel=mine, limit=CARDS_MAX,
+                                              before=cursor and (int(cursor[1]), int(cursor[2])))
         out["cards"] += [_closed(a, mine) for a in rows if _readable_card(a["kind"])]
-        if more:                                         # newest first, so the OLDEST were cut: the oldest listed, to the ms
-            at = rows[-1]["at"]
-            out["next"] = datetime.fromtimestamp(at // 1000).strftime("%Y-%m-%dT%H:%M:%S") + f".{at % 1000:03d}"  # noqa: DTZ006
+        if more:                                         # newest first, so the OLDEST were cut
+            out["next"] = f"{rows[-1]['at']}-{rows[-1]['seq']}"
     return json.dumps(out)
 
 
@@ -1952,9 +1957,9 @@ def build_server():
         "newest first, each with `answer`: yes | no | not_same | failed, and `when`), or `all`. `raised_by` = the "
         "author that proposed it, `who` = the principal whose write raised it. An agent token sees only the cards "
         "its own writes raised; every caller sees only the kinds it may read. `next`: older answers were cut: ask "
-        "again with until=`next` (the oldest answer listed comes again)."))
-    async def cards_tool(status: str = "open", since: str = "", until: str = "") -> str:
-        return await cards(status, since, until)
+        "again with before=`next` (the same since and until)."))
+    async def cards_tool(status: str = "open", since: str = "", until: str = "", before: str = "") -> str:
+        return await cards(status, since, until, before)
 
     @tool(name="card", description=(
         "One card by `card_id`: an open card as pending() shows it, or an answered card with its `answer`, "

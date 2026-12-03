@@ -1,0 +1,167 @@
+// @vitest-environment jsdom
+// Home with the engine's tools mocked: the card flow, your lane on the timeline, and the Done tick.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Card, type Commitment, api } from "../api";
+import { Home } from "../pages/Home";
+import { Toasts } from "../parts";
+import { isoLocal } from "../time";
+import { type Item, axis, buildLanes, chips } from "./model";
+
+vi.mock("../api", async (real) => ({
+  ...(await real<typeof import("../api")>()),
+  api: {
+    pending: vi.fn(), tasks: vi.fn(), changes: vi.fn(), reads: vi.fn(), decide: vi.fn(), completeTask: vi.fn(),
+    context: vi.fn(), whoIs: vi.fn(),
+  },
+}));
+const mock = vi.mocked(api);
+
+const NOW = Date.now();
+const card = (id: string, name: string): Card => ({
+  card_id: id, question: `${name}, a designer`, kind: `people.${name}`, title: "New person", subject: name,
+  at: isoLocal(NOW - 3_600_000), who: "writer",
+  show: { question: `Add ${name}?`, yes: "Yes, add", no: "No", done: [`Added ${name}`, `Did not add ${name}`] },
+});
+const task = (id: string, text: string): Commitment => ({
+  id, text, lane: "today", deadline: isoLocal(NOW).slice(0, 10), project: null, owner: null,
+  slot: { start: isoLocal(NOW + 3_600_000), minutes: 30 },
+});
+
+function renderHome() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter><Home /><Toasts /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  mock.changes.mockResolvedValue({ since: isoLocal(NOW), changes: [] });
+  mock.tasks.mockResolvedValue({ tasks: [], open_questions: 0 });
+  mock.pending.mockResolvedValue([]);
+  mock.reads.mockResolvedValue({ since: isoLocal(NOW), agents: [] });
+});
+const EMPTY = { answers: {}, ticks: {}, gone: {} };
+afterEach(cleanup);
+
+describe("Needs you", () => {
+  it("answers the front card and shows the next one in the same slot", async () => {
+    mock.pending.mockResolvedValueOnce([card("c1", "nina"), card("c2", "omar")]).mockResolvedValue([card("c2", "omar")]);
+    mock.decide.mockResolvedValue({ outcome: "applied" });
+    renderHome();
+    const slot = (await screen.findByText("Add nina?")).closest(".nslot") as HTMLElement;
+    expect(slot).not.toBeNull();
+    fireEvent.click(within(slot).getByRole("button", { name: "Yes, add" }));
+    expect(mock.decide).toHaveBeenCalledWith("c1", true);
+    // the next card shows in the same cell; the answered one stays in it, hidden, so the height holds
+    expect((await within(slot).findByText("Add omar?")).closest(".nslot")).toBe(slot);
+    expect(slot.querySelector('[data-card="c1"]')!.className).toContain("off");
+    expect(slot.querySelector('[data-card="c2"]')!.className).not.toContain("off");
+    expect(await screen.findByRole("button", { name: /You answered · 1/ })).toBeTruthy();
+  });
+
+  it("answers one card for a double click", async () => {
+    mock.pending.mockResolvedValueOnce([card("c1", "nina"), card("c2", "omar")]).mockResolvedValue([card("c2", "omar")]);
+    mock.decide.mockResolvedValue({ outcome: "applied" });
+    renderHome();
+    const yes = () => screen.getAllByRole("button", { name: "Yes, add" }).find((b) => !b.closest(".off"))!;
+    await screen.findByText("Add nina?");
+    fireEvent.click(yes(), { detail: 1 });
+    await screen.findByRole("button", { name: /You answered · 1/ });
+    fireEvent.click(yes(), { detail: 2 });   // the second click of the double click lands on the next card
+    fireEvent.click(yes(), { detail: 1 });   // and so does one within 400 ms of it
+    expect(mock.decide).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers one card for a held Y key", async () => {
+    mock.pending.mockResolvedValueOnce([card("c1", "nina"), card("c2", "omar")]).mockResolvedValue([card("c2", "omar")]);
+    mock.decide.mockResolvedValue({ outcome: "applied" });
+    renderHome();
+    const front = async () => (await screen.findAllByRole("button", { name: "Yes, add" })).find((b) => !b.closest(".off"))!.closest(".nc")!;
+    fireEvent.keyDown(await front(), { key: "y", repeat: true });   // a repeat alone answers nothing
+    expect(mock.decide).not.toHaveBeenCalled();
+    fireEvent.keyDown(await front(), { key: "y" });
+    await screen.findByRole("button", { name: /You answered · 1/ });
+    for (let i = 0; i < 5; i++) fireEvent.keyDown(await front(), { key: "y", repeat: true });
+    expect(mock.decide).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not count an answer another client gave first", async () => {
+    mock.pending.mockResolvedValueOnce([card("c1", "nina")]).mockResolvedValue([]);
+    mock.decide.mockResolvedValue({ outcome: "no_such_card" });
+    renderHome();
+    fireEvent.click(await screen.findByRole("button", { name: "Yes, add" }));
+    expect(await screen.findByText(/already answered in another place/)).toBeTruthy();
+    expect(screen.queryByText(/You said yes/)).toBeNull();
+    expect(screen.queryByText(/You answered/)).toBeNull();
+  });
+
+  it("puts the card back when the answer fails", async () => {
+    mock.pending.mockResolvedValue([card("c1", "nina")]);
+    mock.decide.mockRejectedValue(new Error("decide: the engine answered 500"));
+    renderHome();
+    fireEvent.click(await screen.findByRole("button", { name: "No" }));
+    expect(await screen.findByText("Add nina?")).toBeTruthy();
+  });
+});
+
+describe("Since you left", () => {
+  it("always shows your lane, empty or not", async () => {
+    const lanes = buildLanes({ changes: [], cards: [], tasks: [], session: EMPTY, since: NOW - 1e6, now: NOW });
+    expect(lanes.map((l) => l.key)).toEqual(["you"]);
+    const mine = buildLanes({
+      changes: [
+        { entry: "launch", kind: "projects", change: "updated", who: "owner", by: "owner", at: isoLocal(NOW - 6e5) },
+        { entry: "nina", kind: "people", change: "created", who: "writer", by: "agent", at: isoLocal(NOW - 5e5) },
+      ],
+      cards: [], tasks: [], session: EMPTY, since: NOW - 1e6, now: NOW,
+    });
+    expect(mine.map((l) => l.key)).toEqual(["agent:writer", "you"]);
+    expect(mine[1]!.items.map((i) => i.entry)).toEqual(["launch"]);
+    renderHome();
+    expect(await screen.findByText("Nothing from you yet")).toBeTruthy();
+  });
+
+  it("puts an answer on its card's item, not on a chip of its own", () => {
+    const lanes = buildLanes({
+      changes: [
+        { entry: "nina", kind: "people", change: "answered", answer: "yes", who: "owner", by: "owner", at: isoLocal(NOW - 4e5), card_id: "k1" },
+        { entry: "nina", kind: "people", change: "created", who: "writer", by: "agent", at: isoLocal(NOW - 4e5), card_id: "k1" },
+      ],
+      cards: [], tasks: [], session: EMPTY, since: NOW - 1e6, now: NOW,
+    });
+    expect(lanes.map((l) => [l.key, l.items.length])).toEqual([["agent:writer", 1], ["you", 0]]);
+    expect(lanes[0]!.items[0]!.status).toMatch(/^You said yes · \d\d:\d\d$/);
+  });
+
+  it("packs a lane into two rows, then joins what would touch", () => {
+    const ax = axis([NOW - 3e5], NOW - 1e6, NOW, 1000)!;
+    const it = (k: string, m: number): Item => ({
+      key: k, lane: "agent:w", m, zone: "axis", actor: { key: "agent:w", kind: "agent", name: "w" }, label: `entry ${k}`,
+      entry: k, icon: "plus", st: "in", verb: "added", status: "",
+    });
+    const cs = chips([it("a", NOW - 3e5), it("b", NOW - 3e5), it("c", NOW - 3e5)], ax, 1000);
+    expect(cs.map((c) => [c.row, c.items.map((i) => i.key).join("")])).toEqual([[0, "ac"], [1, "b"]]);
+  });
+});
+
+describe("Due", () => {
+  it("marks a commitment done and keeps its row", async () => {
+    mock.tasks.mockResolvedValue({ tasks: [task("t1", "Send the draft")], open_questions: 0 });
+    mock.completeTask.mockResolvedValue({ outcome: "completed" });
+    renderHome();
+    const box = await screen.findByRole("checkbox", { name: "Done: Send the draft" });
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(box);
+    expect(mock.completeTask).toHaveBeenCalledWith("t1");
+    await waitFor(() => expect(box.getAttribute("aria-checked")).toBe("true"));
+    expect(box.isConnected).toBe(true);
+    // your tick lands in your row on the timeline
+    expect(await screen.findByText("marked done")).toBeTruthy();
+  });
+});

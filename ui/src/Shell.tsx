@@ -1,16 +1,18 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { NavLink, Outlet } from "react-router";
+import { NavLink, Outlet, useMatch } from "react-router";
 import { api, logout } from "./api";
+import { Icon, type IconName } from "./parts";
 
-const NAV = [
-  { to: "/", label: "Home" },
-  { to: "/ask", label: "Ask" },
-  { to: "/ledger", label: "Ledger" },
-  { to: "/analytics", label: "Analytics" },
-  { to: "/agents", label: "Agents" },
-  { to: "/settings", label: "Settings" },
+// tab: on a phone, the page sits in the bottom tab bar; the others are icons in the top bar
+const NAV: { to: string; label: string; icon: IconName; tab: boolean }[] = [
+  { to: "/", label: "Home", icon: "home", tab: true },
+  { to: "/ask", label: "Ask", icon: "chat", tab: true },
+  { to: "/ledger", label: "Ledger", icon: "ledger", tab: true },
+  { to: "/analytics", label: "Analytics", icon: "chart", tab: false },
+  { to: "/agents", label: "Agents", icon: "agents", tab: true },
+  { to: "/settings", label: "Settings", icon: "settings", tab: false },
 ];
 
 type Theme = "system" | "light" | "dark";
@@ -27,6 +29,7 @@ export function Shell() {
   // sends an owner with no session to /login.
   const cards = useQuery({ queryKey: ["pending"], queryFn: api.pending });
   const open = cards.data?.length ?? 0;
+  const home = useMatch({ path: "/", end: true });     // Home is wide: its timeline spans the window
   return (
     <div className="app">
       <aside className="side">
@@ -46,9 +49,23 @@ export function Shell() {
             </NavLink>
           ))}
         </nav>
+        <nav className="tops" aria-label="More">
+          {NAV.filter((n) => !n.tab).map(({ to, label, icon }) => (
+            <NavLink key={to} to={to} aria-label={label}><Icon name={icon} /></NavLink>
+          ))}
+        </nav>
         <AccountMenu />
       </aside>
-      <main className="page">
+      <nav className="tabs" aria-label="Pages">
+        {NAV.filter((n) => n.tab).map(({ to, label, icon }) => (
+          <NavLink key={to} to={to} end={to === "/"}>
+            <Icon name={icon} />
+            <span>{label}</span>
+            {to === "/" && open > 0 && <span className="badge" aria-label={`${open} open cards`}>{open}</span>}
+          </NavLink>
+        ))}
+      </nav>
+      <main className={home ? "page wide" : "page"}>
         <Outlet />
       </main>
     </div>

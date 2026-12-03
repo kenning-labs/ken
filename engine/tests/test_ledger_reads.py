@@ -273,3 +273,19 @@ async def test_owner_filters_reach_closed_rows_and_the_prefix_is_exact(tmp_path)
     assert await done("principal:writer") == {"agent job"}
     assert await done("writer") == {"agent job", "person job"}
     assert await done("me") == set()
+
+
+async def test_reads_says_who_read_what_for_the_owner_only(tmp_path):
+    await _setup(tmp_path)
+    await principals.add("coder", ["read", "propose"])
+    coder = principals.Principal("coder", frozenset({"read", "propose"}))
+    await _send(OWNER, "add_task", text="ship the release notes")
+    (task,) = await store.open_tasks()
+    for args in ({"name": "nora quist"}, {"name": "nora quist"}, {"task_id": task.id}):
+        await _as(coder, "who_is" if "name" in args else "get_context", **args)   # each read is logged
+    await _as(coder, "tasks")
+    out = await _as(principals.OWNER, "reads")
+    assert out["agents"] == [{"who": "coder", "reads": 4, "top": {"entry": "nora quist", "count": 2}}]
+    assert out["since"].endswith("T00:00")
+    assert (await _as(coder, "reads"))["outcome"] == "forbidden"         # an agent token: who read what is not its
+    assert json.loads(await mcp_server.reads(since="2999-01-01"))["agents"] == []

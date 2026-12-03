@@ -1,6 +1,10 @@
 """The changes table: one row per committed write, in the write's own transaction. The current state is
 a projection of it; a forget blanks the forgotten record's values; an old database gets its history once."""
 import json
+import os
+import sqlite3
+
+import pytest
 
 from ken import db, mcp_server, principals
 from ken.contracts import Action, ActionKind, Provenance
@@ -105,6 +109,9 @@ async def test_every_write_lands_a_row_and_the_ledger_is_their_projection(tmp_pa
     assert await _projection() == ledger
     (ship,) = [r for (t, _), r in ledger.items() if t == "tasks" and r["text"] == "ship the docs"]
     assert ship["owner"] != "people.nora_quist" and "project" not in ship        # the cascade landed, and so did its rows
+    async with db.get_db() as c:
+        diffs = [r[0] for r in await (await c.execute("SELECT diff FROM changes")).fetchall()]
+    assert not [d for d in diffs if "nora_quist" in d or "docs_site" in d]       # a forgotten key leaves every row
     (omar,) = await _rows("structured", "people.omar_haddad")
     assert (omar["principal"], omar["provenance"], omar["evidence"]) == ("owner", "user_stated", "[]")
     async with db.get_db() as c:
@@ -247,3 +254,184 @@ async def test_an_edit_row_keeps_the_evidence_that_its_diff_has_not(tmp_path):
     assert set(json.loads(done["diff"])) == {"status"}                          # no provenance, no evidence in it
     assert done["provenance"] == "user_instructed" and done["principal"] == "coder"
     assert [e["source"] for e in json.loads(done["evidence"])] == ["mcp:agent:coder"]
+
+
+async def _call(who: tuple[str, str], tool: str, **args) -> dict:
+    """One MCP tool call as `who` (principal, channel), through the tool's rights check."""
+    p = await principals.resolve(who[0])
+    tok, ptok = mcp_server._CALLER.set(who[1]), mcp_server._PRINCIPAL.set(p)
+    try:
+        res = await mcp_server.build_server().call_tool(tool, args)
+    finally:
+        mcp_server._PRINCIPAL.reset(ptok)
+        mcp_server._CALLER.reset(tok)
+    return json.loads(res.content[0].text if getattr(res, "content", None) else str(res))
+
+
+async def test_an_as_of_read_returns_the_value_from_before_a_change(tmp_path, monkeypatch):
+    """The T1 check: a record and a commitment as they were between two changes, on every read that takes as_of."""
+    await _setup(tmp_path)
+    clock = [local_ms("2020-01-01T09:00")]
+    monkeypatch.setattr(store, "now_ms", lambda: clock[0])
+    await _send(OWNER, "remember", kind="project", name="Docs Site", note="The public docs.")
+    await _yes()
+    await _send(OWNER, "add_task", text="ship the docs", project="Docs Site", deadline="2999-01-05")
+    clock[0] = local_ms("2020-01-10T09:00")
+    await _send(OWNER, "remember", kind="project", name="Docs Site", note="The docs and the blog.")
+    await _yes()
+    await _send(OWNER, "reschedule_task", task="ship the docs", deadline="2999-02-01")
+    await _send(OWNER, "add_task", text="write the intro")
+    (tid,) = [t.id for t in await store.open_tasks() if t.text == "ship the docs"]
+
+    then = {"as_of": "2020-01-05"}
+    who = await _call(OWNER, "who_is", name="Docs Site", **then)
+    assert who["note"] == "The public docs." and who["updated"].startswith("2020-01-01")
+    assert [h["what"] for h in who["history"]] == ["created"]
+    assert (await _call(OWNER, "who_is", name="Docs Site"))["note"] == "The docs and the blog."
+    rows = (await _call(OWNER, "tasks", status="all", **then))["tasks"]
+    assert [(r["text"], r["deadline"]) for r in rows] == [("ship the docs", "2999-01-05")]
+    assert len((await _call(OWNER, "tasks"))["tasks"]) == 2
+    assert (await _call(OWNER, "get_context", task_id=tid, **then))["task"]["deadline"] == "2999-01-05"
+    (project,) = (await _call(OWNER, "world", **then))["projects"]
+    assert project["note"] == "The public docs." and project["open"] == 1
+    found = await _call(OWNER, "find", query="docs", **then)
+    assert [b["note"] for b in found["beliefs"]] == ["The public docs."]
+    # before the record existed: nothing
+    assert (await _call(OWNER, "who_is", name="Docs Site", as_of="2019-12-31"))["known"] is False
+    assert (await _call(OWNER, "tasks", as_of="2019-12-31"))["tasks"] == []
+    assert list(tmp_path.glob("*.as-of.db")) == []                             # each copy is removed after its read
+
+
+async def test_as_of_needs_decide_and_never_brings_back_a_forgotten_record(tmp_path, monkeypatch):
+    await _setup(tmp_path)
+    clock = [local_ms("2020-01-01T09:00")]
+    monkeypatch.setattr(store, "now_ms", lambda: clock[0])
+    await _send(OWNER, "remember", kind="person", name="Ruth Lin", note="Ruth runs ops.")
+    await _yes()
+    await _send(OWNER, "remember", kind="project", name="Secret Merger", note="Buy the rival.")
+    await _yes()
+    await _send(OWNER, "add_task", text="draft the memo", project="Secret Merger", owner="Ruth Lin")
+    clock[0] = local_ms("2020-01-10T09:00")
+    for kind, name in (("person", "Ruth Lin"), ("project", "Secret Merger")):
+        await _send(OWNER, "forget", kind=kind, name=name)
+        await _yes()
+    then = {"as_of": "2020-01-05"}
+    assert (await _call(OWNER, "who_is", name="Ruth Lin", **then))["known"] is False
+    assert (await _call(OWNER, "world", **then))["people"] == []
+    assert "runs ops" not in json.dumps(await _call(OWNER, "find", query="Ruth ops", **then))
+    # the commitment holds then what it holds now: no project, its owner's name as given, never the record
+    (now,) = (await _call(OWNER, "tasks"))["tasks"]
+    (was,) = (await _call(OWNER, "tasks", filter="secret merger", **then))["tasks"]
+    assert (was["project"], was["owner"]) == (None, now["owner"]) and "ruth_lin" not in json.dumps(was)
+    for tool, args in (("who_is", {"name": "Ruth Lin"}), ("world", {}), ("tasks", {}), ("find", {"query": "ops"})):
+        assert (await _call(CODER, tool, **args, **then))["outcome"] == "forbidden"     # read only: no past values
+    assert "outcome" not in await _call(CODER, "world")
+
+
+async def test_a_dated_write_happens_at_its_at(tmp_path, monkeypatch):
+    await _setup(tmp_path)
+    clock = [local_ms("2020-01-01T09:00")]
+    monkeypatch.setattr(store, "now_ms", lambda: clock[0])
+    await _send(OWNER, "add_task", text="ship it")
+    clock[0] = local_ms("2020-01-10T09:00")
+    await _send(OWNER, "complete_task", task="ship it", at="2020-01-03T10:00")
+    (task,) = await store.tasks_by_status(("done",))
+    done = local_ms("2020-01-03T10:00")
+    assert (task.completed_at, task.changed_at) == (done, done)
+    row = (await _rows("tasks", task.id))[-1]
+    assert (row["valid_from"], row["at"]) == (done, clock[0])
+    for as_of, status in (("2020-01-03T09:00", "open"), ("2020-01-03T11:00", "done")):
+        (r,) = (await _call(OWNER, "tasks", status="all", as_of=as_of))["tasks"]
+        assert r["status"] == status
+
+
+
+async def test_the_upgrade_takes_a_forgotten_key_out_as_the_forget_left_it(tmp_path, monkeypatch):
+    """Rows from before db.unname: the key goes, but the commitment's later project and owner never replace it."""
+    await _setup(tmp_path)
+    clock = [local_ms("2020-01-01T09:00")]
+    monkeypatch.setattr(store, "now_ms", lambda: clock[0])
+    for kind, name in (("project", "Secret Merger"), ("project", "Open Day"), ("person", "Ruth Lin")):
+        await _send(OWNER, "remember", kind=kind, name=name, note=f"{name} notes.")
+        await _yes()
+    await _send(OWNER, "add_task", text="draft the memo", project="Secret Merger", owner="Ruth Lin")
+    unname = db.unname
+
+    async def blank_only(c, kind: str) -> None:                                  # a forget before db.unname (#66)
+        await c.execute("UPDATE changes SET diff='{}', evidence=NULL WHERE (tbl='structured' AND record=?1) OR (tbl='links' "
+                        "AND (json_extract(record, '$[0]')=?1 OR json_extract(record, '$[2]')=?1))", (kind,))
+    monkeypatch.setattr(db, "unname", blank_only)
+    clock[0] = local_ms("2020-01-10T09:00")
+    for kind, name in (("project", "Secret Merger"), ("person", "Ruth Lin")):
+        await _send(OWNER, "forget", kind=kind, name=name)
+        await _yes()
+    (task,) = await store.open_tasks()
+    given = task.owner                                                           # the name the forget wrote
+    clock[0] = local_ms("2020-01-20T09:00")
+    await store.set_task_project(task.id, "projects.open_day")
+    await _send(OWNER, "assign_task", task="draft the memo", owner="Bob")
+    monkeypatch.setattr(db, "unname", unname)
+    async with db.get_db() as c:
+        await c.execute("DELETE FROM kv WHERE key='changes_unnamed'")
+        await c.commit()
+    await db.init_db()
+    for as_of in ("2020-01-05", "2020-01-15"):
+        (r,) = (await _call(OWNER, "tasks", as_of=as_of))["tasks"]
+        assert (r["project"], r["owner"]) == (None, given), as_of
+    async with db.get_db() as c:
+        diffs = [r[0] for r in await (await c.execute("SELECT diff FROM changes")).fetchall()]
+    assert not [d for d in diffs if "secret_merger" in d or "ruth_lin" in d]
+
+async def test_as_of_keeps_a_not_null_field_that_no_row_knows(tmp_path):
+    """An old save whose changelog starts with `prev` has no older provenance: the field keeps its value."""
+    await _setup(tmp_path)
+    t = local_ms("2020-01-10T10:00")
+    log = [{"at": t, "by": "user_stated", "note": "approved by you", "who": "owner", "prev": "Ruth v1"}]
+    async with db.get_db() as c:
+        await c.execute("INSERT INTO structured (id, kind, subject, content, provenance, changelog, updated_at) "
+                        "VALUES ('people.ruth', 'people.ruth', 'Ruth', 'Ruth v2', 'user_stated', ?, ?)", (json.dumps(log), t))
+        await c.execute("DELETE FROM kv WHERE key='changes_backfilled'")
+        await c.commit()
+    await db.init_db()
+    assert (await _call(OWNER, "who_is", name="Ruth", as_of="2020-01-05"))["note"] == "Ruth v1"
+
+
+async def test_as_of_takes_each_field_from_valid_time_not_from_write_order(tmp_path, monkeypatch):
+    await _setup(tmp_path)
+    clock = [local_ms("2020-01-01T09:00")]
+    monkeypatch.setattr(store, "now_ms", lambda: clock[0])
+    await _send(OWNER, "add_task", text="ship it")
+    (task,) = await store.open_tasks()
+    clock[0] = local_ms("2020-01-10T09:00")
+    await store.adopt_onto_task(task.id, deadline=local_ms("2999-01-05T09:00"))   # leaves changed_at as it was
+    await _send(OWNER, "reschedule_task", task="ship it", deadline="2999-02-01", at="2020-01-05T10:00")
+    for as_of, deadline in (("2020-01-03", None), ("2020-01-07", "2999-02-01"), ("2020-01-11", "2999-02-01")):
+        (r,) = (await _call(OWNER, "tasks", as_of=as_of))["tasks"]
+        assert r["deadline"] == deadline, as_of
+
+
+async def test_a_date_alone_is_its_whole_day_and_an_event_counts_from_when_it_happened(tmp_path, monkeypatch):
+    await _setup(tmp_path)
+    clock = [local_ms("2020-01-05T23:59:59.500")]
+    monkeypatch.setattr(store, "now_ms", lambda: clock[0])
+    await _send(OWNER, "add_task", text="ship it")
+    for as_of, n in (("2020-01-05", 1), ("20200105", 1), ("2020-01-04", 0)):
+        assert len((await _call(OWNER, "tasks", as_of=as_of))["tasks"]) == n, as_of
+    clock[0] = local_ms("2020-01-10T09:00")
+    await _send(OWNER, "log_event", text="met Nora about the docs", when="2020-01-03T10:00")
+    assert [e["what"] for e in (await _call(OWNER, "find", query="Nora", as_of="2020-01-05"))["events"]] == [
+        "met Nora about the docs"]
+
+
+async def test_an_as_of_copy_never_outlives_its_read(tmp_path):
+    await _setup(tmp_path)
+    gone = tmp_path / "x.as-of.db"                         # a read cancelled before the copy was made
+    with pytest.raises(sqlite3.OperationalError):
+        store._rewind(db.db_path(), gone, now_ms())
+    assert not gone.exists()
+    old, fresh = tmp_path / "y.as-of.db", tmp_path / "z.as-of.db"
+    for p in (old, fresh):
+        p.write_text("")
+    os.utime(old, (0, 0))                                  # left by a process that died during its read
+    await db.init_db()
+    assert not old.exists() and fresh.exists()

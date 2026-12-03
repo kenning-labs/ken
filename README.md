@@ -364,6 +364,9 @@ cron or launchd. Nothing waiting means nothing sent. Try it with `ken push --dry
 | `pending`, `decide` | the open cards, and your answer to one |
 | `inbox`, `inbox_chat`, `inbox_apply`, `inbox_close` | what the Dreamer found overnight, and your answer |
 
+`tasks`, `get_context`, `who_is`, `find` and `world` also take `as_of` (a date or a time): the answer
+as Ken held it then. Only a token that may decide can use it, and a forgotten record never comes back.
+
 Every write returns the real outcome and the ids of any cards it raised, so an agent has the facts
 to tell you correctly what was saved.
 

@@ -4,8 +4,14 @@ a derived freshness signal, not a gated belief edit. (AGENTS.md)
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import sqlite3
+import tempfile
+from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
 
 from .. import db as _db
 from ..contracts import (
@@ -67,17 +73,25 @@ async def _row(c, tbl: str, record: str) -> dict | None:
 
 async def _changed(c, tbl: str, record: str, before: dict | None, after: dict | None, *, note: str | None = None) -> None:
     """Append the change row for one ledger row that this transaction wrote: {field: [was, now]} for each field
-    of db.FIELDS that differs, who (WHO), the card (CARD), and the write's provenance and evidence (WHY). An
-    update that changed no field (only a time Ken keeps for itself) writes no row."""
+    of db.FIELDS that differs, who (WHO), the card (CARD), the write's provenance and evidence (WHY), and when
+    it happened (AT, as valid_from). An update that changed no field (only a time Ken keeps for itself) writes
+    no row."""
     b, a = before or {}, after or {}
     diff = {f: [b.get(f), a.get(f)] for f in _db.FIELDS[tbl] if b.get(f) != a.get(f)}
     if before is not None and after is not None and not diff:
         return
     provenance, evidence = _db.WHY.get()
-    await c.execute("INSERT INTO changes (tbl, record, op, diff, principal, card, provenance, evidence, note, at) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
+    at = now_ms()
+    await c.execute("INSERT INTO changes (tbl, record, op, diff, principal, card, provenance, evidence, note, at, "
+                    "valid_from) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                     (tbl, record, "created" if before is None else "deleted" if after is None else "updated",
-                     json.dumps(diff), _db.WHO.get(), _db.CARD.get() or None, provenance, evidence, note, now_ms()))
+                     json.dumps(diff), _db.WHO.get(), _db.CARD.get() or None, provenance, evidence, note, at,
+                     _db.AT.get() or at))
+
+
+def _when() -> int:
+    """When the write being made happened: a dated write's `at` (db.at), else now."""
+    return _db.AT.get() or now_ms()
 
 
 async def _begin(c) -> None:
@@ -154,18 +168,20 @@ async def add_task(text: str, provenance: Provenance,
             if project and row["project"] is None:
                 await c.execute("UPDATE tasks SET project=? WHERE id=?", (project, row["id"]))
             if owner and row["owner"] is None:            # an owner, like a project: adopted, never moved
-                await c.execute("UPDATE tasks SET owner=?, changed_at=? WHERE id=?", (owner, now_ms(), row["id"]))
+                await c.execute("UPDATE tasks SET owner=?, changed_at=? WHERE id=?", (owner, _when(), row["id"]))
+            elif _db.AT.get():                            # a dated add: the commitment was stated then
+                await c.execute("UPDATE tasks SET changed_at=? WHERE id=?", (_db.AT.get(), row["id"]))
             await _changed(c, "tasks", row["id"], dict(row), await _row(c, "tasks", row["id"]))
             if conn is None:
                 await c.commit()
             return row["id"], False
         tid = new_id()
         await c.execute(
-            # changed_at stays NULL: a creation competes with no later edit. A dated add stamps it after.
-            "INSERT INTO tasks (id, text, status, deadline, provenance, evidence, created_at, project, owner) "
-            "VALUES (?,?,'open',?,?,?,?,?,?)",
+            # changed_at stays NULL: a creation competes with no later edit. A dated add: when it was stated.
+            "INSERT INTO tasks (id, text, status, deadline, provenance, evidence, created_at, project, owner, changed_at) "
+            "VALUES (?,?,'open',?,?,?,?,?,?,?)",
             (tid, text, deadline, provenance.value,
-             evidence_dump(evidence or []), now_ms(), project or None, owner or None),
+             evidence_dump(evidence or []), now_ms(), project or None, owner or None, _db.AT.get()),
         )
         await _changed(c, "tasks", tid, None, await _row(c, "tasks", tid))
         if conn is None:
@@ -218,7 +234,7 @@ async def _close_task(task_id: str, status: str, reason: str | None = None) -> b
     async with _db.get_db() as c:
         n = await _update(c, "tasks", task_id,
                           "UPDATE tasks SET status=?, completed_at=?, drop_reason=?, changed_at=? WHERE id=? AND status='open'",
-                          (status, now_ms(), reason, now_ms(), task_id))
+                          (status, _when(), reason, _when(), task_id))
         await c.commit()
         return n > 0
 
@@ -244,7 +260,7 @@ async def reschedule(task_id: str, when_ms: int) -> bool:
         row = await (await c.execute("SELECT text FROM tasks WHERE id=?", (task_id,))).fetchone()
         text = split_deadline(row["text"], datetime.now())[0] if row else ""   # noqa: DTZ005 — only the text is used
         n = await _update(c, "tasks", task_id, "UPDATE tasks SET deadline=?, text=?, changed_at=? WHERE id=? AND status='open'",
-                          (when_ms, text, now_ms(), task_id))
+                          (when_ms, text, _when(), task_id))
         await c.commit()
         return n > 0
 
@@ -287,26 +303,9 @@ async def set_task_owner(task_id: str, owner: str | None) -> bool:
     (None). The one path that MOVES a task between owners. Returns True if a row changed."""
     async with _db.get_db() as c:
         n = await _update(c, "tasks", task_id, "UPDATE tasks SET owner=?, changed_at=? WHERE id=? AND status='open'",
-                          (owner or None, now_ms(), task_id))
+                          (owner or None, _when(), task_id))
         await c.commit()
         return n > 0
-
-
-async def stamp_task(task_id: str, at: int, *, closed: bool = False) -> None:
-    """Set when a task's state last changed to the time the change HAPPENED (a write's `at`),
-    so a later write that happened earlier reads as stale. `closed`: completed_at too, so
-    history shows when the work was done, not when it was reported."""
-    async with _db.get_db() as c:
-        await c.execute(f"UPDATE tasks SET changed_at=?{', completed_at=?' if closed else ''} WHERE id=?",
-                        (at, at, task_id) if closed else (at, task_id))
-        await c.commit()
-
-
-async def stamp_structured(kind: str, at: int) -> None:
-    """The same for a structured record: its updated_at becomes when the note was stated."""
-    async with _db.get_db() as c:
-        await c.execute("UPDATE structured SET updated_at=? WHERE id=?", (at, kind))
-        await c.commit()
 
 
 async def depends_on_path(start: str, target: str) -> bool:
@@ -435,7 +434,8 @@ async def add_event(summary: str, at: int, provenance: Provenance, evidence: lis
     async def _do(c) -> None:
         await c.execute("INSERT INTO events (id, summary, at, provenance, evidence, until) VALUES (?,?,?,?,?,?)",
                         (eid, summary, at, provenance.value, evidence_dump(evidence), until))
-        await _changed(c, "events", eid, None, await _row(c, "events", eid))
+        with _db.at(min(at, now_ms())):                     # it is true from when it happened, not when it was logged
+            await _changed(c, "events", eid, None, await _row(c, "events", eid))
 
     if conn is not None:
         await _do(conn)
@@ -574,7 +574,7 @@ async def upsert_structured(entry: StructuredEntry, *, change_note: str, conn=No
     to apply the write and clear the pending ask together, so a mid-write failure
     cannot lose an approval. When `conn` is given, the caller commits."""
     params = (entry.id, entry.kind, entry.subject, entry.content, evidence_dump(entry.evidence),
-              entry.confidence, entry.provenance.value, now_ms(), entry.url)
+              entry.confidence, entry.provenance.value, _when(), entry.url)
 
     async def _do(c) -> None:
         await _begin(c)
@@ -627,6 +627,82 @@ async def changes_between(lo: int, hi: int) -> list[dict]:
         return [_change(r) for r in await cur.fetchall()]
 
 
+_KEYS = {"links": ("src", "rel", "dst"), "task_deps": ("task", "depends_on")}   # a record's key columns
+
+
+def _rewind(src: Path, dst: Path, at: int) -> None:
+    """Copy the database at `src` into the file `dst` (it must exist), then set there each record that changed
+    after `at` (valid time) as it stood at `at`. It existed if its newest created or deleted row at or before
+    `at` is a creation; with none, if it has no such rows. Each field that a later row changed holds the `now`
+    of its newest row at or before `at`, else the `was` of its first write. Not the order of the writes: a
+    dated write can come after a write that happened later. A NOT NULL field keeps its value when no row
+    knows an older one. Every removal but a dependency's is a forget, and a forget takes the values from the
+    rows (db.unname): a blank creation is a forgotten life, so a forgotten record never comes back."""
+    live, snap = sqlite3.connect(src, timeout=_db._BUSY_TIMEOUT_MS / 1000), sqlite3.connect(dst.absolute().as_uri() + "?mode=rw", uri=True)
+    try:
+        live.backup(snap)
+        snap.execute("PRAGMA journal_mode = DELETE")            # the copy leaves no -wal file behind
+        vf = "COALESCE(valid_from, at)"
+        logs: dict[tuple, list] = {}
+        for r in snap.execute(f"SELECT tbl, record, op, diff, at, {vf}, seq FROM changes WHERE (tbl, record) IN "
+                              f"(SELECT tbl, record FROM changes WHERE {vf} > ?1) ORDER BY {vf}, seq", (at,)):
+            logs.setdefault(r[:2], []).append((r[2], json.loads(r[3] or "{}"), r[4], r[5], r[6]))
+        for (tbl, record), log in logs.items():
+            where = " AND ".join(f"{k}=?" for k in _KEYS.get(tbl, ("id",)))
+            key = json.loads(record) if tbl in _KEYS else [record]
+            deps = tbl == "task_deps"                       # a dependency is all key: its rows never hold values
+            life = [x for x in log if x[0] != "updated"]
+            then = [x for x in life if x[3] <= at]
+            if then:
+                existed = then[-1][0] == "created" and (deps or bool(then[-1][1]))
+            else:
+                existed = not life or (deps and life[0][0] == "deleted")
+            if not existed:
+                snap.execute(f"DELETE FROM {tbl} WHERE {where}", key)
+            elif deps:
+                snap.execute("INSERT OR IGNORE INTO task_deps (task, depends_on, at) VALUES (?,?,?)",
+                             (*key, then[-1][2] if then else log[0][2]))
+            else:
+                later = {f for _, diff, _, v, _ in log if v > at for f in diff if f in _db.FIELDS[tbl]}
+                held: dict = {}
+                for _, diff, _, v, _ in log:                    # (valid_from, seq) order: the newest at or before `at` wins
+                    held.update({f: diff[f][1] for f in later & diff.keys() if v <= at})
+                first = {f: next(d[f][0] for _, d, *_ in sorted(log, key=lambda x: x[4]) if f in d)
+                         for f in later - held.keys()}
+                notnull = {c[1] for c in snap.execute(f"PRAGMA table_info({tbl})") if c[3]}
+                values = {f: x for f, x in (held | first).items() if x is not None or f not in notnull}
+                if values:
+                    snap.execute(f"UPDATE {tbl} SET {', '.join(f'{f}=?' for f in values)} WHERE {where}",
+                                 [*values.values(), *key])
+        snap.execute(f"DELETE FROM changes WHERE {vf} > ?", (at,))
+        # a record's time of its last change: from the rows left
+        snap.execute(f"UPDATE structured SET updated_at=COALESCE((SELECT max({vf}) FROM changes "
+                     "WHERE tbl='structured' AND record=structured.id), updated_at) WHERE updated_at > ?", (at,))
+        snap.commit()
+    finally:
+        live.close()
+        snap.close()
+
+
+@asynccontextmanager
+async def as_of(at: int):
+    """Every read in this block sees the ledger as it was at `at` (ms epoch, valid time): an owner-only copy of
+    the database next to it, rewound through the changes table (_rewind), and removed after the block.
+    ponytail: copies the whole file for each read; copy only the ledger tables if files grow large."""
+    fd, name = tempfile.mkstemp(suffix=".as-of.db", dir=_db.db_path().parent)
+    os.close(fd)
+    path = Path(name)
+    try:
+        await asyncio.to_thread(_rewind, _db.db_path(), path, at)
+        tok = _db.SNAPSHOT.set(path)
+        try:
+            yield
+        finally:
+            _db.SNAPSHOT.reset(tok)
+    finally:
+        path.unlink(missing_ok=True)
+
+
 async def _unown(c, kind: str) -> None:
     """Tasks owned by a record being removed keep its name as given: still that person's,
     never silently the user's, and never taken over by a later record with the same slug."""
@@ -673,9 +749,7 @@ async def _forget(c, kind: str) -> bool:
     if before is not None:
         await c.execute("DELETE FROM structured WHERE id=?", (kind,))
         await _changed(c, "structured", kind, before, None)
-    # a forget forgets: the record's values leave its change rows and its links' rows; who, when and what stay
-    await c.execute("UPDATE changes SET diff='{}', evidence=NULL WHERE (tbl='structured' AND record=?1) OR "
-                    "(tbl='links' AND (json_extract(record, '$[0]')=?1 OR json_extract(record, '$[2]')=?1))", (kind,))
+    await _db.unname(c, kind)                                   # a forget forgets: the values leave the changes table
     return before is not None
 
 

@@ -31,6 +31,7 @@ import contextlib
 import functools
 import hmac
 import importlib.metadata
+import inspect
 import json
 import os
 import re
@@ -39,7 +40,7 @@ import sys
 import time
 from collections import Counter
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from . import __version__, ask, config, db, filters, principals
 from .captures import BATCH
@@ -538,6 +539,40 @@ def _day_start(now: int) -> int:
                                                           microsecond=0).timestamp() * 1000)
 
 
+def _as_of_ms(s: str) -> int:
+    """`as_of` -> ms epoch: a datetime as given; a date alone (2020-01-05 or 20200105) is its last ms, local."""
+    try:
+        day = date.fromisoformat(s)
+    except ValueError:
+        return local_ms(s)
+    return local_ms((day + timedelta(days=1)).isoformat()) - 1
+
+
+def _dated(read):
+    """`read` with an `as_of` too (a local ISO date or datetime; a date alone = the end of that day): its answer
+    from the ledger as it was then (store.as_of), with `now` = then. Only for a caller that may decide: a past
+    state shows the values that later changes replaced, which changes() shows only as `was` to such a caller."""
+    takes_now = "now" in inspect.signature(read).parameters
+
+    @functools.wraps(read)
+    async def dated(*args, as_of: str = "", **kwargs) -> str:
+        s = str(as_of or "").strip()
+        if not s:
+            return await read(*args, **kwargs)
+        if await _viewer() is not None:
+            return json.dumps({"outcome": "forbidden", "text": FORBIDDEN.format("decide") + " for as_of"})
+        try:
+            at = min(_as_of_ms(s), now_ms())
+        except (ValueError, TypeError):
+            return json.dumps({"error": f"as_of must be a local ISO date or datetime, not {s[:40]!r}"})
+        if takes_now:
+            kwargs.setdefault("now", at)
+        async with store.as_of(at):
+            return await read(*args, **kwargs)
+    return dated
+
+
+@_dated
 async def tasks(filter: str = "", now: int | None = None, status: str = "open", since: str = "",
                 owner: str = "") -> str:
     """Open tasks with id, due, age, project, evidence and their deadline lane; plus how many
@@ -689,6 +724,7 @@ def _noun(ns: str) -> str:
     return gate._NOUN.get(ns, ns)
 
 
+@_dated
 async def get_context(task_id: str, now: int | None = None, budget_chars: int = 8000) -> str:
     """Everything that matters for ONE task, and nothing else: the task; the people,
     projects and preferences that relate to it (by name in the text, or by shared evidence),
@@ -808,6 +844,7 @@ def _records_called(everything: list, name: str, kind: str = "") -> list:
     return hits
 
 
+@_dated
 async def who_is(name: str, kind: str = "") -> str:
     """One person or project by name (else an asset, a decision, a preference or a fact of that name),
     with its note, evidence and the recent events that mention it — or 'unknown; find out' with what
@@ -1095,6 +1132,7 @@ WORLD_NOTE = 240                 # a list row carries the gist; who_is(name) has
 WORLD_TASKS = 5                  # task texts per entity; `open` and `late` count them all
 
 
+@_dated
 async def world(now: int | None = None, budget_chars: int = 60_000) -> str:
     """What Ken knows, in one read: every project, person and asset with its links, the user's
     standing preferences, and for each project and person its
@@ -1202,6 +1240,7 @@ FIND_NOTE = ("beliefs and open tasks are the current state; events are dated his
              "when an event and a belief disagree, the belief is current")
 
 
+@_dated
 async def find(query: str) -> str:
     """Search across tasks (open and done), events, people, projects, preferences by WORDS:
     a hit holds at least one of the query's words, ranked by how many it holds; the exact
@@ -1425,6 +1464,9 @@ OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "PATCH /tokens/{name}",
                           "POST /turns", "GET /turns", "GET /turns/{turn_id}", "POST /turns/{turn_id}/stop",
                           "POST /turns/{turn_id}/thumb"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
+_AS_OF = (" `as_of` (a token that may decide): a local ISO date or datetime (a date alone: the end of that day); "
+          "the answer as the ledger stood then, with times relative to then. A forgotten record never comes back. "
+          "Cards are not ledger records: open_questions and questions_for_user are the cards open now.")
 # the web UI's routes (http_app), open to anyone: they hold no data. A GET of a path no route has also
 # gets the UI's files (the router's default); /login takes `http.token` once and sets a session cookie.
 PUBLIC_ROUTES = frozenset({"GET /", "GET /login", "POST /login", "POST /logout"})
@@ -1526,9 +1568,9 @@ def build_server():
         "`since`: a local ISO date; closed rows only from then on "
         "(status=done since=<two weeks ago> = what got done lately). `owner`: only one owner's commitments: an "
         "agent's principal id, a person's name, or 'me' (the user's own). Each row's `owner_type` says who the "
-        "owner is: person | agent (null with owner null: the user)."))
-    async def tasks_tool(filter: str = "", status: str = "open", since: str = "", owner: str = "") -> str:
-        return await tasks(filter, status=status, since=since, owner=owner)
+        "owner is: person | agent (null with owner null: the user)." + _AS_OF))
+    async def tasks_tool(filter: str = "", status: str = "open", since: str = "", owner: str = "", as_of: str = "") -> str:
+        return await tasks(filter, status=status, since=since, owner=owner, as_of=as_of)
 
     @tool(name="changes", description=(
         "What changed in Ken since `since` and up to `until` (local ISO dates or datetimes; default: the start of "
@@ -1570,16 +1612,17 @@ def build_server():
         "Everything that matters for ONE task: the related people, projects and preferences with "
         "the reason and evidence for each; dated events in its window; the last report on it; "
         "questions for you (names Ken cannot place: go find out with your own tools, then tell) "
-        "and questions for the user (open cards: relay them, then decide). Call it before working."))
-    async def get_context_tool(task_id: str) -> str:
-        return await get_context(task_id)
+        "and questions for the user (open cards: relay them, then decide). Call it before working." + _AS_OF))
+    async def get_context_tool(task_id: str, as_of: str = "") -> str:
+        return await get_context(task_id, as_of=as_of)
 
     @tool(name="who_is", description=(
         "One person or project by name (else an asset, decision, preference or fact of that name): note, "
         "evidence, links, recent mentions, history. `kind` (person, project, asset, decision, preference or "
-        "fact) looks in that kind only. Unknown → near matches and what to check; then tell(...) what you found."))
-    async def who_is_tool(name: str, kind: str = "") -> str:
-        return await who_is(name, kind)
+        "fact) looks in that kind only. Unknown → near matches and what to check; then tell(...) what you found."
+        + _AS_OF))
+    async def who_is_tool(name: str, kind: str = "", as_of: str = "") -> str:
+        return await who_is(name, kind, as_of=as_of)
 
     @tool(name="world", description=(
         "The whole map of what Ken knows, as one list: every person, project and asset with its current "
@@ -1587,18 +1630,18 @@ def build_server():
         "commitments (counts: open, late): the commitments on a project, and the commitments that name a person; plus "
         "`preferences` (name, note, affects): the user's standing rules, to respect when you plan, and `decisions` "
         "(name, note = what and why, affects, owner). Each row has `id`, `updated` and `who` / `by` (its last change, "
-        "as in changes()). Read-only. Use who_is(name) for one entity in full."))
-    async def world_tool() -> str:
-        return await world()
+        "as in changes()). Read-only. Use who_is(name) for one entity in full." + _AS_OF))
+    async def world_tool(as_of: str = "") -> str:
+        return await world(as_of=as_of)
 
     @tool(name="find", description=(
         "A word search for something specific in commitments (open and done), events, people, projects, "
         "preferences: a hit holds at least one query word, best matches first. `beliefs` and open "
         "commitments are the CURRENT state; `events` are dated history, newest first — when they disagree, "
         "the belief is current. If it finds nothing, look in tasks() or world() before concluding "
-        "Ken does not know."))
-    async def find_tool(query: str) -> str:
-        return await find(query)
+        "Ken does not know." + _AS_OF))
+    async def find_tool(query: str, as_of: str = "") -> str:
+        return await find(query, as_of=as_of)
 
     @tool(name="add_task", description=(
         "Add a commitment. `deadline` = by when it must be done, a local ISO 8601 date or datetime, ONLY "

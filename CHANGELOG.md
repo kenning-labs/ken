@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Home: when Needs you and Due sit side by side (1100 px and wider), their cards' top edges now align.
+  The Needs you heading has its own row over the left column; Due starts on the next row.
 - Web UI: empty states with Ken's character (a calm face) and next steps from your own ledger, with no
   model call. An empty Ask shows Ken, the box and up to 4 questions in the middle of the page (what is
   overdue, the busiest person and project, what changed today; plain questions on an empty ledger); a

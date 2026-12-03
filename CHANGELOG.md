@@ -9,6 +9,9 @@
   The top bar stays on screen when the page scrolls; Ask's pinned card sits under it. An agent's face
   shows its platform badge on every page (one cached query of the token list). A name with no token
   gets no badge.
+- Security: a call with an Authorization header is judged on that header only. Before, a bad token next to
+  a live web UI session cookie (and the `X-Ken-UI` header) counted as the owner. A proxy that kept the
+  cookie could turn a stranger's junk token into the owner.
 - Ask: a poll no longer shows a turn as failed when the turn ends during the read. The check for a lost
   turn now uses the turns that ran before the read.
 - The Agents, Analytics and Settings screens of the web UI, from the v10 design.

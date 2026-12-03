@@ -3,11 +3,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Card, api, tokens } from "./api";
 import { Analytics, bins } from "./pages/Analytics";
 import { Settings } from "./pages/Settings";
+import { Face } from "./parts";
 import { Shell } from "./Shell";
 import { isoLocal } from "./time";
 
@@ -140,5 +141,20 @@ describe("Shell", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: "Account" }), { key: "Enter" });
     expect((await screen.findAllByRole("menuitem")).map((i) => i.textContent)).toEqual(["Log out"]);
     expect(screen.queryByRole("menuitemradio")).toBeNull();                      // the theme is in Settings only
+  });
+
+  it("badges an agent's face with its platform from one tokens query, and no name without a token", async () => {
+    const faces = (
+      <>
+        <Face actor={{ key: "writer", kind: "agent", name: "writer" }} />
+        <Face actor={{ key: "grok", kind: "agent", name: "grok" }} size={20} />
+        <Face actor={{ key: "nightly", kind: "agent", name: "nightly" }} />
+        <Face actor={{ key: "ken", kind: "ken", name: "Ken" }} />
+      </>
+    );
+    show(<Routes><Route element={<Shell />}><Route index element={faces} /></Route></Routes>);
+    await waitFor(() => expect(document.querySelectorAll("main .fc .rb")).toHaveLength(2));   // writer and grok
+    expect(document.querySelectorAll("main .fc")[2]!.querySelector(".rb")).toBeNull();        // a config agent
+    expect(mtok.list).toHaveBeenCalledTimes(1);
   });
 });

@@ -56,7 +56,7 @@ export interface Reader {
   named?: Record<string, number>;
 }
 
-/** An agent made with a token (GET /tokens, the owner's route): its rights and its tokens. Never a secret. */
+/** What `readersOf` needs of an agent made with a token (a `Principal` of GET /tokens). Never a secret. */
 export interface Agent {
   id: string;
   rights: string[];
@@ -85,12 +85,6 @@ export const ledger = {
   entry: (name: string, kind: string) => callTool<Entry>("who_is", { name, kind }),
   reschedule: (task_id: string, deadline: string) => callTool<Outcome>("reschedule_task", { task_id, deadline, ...mine }),
   assign: (task_id: string, owner: string) => callTool<Outcome>("assign_task", { task_id, owner, ...mine }),
-  // ponytail: its own fetch of the owner's route; use the shared tokens client once api.ts has one
-  agents: async () => {
-    const res = await fetch("/tokens", { credentials: "same-origin", headers: { "x-ken-ui": "1" } });
-    if (!res.ok) throw new Error(`the engine answered ${res.status}`);
-    return ((await res.json()) as { principals: Agent[] }).principals;
-  },
 };
 
 // ── the kinds: the URL segment, the namespace, the words ──

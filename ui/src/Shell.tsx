@@ -1,9 +1,9 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQuery } from "@tanstack/react-query";
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
 import { NavLink, Outlet, useLocation, useMatch } from "react-router";
-import { api, logout } from "./api";
-import { Boundary, Icon, type IconName, KenMark } from "./parts";
+import { api, logout, tokens } from "./api";
+import { Boundary, Icon, type IconName, KenMark, Platforms } from "./parts";
 
 // tab: on a phone, the page sits in the bottom tab bar; the others are icons in the top bar.
 // In the sidebar, Settings sits apart, at the foot.
@@ -39,6 +39,9 @@ export function Shell() {
   const cards = useQuery({ queryKey: ["pending"], queryFn: api.pending });
   const open = cards.data?.length ?? 0;
   const badge = open > 0 && <span className="badge" aria-label={`${open} open cards`}>{open}</span>;
+  // the agents' platforms: the badge on each agent's face, on every page. One query, shared with Agents.
+  const agents = useQuery({ queryKey: ["tokens"], queryFn: tokens.list, staleTime: 60_000 });
+  const platforms = useMemo(() => new Map((agents.data ?? []).map((p) => [p.id, p.platform])), [agents.data]);
   const home = useMatch({ path: "/", end: true });     // Home is wide: its timeline spans the window
   const location = useLocation();   // a page that broke shows its message; another page draws again
   return (
@@ -73,7 +76,9 @@ export function Shell() {
         ))}
       </nav>
       <main className={home ? "page wide" : "page"}>
-        <Boundary key={location.pathname}><Outlet /></Boundary>
+        <Platforms value={platforms}>
+          <Boundary key={location.pathname}><Outlet /></Boundary>
+        </Platforms>
       </main>
     </div>
   );

@@ -1,6 +1,6 @@
 // Shared parts for every screen: icons, faces, the peek panel, toasts and the states of a block.
 import * as Dialog from "@radix-ui/react-dialog";
-import { Component, type CSSProperties, type ReactNode, useRef, useSyncExternalStore } from "react";
+import { Component, type CSSProperties, type ReactNode, createContext, useContext, useRef, useSyncExternalStore } from "react";
 import { faceUri, hash, useFacesReady } from "./faces";
 
 // ── icons: 16 px, one stroke ──
@@ -88,13 +88,18 @@ const SEALS: [ReactNode, number][] = [
   [<polygon points={poly(32, 18.6, 0, 16.4)} />, -10],
 ];
 
+/** Each agent's platform, by name, from the tokens list (the Shell's one query). A name with no token is not in it. */
+export const Platforms = createContext<ReadonlyMap<string, string | null>>(new Map());
+
+/** `platform`: the badge; leave it out to take the agent's platform from `Platforms`, null for no badge. */
 export function Face({ actor, size = 24, platform, off = false }: { actor: Actor; size?: number; platform?: string | null; off?: boolean }) {
   useFacesReady();
+  const known = useContext(Platforms);
   const letter = actor.name.charAt(0).toUpperCase() || "?";
   if (actor.kind === "agent") {
     const uri = faceUri("agent", actor.name);
     const [shape, tilt] = SEALS[hash(actor.name) % SEALS.length]!;
-    const badge = platformIcon(platform);
+    const badge = platformIcon(platform === undefined ? known.get(actor.name) : platform);
     return (
       <span className={`fc ag${off ? " zz" : ""}`} style={{ "--s": `${size}px` } as CSSProperties} aria-hidden="true">
         <span className="fi">

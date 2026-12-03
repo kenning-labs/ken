@@ -514,8 +514,8 @@ async def card_answers(lo: int, hi: int, *, channel: str | None = None, limit: i
     `limit=None`: every answer in the window (changes() counts them all). `card`: that card's answer only."""
     sql = ("SELECT ref, reason, at FROM audit WHERE kind='card_outcome' AND at BETWEEN ? AND ?"
            + (" AND json_valid(reason) AND json_extract(reason, '$.channel') = ?" if channel is not None else "")
-           + (" AND ref = ?" if card else "") + " ORDER BY at DESC, rowid DESC")
-    args = (lo, hi) + ((channel,) if channel is not None else ()) + ((card,) if card else ())
+           + (" AND ref = ?" if card is not None else "") + " ORDER BY at DESC, rowid DESC")
+    args = (lo, hi) + ((channel,) if channel is not None else ()) + ((card,) if card is not None else ())
     out, seen, more = [], set(), False
     async with _db.get_db() as c:
         cur = await c.execute(sql, args)
@@ -532,7 +532,7 @@ async def card_answers(lo: int, hi: int, *, channel: str | None = None, limit: i
             seen.add(r["ref"])
             out.append({"card_id": r["ref"], "kind": d.get("kind", ""), "ask_type": d.get("ask_type", ""),
                         "outcome": d.get("outcome", ""), "channel": d.get("channel", ""), "at": r["at"],
-                        **{k: d[k] for k in ("kept", "dropped", "held", "decided_by", "origin") if k in d}})
+                        **{k: d[k] for k in ("kept", "dropped", "held", "decided_by", "origin", "author", "title") if k in d}})
     return out, more
 
 
@@ -625,8 +625,8 @@ async def changes_between(lo: int, hi: int, *, card: str | None = None) -> list[
             "LEFT JOIN tasks t ON t.id = CASE ch.tbl WHEN 'tasks' THEN ch.record "
             "WHEN 'task_deps' THEN json_extract(ch.record, '$[0]') END "
             "LEFT JOIN events e ON ch.tbl = 'events' AND e.id = ch.record "
-            f"WHERE ch.at BETWEEN ? AND ?{' AND ch.card = ?' if card else ''} ORDER BY ch.at DESC, ch.seq DESC",
-            (lo, hi, *((card,) if card else ())))
+            f"WHERE ch.at BETWEEN ? AND ?{' AND ch.card = ?' if card is not None else ''} ORDER BY ch.at DESC, ch.seq DESC",
+            (lo, hi, *((card,) if card is not None else ())))
         return [_change(r) for r in await cur.fetchall()]
 
 

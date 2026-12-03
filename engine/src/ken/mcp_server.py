@@ -18,7 +18,9 @@ propose; their writes are world input); `ken token add` makes a caller with its 
 rights (principals.py). Every tool and route needs one right, checked by `principals.allowed()`.
 The same server answers `POST /` (text in, kip's reply out — the iPhone Shortcut) and
 `GET /today`, and for the owner's token only `/tokens` and `/secret-check` (Ken Cloud's Settings
-and chat). The Bearer token is the only gate: set one before you expose it.
+and chat). It also serves the web UI (webui.py): its files to anyone, its data only to the owner,
+through a session cookie from `POST /login`. The Bearer token is the only gate: set one before you
+expose it.
 """
 from __future__ import annotations
 
@@ -30,6 +32,8 @@ import importlib.metadata
 import json
 import os
 import re
+import secrets
+import sys
 import time
 from collections import Counter
 from contextvars import ContextVar
@@ -1212,6 +1216,12 @@ ROUTE_REQUIRES = {"POST /": "propose:any", "GET /today": "read:tasks", "GET /pen
 # the routes only the owner principal may call (http_app's not_owner); every HTTP route is here or above
 OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "DELETE /tokens/{name}", "POST /secret-check"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
+# the web UI's routes (http_app), open to anyone: they hold no data. A GET of a path no route has also
+# gets the UI's files (the router's default); /login takes `http.token` once and sets a session cookie.
+PUBLIC_ROUTES = frozenset({"GET /", "GET /login", "POST /login", "POST /logout"})
+SESSION_COOKIE = "ken_session"
+SESSION_DAYS = 7
+NO_LOGIN = "Set http.token in ~/.ken/config.yaml to use the web UI."
 
 
 _AT = "`at` = when this change HAPPENED (local ISO date or datetime), for a late report; a change older than the commitment's last change is refused as `stale` and nothing changes. Empty = now."
@@ -1620,15 +1630,35 @@ def _limit(cfg: dict, key: str, default: int) -> int:
     return value
 
 
+_LOOPBACK_HOST = re.compile(r"(127\.0\.0\.1|localhost|\[::1\])(:\d+)?")
+
+
+def _foreign(headers: dict) -> str | None:
+    """Why an engine with no token refuses a request, or None. With no token every caller is the owner,
+    so only this machine's own apps may call: not a page on another site (Sec-Fetch-Site: cross-site),
+    and not a Host that is not a loopback name (a DNS-rebinding page)."""
+    if headers.get(b"sec-fetch-site") == b"cross-site":
+        return "a page on another site"
+    if not _LOOPBACK_HOST.fullmatch(headers.get(b"host", b"").decode("latin-1").lower()):
+        return "a host name that is not 127.0.0.1, localhost or [::1]"
+    return None
+
+
 def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | None = None):
     """One ASGI app: the MCP endpoint at /mcp, plus `POST /` (text in, plain reply out),
     `GET /today` and `GET /pending` for clients that speak no MCP. When any token exists (in
     config, or made with `ken token add`), the Bearer check is the gate on every route and the
     transport's Host check is off (a tunnel rewrites the Host header); with none, the SDK keeps
-    its loopback-only Host check. The token that matched sets the caller's principal."""
+    its loopback-only Host check. The token that matched sets the caller's principal.
+    The web UI: GET / and a GET of a path no route has serve its files (webui.py), to anyone;
+    `POST /login` {token} takes `http.token` and sets a session cookie; the gate takes that cookie as
+    the owner only with the `X-Ken-UI: 1` header (a page on another site cannot send it). With no
+    token at all, the gate answers only loopback Host names and no cross-site page."""
     from mcp.server.transport_security import TransportSecuritySettings
-    from starlette.requests import Request
+    from starlette.requests import Request, cookie_parser
     from starlette.responses import JSONResponse, PlainTextResponse
+
+    from . import webui
 
     srv = build_server()
 
@@ -1730,11 +1760,84 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
             return JSONResponse({"error": 'send JSON: {"text": "..."}'}, 400)
         return JSONResponse({"secret": filters.secret(body["text"])})
 
+    # The web UI's login on a self-hosted engine. A tokenless loopback engine needs none: every caller
+    # there is the owner. ponytail: sessions in memory, per process; a restart ends them (log in again).
+    # A table if several processes ever serve one engine.
+    sessions: dict[str, int] = {}               # session id -> when it ends, ms
+
+    def ui_owner(headers: dict) -> bool:
+        """The web UI's own call with a live session: the cookie counts only with the X-Ken-UI header. A
+        page on another site cannot add that header without a CORS preflight, which Ken never answers."""
+        if headers.get(b"x-ken-ui") != b"1":
+            return False
+        sid = cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(SESSION_COOKIE, "")
+        return sessions.get(sid, 0) > real_ms()
+
+    def https(request: Request) -> bool:
+        """The browser's request came over HTTPS. Uvicorn already takes X-Forwarded-Proto (and
+        X-Forwarded-For) from a proxy on 127.0.0.1 or ::1; the header check covers any other server.
+        It can only add Secure to the cookie."""
+        return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+
+    @srv.custom_route("/", methods=["GET"])
+    async def ui_index(_: Request):
+        return webui.serve("")
+
+    @srv.custom_route("/login", methods=["GET", "POST"])
+    async def login(request: Request):
+        """GET: the UI's login page. POST {token} -> 200 and a session cookie, for `http.token` only: the
+        owner's one token (`ken token add` never makes an owner token). With no `http.token`, both answer
+        how to set one."""
+        if not token:
+            return PlainTextResponse(NO_LOGIN, 400) if request.method == "GET" else JSONResponse(
+                {"error": NO_LOGIN}, 400)
+        if request.method == "GET":
+            return webui.serve("login")
+        tok = (await json_body(request) or {}).get("token")
+        if not isinstance(tok, str) or not tok:
+            return JSONResponse({"error": 'send JSON: {"token": "..."}'}, 400)
+        p = _match(f"Bearer {tok}".encode())
+        if p is None or p.id != principals.OWNER_ID:
+            return JSONResponse({"error": "this is not the owner's token"}, 401)
+        now = real_ms()
+        for old in [sid for sid, end in sessions.items() if end <= now]:
+            del sessions[old]
+        sid = secrets.token_urlsafe(32)
+        sessions[sid] = now + SESSION_DAYS * 86_400_000
+        resp = JSONResponse({"ok": True})
+        resp.set_cookie(SESSION_COOKIE, sid, max_age=SESSION_DAYS * 86_400, path="/", secure=https(request),
+                        httponly=True, samesite="strict")
+        return resp
+
+    @srv.custom_route("/logout", methods=["POST"])
+    async def logout(request: Request) -> JSONResponse:
+        sessions.pop(request.cookies.get(SESSION_COOKIE, ""), None)
+        resp = JSONResponse({"ok": True})
+        resp.delete_cookie(SESSION_COOKIE, path="/", secure=https(request), httponly=True, samesite="strict")
+        return resp
+
     gate_on = bool(token) or principals.any_token_sync()
     security = TransportSecuritySettings(enable_dns_rebinding_protection=False) if gate_on else None
     app = srv.streamable_http_app(host=host, stateless_http=True, json_response=True,
                                   transport_security=security)
     accepted = _tokens({"token": token, "agent_tokens": agent_tokens or {}})
+    # the first path segment of each engine route, the path token's `t` and `.well-known` (OAuth clients
+    # probe it): never the UI's, never public
+    engine_paths = frozenset({r.path.split("/")[1] for r in app.routes} | {"t", ".well-known"}) - {"", "login"}
+
+    def ui_get(method: str, path: str) -> bool:
+        """A GET or HEAD the UI's files may answer: the path is under no engine route."""
+        return method in ("GET", "HEAD") and path.split("/")[1] not in engine_paths
+
+    # A request no route matched, after Starlette's own 405 (a route with another method) and 307 (the
+    # path without its trailing slash): the UI's files for a GET, else Starlette's 404.
+    not_found = app.router.default
+
+    async def ui_or_not_found(scope, receive, send):
+        if scope["type"] == "http" and ui_get(scope["method"], scope["path"]):
+            return await webui.serve(scope["path"][1:])(scope, receive, send)
+        await not_found(scope, receive, send)
+    app.router.default = ui_or_not_found
     prefix = f"/t/{token}" if token else None    # a client that cannot send a header (a
                                                  # claude.ai connector) puts the token in the path
 
@@ -1782,22 +1885,37 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         """An ASGI `receive` that hands out the messages `capped` read, then the server's own."""
         return msgs.pop(0) if msgs else await receive()
 
+    def public(method: str, path: str) -> bool:
+        """The web UI's files and its login: open to anyone, as they hold no data."""
+        return ui_get(method, path) or f"{method} {path}" in PUBLIC_ROUTES
+
     async def gated(scope, receive, send):
-        p = principals.OWNER                     # no token anywhere: the loopback-only owner, as before
+        p, anyone = principals.OWNER, False      # no token anywhere: the loopback-only owner, as before
         if scope["type"] == "http" and (accepted or await principals.any_token()):
             path = scope["path"]
             if prefix and path.startswith(prefix + "/") and hmac.compare_digest(path[:len(prefix)], prefix):
                 scope = {**scope, "path": path[len(prefix):], "raw_path": path[len(prefix):].encode()}
             else:
-                header = dict(scope["headers"]).get(b"authorization", b"")
+                headers = dict(scope["headers"])
+                header = headers.get(b"authorization", b"")
                 p = _match(header) or (await principals.by_token(header[7:].decode(errors="replace"))
                                        if header.startswith(b"Bearer ") else None)
+                if p is None and ui_owner(headers):
+                    p = principals.OWNER         # the web UI with a live session
+                if p is None and public(scope["method"], path):
+                    p, anyone = principals.NOBODY, True    # no right at all: only the UI's files and login
                 if p is None:
                     resp = PlainTextResponse("unauthorized: the Bearer token does not match", 401)
                     return await resp(scope, receive, send)
+        elif scope["type"] == "http" and (why := _foreign(dict(scope["headers"]))):
+            resp = PlainTextResponse(f"forbidden: this engine has no token, so it answers only the apps on its "
+                                     f"own machine, not {why}. To reach it from elsewhere, set http.token in "
+                                     "~/.ken/config.yaml.", 403)
+            return await resp(scope, receive, send)
         if scope["type"] == "http":
-            # the owner (every OAuth app, the web app, the chat) is never limited; each other principal is
-            if p.id != principals.OWNER_ID and (wait := wait_for(p.id)):
+            # the owner (every OAuth app, the web app, the chat) is never limited; each other principal is.
+            # An anonymous call reaches only the UI's files and /login.
+            if not anyone and p.id != principals.OWNER_ID and (wait := wait_for(p.id)):
                 resp = PlainTextResponse(f"too many requests: the limit is {rate} HTTP requests a minute "
                                          f"for this token (http.rate_per_minute); retry in {wait}s", 429,
                                          headers={"Retry-After": str(wait)})
@@ -1837,6 +1955,10 @@ def main() -> None:
     if not tokens and host not in ("127.0.0.1", "localhost", "::1"):
         raise SystemExit(f"ken mcp: refusing to bind {host} with no token — anyone who reaches this "
                          "port could act as you. Set http.token in ~/.ken/config.yaml, or `ken token add`.")
+    if cfg.get("token") and len(str(cfg["token"])) < 32:   # typed by hand: the web UI's login takes it
+        print("ken mcp: warning: http.token is shorter than 32 characters, so it is easy to guess. Make a "
+              "new one with: python -c \"import secrets; print(secrets.token_urlsafe(32))\"",
+              file=sys.stderr, flush=True)
     print(f"ken mcp listening on {host}:{port}  (token {'ON' if tokens else 'off'}), "
           f"data in {db.db_path().parent}", flush=True)
     # host "*" = every interface, IPv4 AND IPv6 (uvicorn binds both when given no host; a

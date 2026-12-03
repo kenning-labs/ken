@@ -31,6 +31,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ken"]
+# the built web UI (`npm --prefix ui run build`): git ignores it, the wheel ships it
+artifacts = ["src/ken/web/**"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

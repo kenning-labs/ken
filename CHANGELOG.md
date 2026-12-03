@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- The web UI foundation. `ken-mcp --http` serves a React app (in `ui/`, built with Vite into
+  `engine/src/ken/web/`) at `/`: a sidebar (Home, Ask, Ledger, Analytics, Agents, Settings) and
+  a Home page with the open cards (`pending`) and today's commitments (`tasks`). The other screens
+  are placeholders. The UI calls the MCP tools over `POST /mcp`, as agents do. `GET /` and a GET of
+  a path that no route has get the app's files (hashed assets cached for a year, `index.html` never
+  cached) or `index.html`; a missing file, a path under an engine route and `/.well-known/` answer
+  404 as before. The 405 and the trailing-slash 307 answers do not change. The wheel ships the
+  build; a checkout with no build answers 503 with the build command. Node is only for a change to
+  the UI.
+- Owner login for the web UI. `POST /login` `{token}` takes `http.token` only and sets a session
+  cookie (`ken_session`: HttpOnly, SameSite=Strict, Secure on HTTPS, 7 days). Sessions live in
+  memory and end on restart. `POST /logout` ends the session. The gate takes the cookie as the
+  owner only when the request also has the header `X-Ken-UI: 1`, so a page on another site cannot
+  use it. The UI's files and `/login` need no token, as they hold no data. With no `http.token`,
+  `/login` answers "Set http.token in ~/.ken/config.yaml to use the web UI." A tokenless loopback
+  engine needs no login, as before.
+- `ken-mcp --http` warns at start when `http.token` is shorter than 32 characters, and gives the
+  command for a long one: `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+- A tokenless engine answers only its own machine. It refuses (403) a request with
+  `Sec-Fetch-Site: cross-site` (a page on another site) and a Host that is not 127.0.0.1,
+  localhost or [::1] (a DNS-rebinding page). An engine with a token does not change: a tunnel or
+  a gateway sends other Host values.
 - Reads for the ledger screens. New read tool `changes(since)` (right `read:any`): what changed since
   `since` (default: the start of today, local), newest first. Each row has `entry`, `kind`, `change`
   (created, updated, done, dropped, rescheduled, assigned, linked, unlinked, forgotten, answered),

@@ -63,9 +63,11 @@ async def test_every_tool_and_route_names_one_known_right(tmp_path, monkeypatch)
     monkeypatch.setattr(mcp_server, "build_server", lambda: built.append(real()) or built[-1])
     mcp_server.http_app("owner-secret")
     routes = {f"{m} {r.path}" for r in built[0]._custom_starlette_routes for m in r.methods - {"HEAD"}}
-    # every plain-HTTP route needs one right, or is the owner's alone: a new route in neither fails here
-    assert routes == set(mcp_server.ROUTE_REQUIRES) | mcp_server.OWNER_ROUTES
+    # every plain-HTTP route needs one right, is the owner's alone, or is the web UI's (no data): a new
+    # route in none fails here
+    assert routes == set(mcp_server.ROUTE_REQUIRES) | mcp_server.OWNER_ROUTES | mcp_server.PUBLIC_ROUTES
     assert not set(mcp_server.ROUTE_REQUIRES) & mcp_server.OWNER_ROUTES
+    assert not (set(mcp_server.ROUTE_REQUIRES) | mcp_server.OWNER_ROUTES) & mcp_server.PUBLIC_ROUTES
     for right in set(mcp_server.REQUIRES.values()) | set(mcp_server.ROUTE_REQUIRES.values()):
         assert principals.valid_right(right) or right in ("read:any", "propose:any"), right
 

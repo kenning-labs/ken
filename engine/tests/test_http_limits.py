@@ -30,7 +30,7 @@ async def world(tmp_path, monkeypatch):
 def _client(app) -> httpx.AsyncClient:
     async def bounded(scope, receive, send):          # a request that hangs fails, never stalls the run
         await asyncio.wait_for(app(scope, receive, send), 5)
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=bounded), base_url="http://t")
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=bounded), base_url="http://127.0.0.1:8765")
 
 
 def _app(tmp_path, config: str = ""):

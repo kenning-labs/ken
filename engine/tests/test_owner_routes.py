@@ -120,7 +120,7 @@ async def test_with_no_token_anywhere_no_caller_is_the_owner_of_these_routes(tmp
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
     app = mcp_server.http_app(None)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765") as c:
         r = await c.post("/tokens", headers={"content-type": "text/plain", "origin": "https://evil.example"},
                          content=json.dumps({"name": "evil", "rights": ["read", "as-owner"]}))
         assert r.status_code == 403 and "ken token add" in r.json()["error"]

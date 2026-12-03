@@ -72,14 +72,28 @@ Each committed write to `tasks`, `events`, `structured`, `links` or `task_deps` 
 `changes`, in the same transaction as the write (`store._changed`). A row holds the record (its id;
 a link or a dependency: its key as JSON), `op` (created, updated, deleted), `diff` (`{field: [was,
 now]}`, only the fields that changed, as stored), `principal`, `card`, the write's `provenance` and
-`evidence` (the gate sets them in `db.WHY`), a `note` for a record's save, and `at`. The fields of
+`evidence` (the gate sets them in `db.WHY`), a `note` for a record's save, `at` (when it was
+committed) and `valid_from` (when it became true: a dated write's `at`, else `at`). The fields of
 each table are `db.FIELDS`; the times Ken keeps for itself are not in them, and a write that
 changes none of them leaves no row.
+
+A dated write runs inside `db.at(ms)`: its change rows get that `valid_from`, and the commitment's
+`changed_at` and `completed_at` or the record's `updated_at` get that time, in the same transaction.
 
 The current state is the projection of the table: fold each record's rows in order. A test checks
 this after every kind of write. The table is append-only with one exception: a forget blanks the
 forgotten record's `diff` and `evidence` (and those of its links). Who, when and what stay. A
 record's history starts after its last forget.
+
+**`as_of`.** `tasks`, `get_context`, `who_is`, `find` and `world` take `as_of`: the same read on the
+ledger as it was then, with `now` = then. `store.as_of` copies the database to an owner-only file
+next to it, undoes there each row with a later `valid_from` (newest first: a created row goes, an
+updated row gets its `was` values back, a removed dependency comes back), drops those rows, and
+points `get_db()` at the copy for the read (`db.SNAPSHOT`). The copy is removed after the read.
+`valid_to` is not stored: it is the next row's `valid_from`. A forgotten record never comes back: a
+forget blanks its rows. Only a caller that may decide can use `as_of`, because a past state shows
+the values that later changes replaced (`was` in `changes()`). The cards and Ask turns in the copy
+are today's: they are not ledger records.
 
 A database from before the table gets its rows once, at the first start (`db._backfill_changes`,
 kv `changes_backfilled`): each record's old changelog, the audit rows of commitments, events,

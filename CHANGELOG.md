@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Ledger board: a closed commitment is never overdue. A commitment done in the last 7 days sits in the
+  lane of the day it closed (Today or This week), drawn as done. Each lane counts its open commitments only.
+  A lane shows 8 cards, open ones first, then a "Show N more" button that opens the rest in place.
 - Ledger history: a new `changes` table (Phase 2, step 1). Each committed write to commitments,
   events, records, links and dependencies appends one row in the same transaction: the record, the
   fields that changed (`{field: [was, now]}`), who, the card, the write's provenance and evidence,

@@ -20,6 +20,7 @@ from .util import (
     family_words,
     gone,
     local_ms,
+    name_twin,
     norm,
     now_ms,
     owner_label,
@@ -86,17 +87,9 @@ def _state(t) -> str:
 
 
 def _twin_in(seen: set, ns: str, name: str) -> str | None:
-    """A record already in this batch that IS this one: the same slug, or every token of the
-    shorter name inside the longer ("Lucas" and "Lucas (Tallyhouse)")."""
-    mine = {w for w in slug(name).split("_") if len(w) > 1}
-    for s_ns, s_name in seen:
-        if s_ns != ns:
-            continue
-        theirs = {w for w in slug(s_name).split("_") if len(w) > 1}
-        small, big = (mine, theirs) if len(mine) <= len(theirs) else (theirs, mine)
-        if slug(s_name) == slug(name) or (small and small <= big):
-            return s_name
-    return None
+    """A record already in this batch that IS this one: a name twin (`name_twin`: "Ken" and
+    "ken"; for a person also "Lucas" and "Lucas (Tallyhouse)"; never "Ken" and "Ken GTM")."""
+    return next((s_name for s_ns, s_name in seen if s_ns == ns and name_twin(ns, name, s_name)), None)
 
 
 @dataclass

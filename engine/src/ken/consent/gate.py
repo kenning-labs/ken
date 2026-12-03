@@ -34,6 +34,7 @@ from ..principals import id_of_channel
 from ..util import (
     display_name,
     gone,
+    name_twin,
     new_id,
     norm,
     now_ms,
@@ -380,14 +381,11 @@ def _title_of(entry) -> str:
     return subject if subject not in ("", "you") else entry.kind.split(".", 1)[-1].replace("_", " ")
 
 
-def _tokens(text: str) -> set[str]:
-    return {w for w in slug(text).split("_") if len(w) > 1}      # slug first: "(Tallyhouse)" == "tallyhouse"
-
-
 def _identity_target(proposal, decision, existing: list):
     """The existing person/project this proposal most likely IS (the entry), and why: the
-    judge named it (a cross-id collapse or conflict), or its name is a twin (every token of the shorter name inside the longer: "Lucas" ⊂ "Lucas
-    Tallyhouse", but not "Michael Davis" vs "Michael Novak"). (None, "") when nothing
+    judge named it (a cross-id collapse or conflict), or its name is a twin (`name_twin`:
+    the same words; for a person also "Lucas" inside "Lucas Tallyhouse", but not "Michael
+    Davis" vs "Michael Novak"; a project "Ken GTM" is not "Ken"). (None, "") when nothing
     points at one — including when the proposal's OWN id already exists: that is a plain
     same-kind update, and a user's earlier "not the same" must stick."""
     if not proposal.intent.startswith("structured:"):
@@ -401,15 +399,9 @@ def _identity_target(proposal, decision, existing: list):
     if d.verdict in (_judge.Verdict.COLLAPSE, _judge.Verdict.CONFLICT) \
             and d.target_id and d.target_id != kind and d.target_id in ids:
         return ids[d.target_id], "the judge"
-    mine = _tokens(name)
-    twins = []
-    for e in existing:
-        theirs = _tokens(_title_of(e))
-        small, big = (mine, theirs) if len(mine) <= len(theirs) else (theirs, mine)
-        if small and small <= big:
-            twins.append(e)
+    twins = [(e, why) for e in existing if (why := name_twin(ns, name, _title_of(e)))]
     if len(twins) == 1:                       # two or more twins: let the plain card ask
-        return twins[0], "the same name"
+        return twins[0]
     return None, ""
 
 

@@ -257,19 +257,19 @@ button.pk:hover { text-decoration-color: var(--ink); }
   .cta { min-height: 44px; }
 }
 @media (max-width: 720px) {
-  .app:has(.askp) { grid-template-rows: auto 1fr; }   /* the top bar keeps its height; Ask fills the rest */
   .cthw { margin-inline: -16px; padding-inline: 16px; }
   .dock::before { left: -16px; right: -16px; }
-}
-/* a phone: the box sits above the tab bar; the card pins as one 56 px line; the Ken mark moves into the
-   lead line, so the element gets the full width; a table row stacks */
-@media (max-width: 600px) {
+  /* the box sits above the tab bar */
   .page:has(> .askp) { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
   .dock { bottom: calc(61px + env(safe-area-inset-bottom, 0px)); }
   .aend { scroll-margin-bottom: calc(61px + env(safe-area-inset-bottom, 0px)); }   /* the end stops above the tab bar */
   .dock::before { bottom: -61px; height: 99px; }
   .cbox { bottom: 12px; }
   body:has(.askp):not(:has(.peek)) .toasts { bottom: calc(var(--cbh, 54px) + 85px + env(safe-area-inset-bottom, 0px)); }
+}
+/* a phone: the card pins as one 56 px line; the Ken mark moves into the lead line, so the element gets the
+   full width; a table row stacks */
+@media (max-width: 600px) {
   .mu { max-width: 92%; }
   .cth { display: none; }
   .cthw { padding-block: 8px; margin-top: -8px; }

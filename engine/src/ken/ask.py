@@ -557,10 +557,12 @@ async def start(srv, text, thread="", card_id="") -> tuple[int, dict]:
     return 202, turn
 
 
-def _turn(r) -> dict:
+def _turn(r, alive: set[str]) -> dict:
+    """`alive`: the turns running BEFORE the row was read. A turn can end during the read (its answer saved,
+    then it leaves _RUNNING), so a check after the read would call a fresh "working" row lost."""
     from .mcp_server import _iso
     status, steps, reply = r["status"], json.loads(r["steps"] or "[]"), r["reply"]
-    if status == "working" and r["id"] not in _RUNNING:      # its process ended (a restart) mid-turn
+    if status == "working" and r["id"] not in alive:          # its process ended (a restart) mid-turn
         status, steps, reply = "failed", _settle(steps, lost=True), reply or LOST
     lead, *more = [p.strip() for p in (reply or "").split("\n\n") if p.strip()] or [""]
     load = lambda v: json.loads(v) if v else None
@@ -571,18 +573,20 @@ def _turn(r) -> dict:
 
 
 async def view(turn_id: str) -> dict | None:
+    alive = set(_RUNNING)
     async with db.get_db() as c:
         r = await (await c.execute("SELECT * FROM chat_turns WHERE id=?", (turn_id,))).fetchone()
-    return _turn(r) if r else None
+    return _turn(r, alive) if r else None
 
 
 # ponytail: chat_turns keeps every turn; prune old ones (keep the thumbed: Jev's eval set) when it grows
 async def turns(thread: str, limit: int = 200) -> list[dict]:
     """A thread's newest turns, oldest first."""
+    alive = set(_RUNNING)
     async with db.get_db() as c:
         rows = await (await c.execute("SELECT * FROM chat_turns WHERE thread=? ORDER BY at DESC, rowid DESC LIMIT ?",
                                       (thread, limit))).fetchall()
-    return [_turn(r) for r in reversed(rows)]
+    return [_turn(r, alive) for r in reversed(rows)]
 
 
 async def stop(turn_id: str) -> dict | None:

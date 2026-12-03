@@ -80,8 +80,17 @@ async def _changed(c, tbl: str, record: str, before: dict | None, after: dict | 
                      json.dumps(diff), _db.WHO.get(), _db.CARD.get() or None, provenance, evidence, note, now_ms()))
 
 
+async def _begin(c) -> None:
+    """Take the write lock before a change row's `before` read. Python's sqlite opens a transaction only at
+    the first write, so without this a second writer can change the row between the read and the write,
+    and the change row then claims its field or keeps a wrong `was`."""
+    if not c.in_transaction:
+        await c.execute("BEGIN IMMEDIATE")
+
+
 async def _update(c, tbl: str, record: str, sql: str, args) -> int:
     """Run one UPDATE of the row `record` and append its change row. Returns the rows it changed."""
+    await _begin(c)
     before = await _row(c, tbl, record)
     n = (await c.execute(sql, args)).rowcount
     if n:
@@ -132,6 +141,7 @@ async def add_task(text: str, provenance: Provenance,
     key = norm(text)
 
     async def _do(c) -> tuple[str, bool]:
+        await _begin(c)
         cur = await c.execute("SELECT * FROM tasks WHERE status='open'")
         for row in await cur.fetchall():
             if norm(row["text"]) != key:
@@ -567,6 +577,7 @@ async def upsert_structured(entry: StructuredEntry, *, change_note: str, conn=No
               entry.confidence, entry.provenance.value, now_ms(), entry.url)
 
     async def _do(c) -> None:
+        await _begin(c)
         before = await _row(c, "structured", entry.id)
         await c.execute(_UPSERT_STRUCTURED_SQL, params)
         await _changed(c, "structured", entry.id, before, await _row(c, "structured", entry.id), note=change_note)
@@ -650,6 +661,7 @@ async def _unchat(c, kind: str) -> None:
 
 
 async def _forget(c, kind: str) -> bool:
+    await _begin(c)
     for lk in await (await c.execute("SELECT * FROM links WHERE src=? OR dst=?", (kind, kind))).fetchall():
         await c.execute("DELETE FROM links WHERE src=? AND dst=? AND rel=?", (lk["src"], lk["dst"], lk["rel"]))
         await _changed(c, "links", _key(lk["src"], lk["rel"], lk["dst"]), dict(lk), None)   # links die with the record

@@ -197,3 +197,32 @@ async def test_an_old_database_gets_its_history_once(tmp_path):
     history = json.loads(await mcp_server.who_is("Ruth"))["history"]
     assert [(h["what"], h["who"], h.get("was"), h.get("card_id"), h["detail"]) for h in history] == [
         ("updated", "owner", "Ruth v1", None, "approved by you"), ("created", "coder", None, "c1", "proposed by kip")]
+
+
+async def test_two_writers_on_one_record_each_keep_a_true_was(tmp_path):
+    """Each row's `was` is the value the row before it left, also when writers race on one record."""
+    import asyncio
+
+    from ken.contracts import StructuredEntry
+    await _setup(tmp_path)
+    tid, _ = await store.add_task("ship it", Provenance.USER_STATED)
+
+    async def save(i: int) -> None:
+        await store.upsert_structured(StructuredEntry(id="facts.x", kind="facts.x", subject="", content=f"x {i}",
+                                                      provenance=Provenance.USER_STATED), change_note=str(i))
+
+    async def edit(i: int) -> None:
+        if i % 2:
+            await store.set_slot(tid, 4_000_000_000_000 + i, 30, "user")
+        else:
+            await store.set_task_owner(tid, f"people.p{i}")
+    await asyncio.gather(*(f(i) for i in range(40) for f in (save, edit)))
+    async with db.get_db() as c:
+        rows = await (await c.execute("SELECT tbl, record, diff FROM changes ORDER BY seq")).fetchall()
+    state: dict = {}
+    for r in rows:
+        held = state.setdefault((r["tbl"], r["record"]), {})
+        for f, (was, now) in json.loads(r["diff"]).items():
+            assert held.get(f) == was, (r["record"], f, was, held.get(f))
+            held[f] = now
+    assert await _projection() == await _ledger()

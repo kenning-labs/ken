@@ -18,7 +18,9 @@ propose; their writes are world input); `ken token add` makes a caller with its 
 rights (principals.py). Every tool and route needs one right, checked by `principals.allowed()`.
 The same server answers `POST /` (text in, kip's reply out — the iPhone Shortcut) and
 `GET /today`, and for the owner's token only `/tokens` and `/secret-check` (Ken Cloud's Settings
-and chat). The Bearer token is the only gate: set one before you expose it.
+and chat). It also serves the web UI (webui.py): its files to anyone, its data only to the owner,
+through a session cookie from `POST /login`. The Bearer token is the only gate: set one before you
+expose it.
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ import importlib.metadata
 import json
 import os
 import re
+import secrets
 import time
 from collections import Counter
 from contextvars import ContextVar
@@ -1081,6 +1084,12 @@ ROUTE_REQUIRES = {"POST /": "propose:any", "GET /today": "read:tasks", "GET /pen
 # the routes only the owner principal may call (http_app's not_owner); every HTTP route is here or above
 OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "DELETE /tokens/{name}", "POST /secret-check"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
+# the web UI's routes (http_app), open to anyone: they hold no data. GET of a path under no engine route
+# serves the UI's files; /login takes the owner's token once and sets a session cookie.
+PUBLIC_ROUTES = frozenset({"GET /{path:path}", "POST /login", "POST /logout"})
+SESSION_COOKIE = "ken_session"
+SESSION_DAYS = 7
+LOGIN_PER_MINUTE = 5                    # POST /login attempts from one client IP
 
 
 _AT = "`at` = when this change HAPPENED (local ISO date or datetime), for a late report; a change older than the commitment's last change is refused as `stale` and nothing changes. Empty = now."
@@ -1476,10 +1485,15 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
     `GET /today` and `GET /pending` for clients that speak no MCP. When any token exists (in
     config, or made with `ken token add`), the Bearer check is the gate on every route and the
     transport's Host check is off (a tunnel rewrites the Host header); with none, the SDK keeps
-    its loopback-only Host check. The token that matched sets the caller's principal."""
+    its loopback-only Host check. The token that matched sets the caller's principal.
+    The web UI: GET of any path that is not an engine route serves its files (webui.py), to anyone;
+    `POST /login` {token} takes the owner's token and sets a session cookie; the gate takes that
+    cookie as the owner only with the `X-Ken-UI: 1` header (a page on another site cannot send it)."""
     from mcp.server.transport_security import TransportSecuritySettings
-    from starlette.requests import Request
+    from starlette.requests import Request, cookie_parser
     from starlette.responses import JSONResponse, PlainTextResponse
+
+    from . import webui
 
     srv = build_server()
 
@@ -1581,11 +1595,66 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
             return JSONResponse({"error": 'send JSON: {"text": "..."}'}, 400)
         return JSONResponse({"secret": filters.secret(body["text"])})
 
+    # The web UI's login on a self-hosted engine. A tokenless loopback engine needs none: every caller
+    # there is the owner. ponytail: sessions in memory, per process; a restart ends them (log in again).
+    # A table if several processes ever serve one engine.
+    sessions: dict[str, int] = {}               # session id -> when it ends, ms
+
+    def ui_owner(headers: dict) -> bool:
+        """The web UI's own call with a live session: the cookie counts only with the X-Ken-UI header. A
+        page on another site cannot add that header without a CORS preflight, which Ken never answers."""
+        if headers.get(b"x-ken-ui") != b"1":
+            return False
+        sid = cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(SESSION_COOKIE, "")
+        return sessions.get(sid, 0) > real_ms()
+
+    def https(request: Request) -> bool:
+        return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+
+    @srv.custom_route("/login", methods=["POST"])
+    async def login(request: Request) -> JSONResponse:
+        """{token} -> 200 and a session cookie, for the owner's token only (`http.token`, or a stored token
+        of the owner principal). Each client IP gets LOGIN_PER_MINUTE tries a minute; behind a proxy every
+        client has the proxy's IP, which is stricter, never looser (X-Forwarded-For is not trusted)."""
+        if wait := wait_for(f"login:{request.client.host if request.client else ''}", LOGIN_PER_MINUTE):
+            return JSONResponse({"error": f"too many tries: retry in {wait}s"}, 429, headers={"Retry-After": str(wait)})
+        if not (accepted or await principals.any_token()):
+            return JSONResponse({"error": "no token is set: this engine needs no login"}, 400)
+        tok = (await json_body(request) or {}).get("token")
+        if not isinstance(tok, str) or not tok:
+            return JSONResponse({"error": 'send JSON: {"token": "..."}'}, 400)
+        p = _match(f"Bearer {tok}".encode()) or await principals.by_token(tok)
+        if p is None or p.id != principals.OWNER_ID:
+            return JSONResponse({"error": "this is not the owner's token"}, 401)
+        now = real_ms()
+        for old in [sid for sid, end in sessions.items() if end <= now]:
+            del sessions[old]
+        sid = secrets.token_urlsafe(32)
+        sessions[sid] = now + SESSION_DAYS * 86_400_000
+        resp = JSONResponse({"ok": True})
+        resp.set_cookie(SESSION_COOKIE, sid, max_age=SESSION_DAYS * 86_400, path="/", secure=https(request),
+                        httponly=True, samesite="strict")
+        return resp
+
+    @srv.custom_route("/logout", methods=["POST"])
+    async def logout(request: Request) -> JSONResponse:
+        sessions.pop(request.cookies.get(SESSION_COOKIE, ""), None)
+        resp = JSONResponse({"ok": True})
+        resp.delete_cookie(SESSION_COOKIE, path="/", secure=https(request), httponly=True, samesite="strict")
+        return resp
+
+    # the web UI's files: the last route, so every route above wins
+    @srv.custom_route("/{path:path}", methods=["GET"])
+    async def ui_files(request: Request):
+        return webui.serve(request.path_params["path"], engine_paths)
+
     gate_on = bool(token) or principals.any_token_sync()
     security = TransportSecuritySettings(enable_dns_rebinding_protection=False) if gate_on else None
     app = srv.streamable_http_app(host=host, stateless_http=True, json_response=True,
                                   transport_security=security)
     accepted = _tokens({"token": token, "agent_tokens": agent_tokens or {}})
+    # the first path segment of each engine route (and the path token's `t`): never the UI's, never public
+    engine_paths = frozenset({r.path.split("/")[1] for r in app.routes} | {"t"}) - {"", "login", "{path:path}"}
     prefix = f"/t/{token}" if token else None    # a client that cannot send a header (a
                                                  # claude.ai connector) puts the token in the path
 
@@ -1599,18 +1668,21 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
     max_body, rate = _limit(cfg, "max_body_bytes", 256 * 1024), _limit(cfg, "rate_per_minute", 60)
     # ponytail: in memory, per process, a fixed one-minute window (up to 2x the rate across a window
     # edge). Ken Cloud runs one engine process per user; a shared store if one engine ever runs several.
-    hits: dict[str, list[int]] = {}             # principal id -> [window start ms, HTTP requests in it]
+    hits: dict[str, list[int]] = {}             # principal id or login:<ip> -> [window start ms, requests in it]
 
-    def wait_for(pid: str) -> int:
-        """0 when `pid` may send an HTTP request now (it counts; an MCP tool call is one, a session
-        adds about 3); else the seconds until its window ends."""
+    def wait_for(key: str, limit: int) -> int:
+        """0 when `key` (a principal id, or `login:<ip>`) may send an HTTP request now (it counts; an MCP
+        tool call is one, a session adds about 3); else the seconds until its window ends."""
         now = real_ms()
-        start, n = hits.get(pid, (now, 0))
+        if len(hits) > 10_000:                  # many login IPs: drop the windows that ended
+            for old in [k for k, (s, _) in hits.items() if not 0 <= now - s < 60_000]:
+                del hits[old]
+        start, n = hits.get(key, (now, 0))
         if not 0 <= now - start < 60_000:       # a new window, or the clock jumped
             start, n = now, 0
-        if n >= rate:
+        if n >= limit:
             return -(-(start + 60_000 - now) // 1000)
-        hits[pid] = [start, n + 1]
+        hits[key] = [start, n + 1]
         return 0
 
     async def capped(scope, receive) -> list | None:
@@ -1633,22 +1705,34 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         """An ASGI `receive` that hands out the messages `capped` read, then the server's own."""
         return msgs.pop(0) if msgs else await receive()
 
+    def public(method: str, path: str) -> bool:
+        """The web UI's files and its login: open to anyone, as they hold no data."""
+        if method in ("GET", "HEAD"):
+            return path.split("/")[1] not in engine_paths
+        return f"{method} {path}" in PUBLIC_ROUTES
+
     async def gated(scope, receive, send):
-        p = principals.OWNER                     # no token anywhere: the loopback-only owner, as before
+        p, anyone = principals.OWNER, False      # no token anywhere: the loopback-only owner, as before
         if scope["type"] == "http" and (accepted or await principals.any_token()):
             path = scope["path"]
             if prefix and path.startswith(prefix + "/") and hmac.compare_digest(path[:len(prefix)], prefix):
                 scope = {**scope, "path": path[len(prefix):], "raw_path": path[len(prefix):].encode()}
             else:
-                header = dict(scope["headers"]).get(b"authorization", b"")
+                headers = dict(scope["headers"])
+                header = headers.get(b"authorization", b"")
                 p = _match(header) or (await principals.by_token(header[7:].decode(errors="replace"))
                                        if header.startswith(b"Bearer ") else None)
+                if p is None and ui_owner(headers):
+                    p = principals.OWNER         # the web UI with a live session
+                if p is None and public(scope["method"], path):
+                    p, anyone = principals.NOBODY, True    # no right at all: only the UI's files and login
                 if p is None:
                     resp = PlainTextResponse("unauthorized: the Bearer token does not match", 401)
                     return await resp(scope, receive, send)
         if scope["type"] == "http":
-            # the owner (every OAuth app, the web app, the chat) is never limited; each other principal is
-            if p.id != principals.OWNER_ID and (wait := wait_for(p.id)):
+            # the owner (every OAuth app, the web app, the chat) is never limited; each other principal is.
+            # An anonymous call reaches only the UI's files and /login, which has its own limit.
+            if not anyone and p.id != principals.OWNER_ID and (wait := wait_for(p.id, rate)):
                 resp = PlainTextResponse(f"too many requests: the limit is {rate} HTTP requests a minute "
                                          f"for this token (http.rate_per_minute); retry in {wait}s", 429,
                                          headers={"Retry-After": str(wait)})

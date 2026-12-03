@@ -169,7 +169,11 @@ flowchart LR
   Jev) as one choice question, with the question and the kinds of records found, not the answer.
   Text answers when there is no client, the call fails or takes over 10 s, or the confidence is under
   `ask.JEV_MIN` (0.6). `jev` keeps the pick and its confidence, also when text won. `data` and `sources` carry entity
-  references (`{kind, name}`, a commitment's `{kind, id, name}`) for peeks, never a link.
+  references (`{kind, name}`, a commitment's `{kind, id, name}`) for peeks, never a link. `sources`
+  keeps only the entities that the answer or the element names, not every row a read returned.
+- **Steps.** A step says what it does in plain words (`ask.STEPS`, `ask.WRITES`: "Reading your
+  commitments", "Adding a commitment"), never a tool name. A write's receipt `text` is plain words
+  too; `said` keeps the tool's own words for the model's next turn.
 - **Threads.** `thread` is `chat` or a key the client picks. A card thread (`card_id`) has the key
   `card:<card_id>`; the open card goes to the model as a delimited data block in the first user
   message, never in the system prompt. The owner answers it with the card's own Yes and No. `GET /turns?thread=<key>` reads one thread, oldest first.

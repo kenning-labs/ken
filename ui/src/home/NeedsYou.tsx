@@ -9,7 +9,8 @@ import { Link, useNavigate } from "react-router";
 import { type Card, api } from "../api";
 import { Face, Icon, type IconName, Peek, State } from "../parts";
 import { dayKey, hm, parseLocal, shortDate } from "../time";
-import { type Answer, KEN, askerOf, cardLabel, iconOf } from "./model";
+import { Readers } from "../ledger/shared";
+import { type Answer, KEN, actorOf, askerOf, cardLabel, iconOf } from "./model";
 
 interface Props {
   cards: Card[]; // every card of this visit, in a fixed order: the cell holds them all
@@ -29,6 +30,9 @@ interface Props {
 const SETTLE = 400; // ms after a new card takes the front: a second click or key meant for the old one is dropped
 
 const isUrl = (ref: string) => /^https?:\/\//.test(ref);
+// Ken's own reconciler is "kip" in the data; a person reads Ken (rule 21)
+const kenNotKip = (s: string) => s.replace(/\bkip\b/g, "Ken");
+const byName = (who: string) => (who === "owner" ? "you" : kenNotKip(who));
 const host = (ref: string) => {
   try {
     return new URL(ref).host;
@@ -47,9 +51,9 @@ const when = (at: string, now: number) => {
 
 /** The value in the ledger now that a yes would change: a record write or an identity question.
  *  null: the card adds a new record (a retire or a links card says it in its question). */
-const held = (card: Card) => (/^(identity:|[^:]*$)/.test(card.kind) ? card.current ?? card.existing ?? null : null);
+export const held = (card: Card) => (/^(identity:|[^:]*$)/.test(card.kind) ? card.current ?? card.existing ?? null : null);
 
-function typeIcon(card: Card): IconName {
+export function typeIcon(card: Card): IconName {
   if (held(card) != null) return "pen";
   return iconOf(card.kind);
 }
@@ -330,8 +334,11 @@ function recordOf(card: Card): string | null {
   return card.subject && (ns === "people" || ns === "projects" || ns === "assets") ? card.subject : null;
 }
 
-function Context({ card, now }: { card: Card; now: number }) {
-  const named = recordOf(card);
+/** What Ken holds on a card. `bare`: under a pinned card (Ask's card thread), which already shows Now,
+ *  Proposed and who asked: only the record, who read it, its last changes, and the card's links. */
+export function Context({ card, now, bare }: { card: Card; now: number; bare?: boolean }) {
+  // bare: any record a card is about (a rule, a decision too), since the pinned card shows the rest
+  const named = bare && card.subject && /^[a-z]+\.[^:]+$/.test(card.kind) ? card.subject : recordOf(card);
   const task = useQuery({
     queryKey: ["context", card.task_id], queryFn: () => api.context(card.task_id!), enabled: !!card.task_id,
   });
@@ -339,7 +346,19 @@ function Context({ card, now }: { card: Card; now: number }) {
   const asker = askerOf(card);
   return (
     <>
-      <dl className="pkf">
+      {bare ? (
+        <>
+          {card.note && <p className="note">{card.note}</p>}
+          {!card.note && !named && !card.task_id && !card.items && !readable(card).some((e) => isUrl(e.ref)) && (
+            <p className="note dim">Ken holds nothing more on this card than it shows above.</p>
+          )}
+          {readable(card).some((e) => isUrl(e.ref)) && (
+            <p className="note dim">From {readable(card).filter((e) => isUrl(e.ref)).map((e, i) => (
+              <span key={e.ref}>{i > 0 && ", "}<a className="lnk in" href={e.ref} target="_blank" rel="noreferrer">{e.source || e.ref}</a></span>
+            ))}</p>
+          )}
+        </>
+      ) : <dl className="pkf">
         {held(card) != null && <div className="w"><dt>Now</dt><dd>{held(card)}</dd></div>}
         <div className="w"><dt>Proposed</dt><dd>{card.question}</dd></div>
         {card.note && <div className="w"><dt>Why</dt><dd>{card.note}</dd></div>}
@@ -359,7 +378,7 @@ function Context({ card, now }: { card: Card; now: number }) {
             </dd>
           </div>
         )}
-      </dl>
+      </dl>}
       {card.items && (
         <>
           <h3>Items</h3>
@@ -411,13 +430,17 @@ function Context({ card, now }: { card: Card; now: number }) {
               {who.data.links && who.data.links.length > 0 && (
                 <ul className="pkl">{who.data.links.map((l) => <li key={l.text}><span className="x">{l.text}</span></li>)}</ul>
               )}
+              {bare && (
+                <dl className="pkf"><div className="w"><dt>Read by</dt><dd><Readers name={who.data.name} ns={card.kind.split(".", 1)[0]!} compact /></dd></div></dl>
+              )}
               {who.data.history && who.data.history.length > 0 && (
                 <>
                   <h3>Last changes</h3>
                   <ul className="pkl">
                     {who.data.history.slice(0, 3).map((h, i) => (
                       <li key={i}>
-                        <span className="x"><span>{h.what === "created" ? "Added" : "Changed"}{h.who ? ` by ${h.who === "owner" ? "you" : h.who}` : ""}</span>{h.detail && <small>{h.detail}</small>}</span>
+                        <Face actor={actorOf(h.who === "kip" ? "ken" : h.who, h.by)} size={20} />
+                        <span className="x"><span>{h.what === "created" ? "Added" : "Changed"}{h.who ? ` by ${byName(h.who)}` : ""}</span>{h.detail && <small>{kenNotKip(h.detail)}</small>}</span>
                         {h.when && <time>{when(h.when, now)}</time>}
                       </li>
                     ))}

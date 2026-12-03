@@ -104,7 +104,7 @@ interface RpcReply {
   error?: { message: string };
 }
 
-const UI_HEADER = { "x-ken-ui": "1" };
+export const UI_HEADER = { "x-ken-ui": "1" };
 let lastId = 0;
 
 export async function callTool<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {

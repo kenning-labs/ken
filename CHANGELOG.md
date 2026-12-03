@@ -80,6 +80,21 @@
   Under the timeline, who read Ken since you left (`reads`). A click never changes the page height.
   Faces: DiceBear Thumbs for agents, Notionists for people, bundled from npm (no CDN). The UI's own
   toasts replace `sonner`. On a phone, the pages sit in a bottom tab bar.
+- The Ask screen of the web UI (`/ask`), from the v10 design, on the engine's `/turns` routes. The
+  text box is the main control: a pill at the bottom of a 760 px column that grows to 8 lines, with
+  a round Send that is Stop while a turn works. Enter sends; Shift+Enter adds a line. An empty Ask
+  has the box under the title. A working turn shows the tool steps so far; the UI reads it again
+  less often over time and not while the tab is hidden. A stopped or failed turn says so and has
+  Retry. Each message type that the engine fills has its own element; text is the fallback. Entity
+  names open a peek, never another page. Thumbs show on the last answer, on hover and on focus.
+  `/ask?card=<id>` pins the card on top; its answers call `decide`, not the chat loop.
+  `/ask?about=<key>` opens a new thread with a question about that record in the box and sends
+  nothing; it takes a record key only (`people.mira_okafor`), never free text.
+- Ask answers name less and say it plainly. `sources` keeps only what the answer or its element
+  names. A step and a write receipt use plain words ("Reading your commitments", "Added a
+  commitment"); `said` keeps the tool's words for the model. Stop says "You stopped Ken." A choice
+  option has its kind, and a commitment row its `owner_type`. `who_is` on an unknown name adds
+  `similar_kinds` (each near name's kind).
 - `pending` gives more fields on each card: `who`, the principal whose write raised it (as in
   `changes()`; `ken` is Ken itself), `current`, the value in the ledger that a yes would change
   (null for a new record; for a `retire:` or `links:` card, the record it names), and

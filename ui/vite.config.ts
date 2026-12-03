@@ -4,7 +4,7 @@ import { defineConfig } from "vite";
 
 // `npm run dev` sends the engine's paths to a local `ken-mcp --http`.
 const engine = "http://127.0.0.1:8765";
-const enginePaths = ["/mcp", "/logout", "/today", "/pending", "/tokens", "/secret-check"];
+const enginePaths = ["/mcp", "/logout", "/today", "/pending", "/tokens", "/secret-check", "/turns"];
 
 export default defineConfig({
   plugins: [react()],

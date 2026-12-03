@@ -234,3 +234,16 @@ async def test_two_writers_on_one_record_each_keep_a_true_was(tmp_path):
             assert held.get(f) == was, (r["record"], f, was, held.get(f))
             held[f] = now
     assert await _projection() == await _ledger()
+
+
+async def test_an_edit_row_keeps_the_evidence_that_its_diff_has_not(tmp_path):
+    """The provenance and evidence columns hold what the diff cannot: why a commitment was closed."""
+    await _setup(tmp_path)
+    await _send(OWNER, "add_task", text="ship it")
+    await _send(CODER, "complete_task", task="ship it")                       # the coder's report: a done? card
+    await _yes()
+    (task,) = await store.tasks_by_status(("done",))
+    done = (await _rows("tasks", task.id))[-1]
+    assert set(json.loads(done["diff"])) == {"status"}                          # no provenance, no evidence in it
+    assert done["provenance"] == "user_instructed" and done["principal"] == "coder"
+    assert [e["source"] for e in json.loads(done["evidence"])] == ["mcp:agent:coder"]

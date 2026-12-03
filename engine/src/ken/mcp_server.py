@@ -795,21 +795,30 @@ async def get_context(task_id: str, now: int | None = None, budget_chars: int = 
     return json.dumps(out)
 
 
+def _records_called(everything: list, name: str, kind: str = "") -> list:
+    """The records called `name`: in kind `kind` (a noun or a namespace) only, else a person or a project
+    first, then an asset, a decision, a preference or a fact."""
+    key = slug(name)
+    named = lambda e: e.kind.split(".", 1)[-1] == key or _title(e).lower() == name.strip().lower()
+    want = next((ns for ns, noun in NOUN.items() if str(kind).strip().lower() in (ns, noun)), None) if kind else None
+    if kind:                                                 # an unknown kind holds nothing
+        return [e for e in everything if e.kind.split(".", 1)[0] == want and named(e)] if want else []
+    hits: list = []
+    for group in (("people", "projects"), ("assets",), ("decisions",), ("preferences",), ("facts",)):
+        hits = hits or [e for e in everything if e.kind.split(".", 1)[0] in group and named(e)]
+    return hits
+
+
 async def who_is(name: str, kind: str = "") -> str:
     """One person or project by name (else an asset, a decision, a preference or a fact of that name),
     with its note, evidence and the recent events that mention it — or 'unknown; find out' with what
     to check. `kind` (a noun or a namespace) looks in that kind only."""
-    key = slug(name)
     everything = [e for e in await store.get_structured() if _can_record(e.kind)]
     entities = [e for e in everything if e.kind.split(".", 1)[0] in ("people", "projects")]
-    named = lambda e: e.kind.split(".", 1)[-1] == key or _title(e).lower() == name.strip().lower()
     want = next((ns for ns, noun in NOUN.items() if str(kind).strip().lower() in (ns, noun)), None) if kind else None
     if kind and want is None:
         return json.dumps({"error": f"unknown kind {str(kind)[:40]!r}: use {', '.join(sorted(set(NOUN.values()) - {'note'}))}"})
-    hits = [e for e in everything if e.kind.split(".", 1)[0] == want and named(e)] if want else \
-        [e for e in entities if named(e)]
-    for ns in () if want else ("assets", "decisions", "preferences", "facts"):
-        hits = hits or [e for e in everything if e.kind.split(".", 1)[0] == ns and named(e)]
+    hits = _records_called(everything, name, kind)
     if not hits:
         parts = {w for w in name.lower().split() if len(w) > 2}
         near = {e.subject if e.subject not in ("", "you") else _title(e): _noun(e.kind.split(".", 1)[0])
@@ -849,6 +858,7 @@ async def who_is(name: str, kind: str = "") -> str:
 
 
 CHANGES_MAX = 200                # changes(): the newest rows; `more` says some were cut
+READS_TOP = 10                   # reads(): the entries read most, across every caller
 
 # the audit rows that are ledger changes: the row's kind -> the change it names
 _AUDIT_CHANGES = {"task_added": "created", "completed": "done", "discarded": "dropped",
@@ -908,21 +918,45 @@ def _card_record(kind: str) -> str:
     return _card_about(kind)[0]
 
 
-async def changes(since: str = "", now: int | None = None) -> str:
-    """What changed in the ledger since `since` (default: the start of today, local), newest first: each
-    row's entry, kind, change, who (+ by: owner | agent | ken), when, and the card it went through. Built
-    from the records' changelogs, the audit trail and the card answers. A caller sees only the kinds it
-    may read, and without `decide` only the answers to its own cards."""
+DIFF_CAP = 160                   # changes(): `was` and `now`, the gist of a record before and after
+
+
+def _card_type(a: dict) -> str:
+    """A card's type, as the web UI groups them: commitment (a task or an act on one), conflict (a "same
+    record?" card, or the judge's conflict), change (retire, links) or fact (a new record, an event, a batch).
+    A record card whose yes updated a record becomes a change in changes()."""
+    t = a.get("ask_type") or "belief"
+    return ("commitment" if t in ("task", "act") else "conflict" if t == "identity" or a.get("origin") == "judge-conflict"
+            else "change" if t in ("retire", "links") else "fact")
+
+
+def _task_diff(a: dict) -> dict:
+    """What a task's audit row changed: {field, was?, now}. The row keeps only the new deadline."""
+    if a["kind"] in ("completed", "discarded"):
+        return {"field": "Status", "was": "Open", "now": "Done" if a["kind"] == "completed" else "Dropped"}
+    if a["kind"] == "rescheduled" and (m := re.search(r"(\d{12,})$", a["reason"] or "")):
+        return {"field": "Deadline", "now": _iso(int(m.group(1)))}
+    return {}
+
+
+async def changes(since: str = "", now: int | None = None, until: str = "") -> str:
+    """What changed in the ledger since `since` (default: the start of today, local) and up to `until`
+    (default: now), newest first: each row's entry, kind, change, who (+ by: owner | agent | ken), when,
+    the card it went through, and what it changed: `field`, `was` (for a caller that may decide) and `now`. Built from the records' changelogs, the audit trail and the card answers.
+    A caller sees only the kinds it may read, and without `decide` only the answers to its own cards."""
     now = now or now_ms()
     try:
         lo = local_ms(since) if str(since or "").strip() else _day_start(now)
+        hi = local_ms(until) if str(until or "").strip() else now
     except (ValueError, TypeError):
-        return json.dumps({"error": f"since must be a local ISO date or datetime, not {str(since)[:40]!r}"})
+        return json.dumps({"error": "since and until must be local ISO dates or datetimes, not "
+                                    f"{str(since)[:40]!r} / {str(until)[:40]!r}"})
     rows = []                                                # pid, card: shown at the end, by who may see them
-    for kind, c in await store.changelog_since(lo):
+    for kind, c, after in await store.changelog_since(lo):
+        diff = {"was": _clip(str(c["prev"]), DIFF_CAP)} if "prev" in c else {}
         rows.append({"entry": title_of(kind), "kind": kind.split(".", 1)[0],
                      "change": "updated" if "prev" in c else "created", "at": c["at"], "pid": c.get("who"),
-                     "card": c.get("card")})
+                     "card": c.get("card"), **diff, **({"now": _clip(str(after), DIFF_CAP)} if after else {})})
     for a in await store.audit_since(lo, tuple(_AUDIT_CHANGES)):
         if a["task"] is not None:
             about = {"entry": a["task"], "kind": "tasks", "task_id": a["ref"]}
@@ -933,29 +967,53 @@ async def changes(since: str = "", now: int | None = None) -> str:
         else:
             continue                                         # names nothing Ken still holds
         rows.append({**about, "change": _AUDIT_CHANGES[a["kind"]], "at": a["at"], "pid": a["principal"],
-                     "card": a["card"]})
+                     "card": a["card"], **_task_diff(a)})
     me = await _viewer()
-    answers, cut = await store.card_answers(lo, now, channel=None if me is None else _caller())   # else its own cards
+    # every answer in the window, uncapped: the counts below cover them all (the list is cut at CHANGES_MAX)
+    answers, _ = await store.card_answers(lo, hi, channel=None if me is None else _caller(), limit=None)
     for a in answers:
         ns, entry = _card_about(a["kind"])
         rows.append({"entry": entry, "kind": ns, "change": "answered", "answer": ANSWER_WORDS.get(a["outcome"], a["outcome"]),
-                     "at": a["at"], "pid": a.get("decided_by"), "card": a["card_id"], "mine": True,
+                     "at": a["at"], "pid": a.get("decided_by"), "card": a["card_id"], "mine": True, "type": _card_type(a),
                      **({} if me is not None else {"raised_by": principals.id_of_channel(a["channel"])})})
-    rows = sorted((r for r in rows if _can(r["kind"])), key=lambda r: -r["at"])
+    rows = sorted((r for r in rows if _can(r["kind"]) and r["at"] <= hi), key=lambda r: -r["at"])
     owners = await _as_owner(r["pid"] for r in rows)
+    # a yes that applied a write is that write: counted once, as the write (the answer still counts in `answers`)
+    wrote = {r["card"] for r in rows if r["change"] != "answered" and r.get("card")}
+    once = [r["change"] != "answered" or r["card"] not in wrote for r in rows]
+    types = {r["card"]: r["type"] for r in rows if r["change"] == "answered"}
+    for r in rows:                                           # a record card whose yes updated the record: a change
+        if r["change"] == "updated" and types.get(r.get("card")) == "fact":
+            types[r["card"]] = "change"
 
     def shown(r: dict) -> dict:
         pid, card, mine = r.pop("pid"), r.pop("card", None), r.pop("mine", False)
+        if me is not None:
+            r.pop("was", None)                               # what a record held before: for a caller that may decide
+        if "type" in r:
+            r["type"] = types[card]
         # a card id only for a caller that may see it: one that may decide, or the card's own raiser
         return {**r, **_who(pid, owners, me), "at": _iso(r["at"]),
                 **({"card_id": card} if card and (me is None or mine or pid == me) else {})}
-    out = {"since": _iso(lo), "changes": [shown(r) for r in rows]}
-    out["counts"] = {"by_kind": dict(Counter(r["kind"] for r in out["changes"]))}
+    listed = [shown(r) for r in rows]
+    counted = [r for r, one in zip(listed, once) if one]
+    out = {"since": _iso(lo), "changes": listed}
+    out["counts"] = {"by_kind": dict(Counter(r["kind"] for r in counted)),
+                     "by_hour": dict(Counter(r["at"][:13] for r in counted))}     # "2026-12-01T22": n
     if me is None:                                           # who changed what: for a caller that may decide
-        out["counts"]["by_who"] = dict(Counter(r["who"] or "unknown" for r in out["changes"]))
-    out["changes"] = out["changes"][:CHANGES_MAX]
-    if len(rows) > CHANGES_MAX or cut:
-        out["more"] = True                                   # the counts cover every row listed or cut here
+        out["counts"]["by_who"] = dict(Counter(r["who"] or "unknown" for r in counted))
+        answers: dict = {}                                   # the answers to each caller's cards
+        by_type: dict = {}                                   # and to each type of card
+        for r in listed:
+            if r["change"] == "answered":
+                for key, group in ((r.get("raised_by") or "unknown", answers), (types[r["card_id"]], by_type)):
+                    by = group.setdefault(key, {})
+                    by[r["answer"]] = by.get(r["answer"], 0) + 1
+        out["counts"]["answers"] = answers
+        out["counts"]["answers_by_type"] = by_type
+    out["changes"] = listed[:CHANGES_MAX]
+    if len(rows) > CHANGES_MAX:
+        out["more"] = True                                   # the counts cover every row, listed or cut here
     return json.dumps(out)
 
 
@@ -963,7 +1021,9 @@ async def reads(since: str = "", now: int | None = None) -> str:
     """Who read Ken since `since` (default: the start of today, local), from the read log: each caller
     (never the owner), how many reads, the entry it asked for most (a name or a commitment) with its
     count, and each name it looked up, keyed as Ken keys a record (slug: "Post-Format" -> post_format).
-    Most reads first. For the owner (the tool needs `decide`)."""
+    Most reads first. `entries`: the entries read most across every caller, each with its kind and key (a
+    name, or a commitment's id). An entry counts only for a viewer that may read its kind. For the owner
+    (the tool needs `decide`)."""
     now = now or now_ms()
     try:
         lo = local_ms(since) if str(since or "").strip() else _day_start(now)
@@ -975,27 +1035,51 @@ async def reads(since: str = "", now: int | None = None) -> str:
     n: Counter = Counter()
     asked: dict[str, Counter] = {}
     names: dict[str, Counter] = {}
+    everything = await store.get_structured()
+    found: dict[tuple, tuple] = {}                           # (name or task id, kind asked) -> (kind, key, text)
+
+    async def entry_of(a: dict) -> tuple | None:
+        """(namespace, key, text) of the entry a read asked for: a commitment by id, else a record by name;
+        the namespace is "" for a name Ken does not hold."""
+        if a.get("task_id") or a.get("task"):
+            tid = str(a.get("task_id") or a.get("task"))
+            if (tid, "") not in found:
+                task = await store.task_by_id(tid)
+                found[(tid, "")] = ("tasks", tid, task.text if task else tid)
+            return found[(tid, "")]
+        if a.get("name"):
+            raw = str(a["name"]).strip()
+            k = (raw.lower(), str(a.get("kind") or ""))
+            if k not in found:
+                hit = _records_called(everything, *k)
+                found[k] = (hit[0].kind.split(".", 1)[0], _title(hit[0]), _title(hit[0])) if hit else ("", raw, raw)
+            return found[k]
+        return None
+
     for r in rows:
         n[r["principal"]] += 1
         try:
             a = json.loads(r["args"] or "{}")
         except ValueError:                                   # cut at 500 characters
             continue
-        if entry := a.get("name") or a.get("task_id") or a.get("task"):
-            asked.setdefault(r["principal"], Counter())[str(entry)] += 1
-        if a.get("name"):
-            names.setdefault(r["principal"], Counter())[slug(str(a["name"]))] += 1
+        # an entry counts for a viewer that may read its kind: a record's text, or a commitment's, never leaks
+        # to a caller with `decide` and only some read rights (a name Ken does not hold: plain `read` only)
+        if (e := await entry_of(a)) and _can(e[0]):
+            asked.setdefault(r["principal"], Counter())[e] += 1
+            if a.get("name"):
+                names.setdefault(r["principal"], Counter())[slug(str(a["name"]))] += 1
     out = []
     for pid, count in n.most_common():
         row: dict = {"who": pid, "reads": count}
         if pid in asked:
-            entry, times = asked[pid].most_common(1)[0]
-            task = await store.task_by_id(entry)
-            row["top"] = {"entry": task.text if task else entry, "count": times}
+            (_, _, text), times = asked[pid].most_common(1)[0]
+            row["top"] = {"entry": text, "count": times}
         if pid in names:
             row["named"] = dict(names[pid])
         out.append(row)
-    return json.dumps({"since": _iso(lo), "agents": out})
+    every = sum(asked.values(), Counter())
+    top = [{"entry": text, "kind": ns or None, "key": key, "count": c} for (ns, key, text), c in every.most_common(READS_TOP)]
+    return json.dumps({"since": _iso(lo), "agents": out, "entries": top})
 
 
 WORLD_NOTE = 240                 # a list row carries the gist; who_is(name) has the whole note
@@ -1327,7 +1411,8 @@ REQUIRES = {
 }
 ROUTE_REQUIRES = {"POST /": "propose:any", "GET /today": "read:tasks", "GET /pending": "read:any"}
 # the routes only the owner principal may call (http_app's not_owner); every HTTP route is here or above
-OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "DELETE /tokens/{name}", "POST /secret-check",
+OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "PATCH /tokens/{name}", "DELETE /tokens/{name}",
+                          "POST /secret-check",
                           "POST /turns", "GET /turns", "GET /turns/{turn_id}", "POST /turns/{turn_id}/stop",
                           "POST /turns/{turn_id}/thumb"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
@@ -1437,24 +1522,26 @@ def build_server():
         return await tasks(filter, status=status, since=since, owner=owner)
 
     @tool(name="changes", description=(
-        "What changed in Ken since `since` (a local ISO date or datetime; default: the start of today), "
-        "newest first. Each row: `entry` (its name or text), `kind` (tasks, events, people, projects, assets, "
+        "What changed in Ken since `since` and up to `until` (local ISO dates or datetimes; default: the start of "
+        "today, and now), newest first. Each row: `entry` (its name or text), `kind` (tasks, events, people, projects, assets, "
         "preferences, facts; batch for a set-up batch card), `change` (created | updated | done | dropped | "
         "rescheduled | assigned | linked | unlinked | forgotten | answered), `who` (the principal id; 'ken' for "
         "Ken itself; null for a change from before Ken kept it), `by` (owner | agent | ken; a device that writes "
         "as the owner reads owner), `at`, `card_id` when it went through a card (an answered row also has "
-        "`answer`: yes | no | not_same | failed), and `task_id` for a commitment. `counts`: by_kind and by_who "
-        "over every row; `more`: true when only the newest 200 are listed. You see only the kinds you may read. "
+        "`answer`: yes | no | not_same | failed), and `task_id` for a commitment. `counts` over every row: by_kind, "
+        "by_hour ({\"2026-12-01T22\": n}), by_who, and answers ({raiser: {yes: n, no: n}}: the answers to each "
+        "caller's cards); `more`: true when only the newest 200 are listed. You see only the kinds you may read. "
         "Unless you may decide, you see only the answers to your own cards, `who` only for your own changes "
-        "(null for any other caller, with `by`), no other caller's card ids and no by_who. Read-only."))
-    async def changes_tool(since: str = "") -> str:
-        return await changes(since)
+        "(null for any other caller, with `by`), no other caller's card ids, no by_who and no answers. Read-only."))
+    async def changes_tool(since: str = "", until: str = "") -> str:
+        return await changes(since, until=until)
 
     @tool(name="reads", description=(
         "For the owner (a token that may decide): who read Ken since `since` (a local ISO date or datetime; default: the start of "
         "today). Each row: `who` (a caller's principal id), `reads` (how many reads), `top` {entry, count} (the "
         "name or commitment it asked for most) and `named` {key: count} (each name it looked up, keyed as Ken "
-        "keys a record: lowercase, other characters as _). Most reads first."))
+        "keys a record: lowercase, other characters as _). Most reads first. `entries`: the 10 entries read most, "
+        "across every caller, as {entry, kind, key, count}."))
     async def reads_tool(since: str = "") -> str:
         return await reads(since)
 
@@ -1852,15 +1939,23 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         """Every principal made with `ken token add`, its rights and its tokens' short ids (no secret)."""
         return await not_owner() or JSONResponse({"principals": await principals.listing()})
 
+    def rights_of(body: dict | None) -> list | None:
+        rights = (body or {}).get("rights") or []
+        return rights if body is not None and isinstance(rights, list) and all(isinstance(r, str) for r in rights) else None
+
     @srv.custom_route("/tokens", methods=["POST"])
     async def tokens_add(request: Request) -> JSONResponse:
-        """{name, rights: [...]} -> 201 {name, id, token}: the token is in this answer only (Ken keeps its sha256)."""
+        """{name, rights: [...], platform?, new?} -> 201 {name, id, token}: the token is in this answer only (Ken
+        keeps its sha256). `platform` (where it runs, up to 40 characters) is kept for a new name only. With
+        `"new": true` (the web UI's Plug in), a name that exists is refused (409), never a second token for it."""
         if no := await not_owner():
             return no
         body = await json_body(request)
-        rights = (body or {}).get("rights") or []
-        if body is None or not isinstance(rights, list) or not all(isinstance(r, str) for r in rights):
-            return JSONResponse({"error": 'send JSON: {"name": "...", "rights": ["read:tasks", ...]}'}, 400)
+        rights = rights_of(body)
+        platform = (body or {}).get("platform") or ""
+        if rights is None or not isinstance(platform, str) or len(platform) > 40:
+            return JSONResponse({"error": 'send JSON: {"name": "...", "rights": ["read:tasks", ...], "platform": "...", '
+                                          '"new": true}; platform up to 40 characters'}, 400)
         name = str(body.get("name") or "")
         # one more token for a name keeps its rights: a different set here would change the rights of the
         # tokens it has already (changing rights is not this route's job)
@@ -1870,10 +1965,30 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         if have is not None and rights and sorted(set(rights)) != have["rights"]:
             return JSONResponse({"error": f"'{name}' exists with other rights; revoke it or use a new name"}, 409)
         try:
-            token, tid = await principals.add(name, rights or None)
+            token, tid = await principals.add(name, rights or None, platform.strip(), new=body.get("new") is True)
+        except principals.NameInUse as exc:
+            return JSONResponse({"error": str(exc)}, 409)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, 400)
         return JSONResponse({"name": name, "id": tid, "token": token}, 201)
+
+    @srv.custom_route("/tokens/{name}", methods=["PATCH"])
+    async def tokens_rights(request: Request) -> JSONResponse:
+        """{rights: [...]} -> {name, rights}: new rights for the name and all its tokens, as `ken token add NAME
+        --rights` does. No new token, and no token in the answer."""
+        if no := await not_owner():
+            return no
+        rights = rights_of(body := await json_body(request))
+        if rights is None or set(body) - {"rights"}:
+            return JSONResponse({"error": 'send JSON: {"rights": ["read:tasks", ...]}'}, 400)
+        name = request.path_params["name"]
+        try:
+            ok = await principals.set_rights(name, rights)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, 400)
+        if not ok:
+            return JSONResponse({"error": f"no live name '{name}'"}, 404)
+        return JSONResponse({"name": name, "rights": sorted(set(rights))})
 
     @srv.custom_route("/tokens/{name}", methods=["DELETE"])
     async def tokens_revoke(request: Request) -> JSONResponse:
@@ -2090,6 +2205,7 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
 
     async def gated(scope, receive, send):
         p, anyone = principals.OWNER, False      # no token anywhere: the loopback-only owner, as before
+        stored = ""                              # a stored token that matched: touched once its call works
         if scope["type"] == "http" and (accepted or await principals.any_token()):
             path = scope["path"]
             if prefix and path.startswith(prefix + "/") and hmac.compare_digest(path[:len(prefix)], prefix):
@@ -2097,8 +2213,10 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
             else:
                 headers = dict(scope["headers"])
                 header = headers.get(b"authorization", b"")
-                p = _match(header) or (await principals.by_token(header[7:].decode(errors="replace"))
-                                       if header.startswith(b"Bearer ") else None)
+                p = _match(header)
+                if p is None and header.startswith(b"Bearer "):
+                    p = await principals.by_token(token := header[7:].decode(errors="replace"))
+                    stored = token if p is not None else ""
                 if p is None and ui_owner(headers):
                     p = principals.OWNER         # the web UI with a live session
                 if p is None and public(scope["method"], path):
@@ -2127,6 +2245,13 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
             if msgs[-1]["type"] == "http.disconnect":    # the client left mid-body: no one to answer
                 return
             receive = functools.partial(replay, msgs, receive)
+        if stored:
+            plain = send
+
+            async def send(msg):                 # a stored token is "used" only by a call that worked
+                if msg["type"] == "http.response.start" and msg["status"] < 400:
+                    await principals.touch(stored)
+                await plain(msg)
         tok, ptok, rtok = _CALLER.set(p.channel), _PRINCIPAL.set(p), _READABLE.set(None)
         try:
             await app(scope, receive, send)

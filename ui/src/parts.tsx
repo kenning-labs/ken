@@ -1,7 +1,7 @@
 // Shared parts for every screen: icons, faces, the peek panel, toasts and the states of a block.
 import * as Dialog from "@radix-ui/react-dialog";
 import { Component, type CSSProperties, type ReactNode, useRef, useSyncExternalStore } from "react";
-import { faceUri, useFacesReady } from "./faces";
+import { faceUri, hash, useFacesReady } from "./faces";
 
 // ── icons: 16 px, one stroke ──
 const PATHS = {
@@ -27,6 +27,13 @@ const PATHS = {
   chart: "M3 13.5h10M4.5 11V8M8 11V4.5M11.5 11V6.5",
   agents: "M6 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM2 13c0-2 1.8-3.5 4-3.5S10 11 10 13M11 3.2a2 2 0 0 1 0 3.6M12 9.6c1.2.5 2 1.7 2 3.4",
   settings: "M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6M10 3v3M6 10v3",
+  // the platforms an agent runs on: its face's badge
+  terminal: "M3 4.5 6.5 8 3 11.5M8 12h5",
+  brackets: "M5.5 3.5 2 8l3.5 4.5M10.5 3.5 14 8l-3.5 4.5",
+  clip: "M10.5 5.5 6.2 9.8a1.4 1.4 0 0 0 2 2l4.6-4.6a2.8 2.8 0 0 0-4-4L4.2 7.8a4.2 4.2 0 0 0 6 6l3.3-3.3",
+  search: "M7 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM10.6 10.6 14 14",
+  nodes: "M3.5 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12.5 5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12.5 14a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM5 7.2 11 4M5 8.8l6 3.6",
+  plug: "M6 2.5v3M10 2.5v3M4.5 5.5h7V8a3.5 3.5 0 0 1-7 0zM8 11.5v2",
 };
 export type IconName = keyof typeof PATHS;
 
@@ -57,20 +64,53 @@ export function KenMark() {
   );
 }
 
-// ── faces. Agents and people never look alike: an agent is a Thumbs face on a squircle tile, a person a
-// Notionists face on a round sand disc, Ken itself its mark. ──
+// ── faces. Agents and people never look alike: an agent is a Thumbs face in its seal, a person a Notionists
+// face on a round sand disc, Ken itself its mark. ──
 export type Actor = { key: string; kind: "agent" | "person" | "you" | "ken" | "unknown"; name: string };
 
-export function Face({ actor, size = 24 }: { actor: Actor; size?: number }) {
+/** The platform an agent runs on, as its badge glyph. */
+export function platformIcon(platform: string | null | undefined): IconName | null {
+  const p = (platform ?? "").toLowerCase();
+  return !p ? null : p.includes("claude") ? "terminal" : p.includes("codex") ? "brackets" : p.includes("paperclip") ? "clip"
+    : p.includes("grok") ? "search" : p.includes("n8n") ? "nodes" : "plug";
+}
+
+// v10 sealSvg: each agent's seal (shape and tilt from its name), on a 40×40 grid. The face inside stays upright.
+const poly = (n: number, r: number, rot: number, r2 = r) => Array.from({ length: n }, (_, i) => {
+  const a = (i / n) * Math.PI * 2 + rot, rr = i % 2 ? r2 : r;
+  return `${(20 + rr * Math.cos(a)).toFixed(2)},${(20 + rr * Math.sin(a)).toFixed(2)}`;
+}).join(" ");
+const SEALS: [ReactNode, number][] = [
+  [<rect x="3.5" y="3.5" width="33" height="33" rx="4" />, -6],
+  [<circle cx="20" cy="20" r="17.5" />, 8],
+  [<polygon points={poly(6, 18.6, Math.PI / 6)} />, 0],
+  [<polygon points={poly(32, 18.6, 0, 16.4)} />, -10],
+];
+
+export function Face({ actor, size = 24, platform, off = false }: { actor: Actor; size?: number; platform?: string | null; off?: boolean }) {
   useFacesReady();
-  const uri = actor.kind === "agent" ? faceUri("agent", actor.name)
-    : actor.kind === "person" || actor.kind === "you" ? faceUri("person", actor.key) : null;
-  const cls = actor.kind === "agent" ? "ag" : actor.kind === "ken" ? "jd" : actor.kind === "unknown" ? "un" : "hu";
-  return (
-    <span className={`fc ${cls}`} style={{ "--s": `${size}px` } as CSSProperties} aria-hidden="true">
-      <span className="fi">
-        {uri ? <img src={uri} alt="" /> : actor.kind === "ken" ? <KenMark /> : actor.name.charAt(0).toUpperCase() || "?"}
+  const letter = actor.name.charAt(0).toUpperCase() || "?";
+  if (actor.kind === "agent") {
+    const uri = faceUri("agent", actor.name);
+    const [shape, tilt] = SEALS[hash(actor.name) % SEALS.length]!;
+    const badge = platformIcon(platform);
+    return (
+      <span className={`fc ag${off ? " zz" : ""}`} style={{ "--s": `${size}px` } as CSSProperties} aria-hidden="true">
+        <span className="fi">
+          <svg viewBox="0 0 40 40">
+            <g className="seal-s" transform={`rotate(${tilt} 20 20)`}>{shape}</g>
+            {uri ? <image href={uri} x="7.5" y="8" width="25" height="25" /> : <text className="seal-t" x="20" y="24.5">{letter}</text>}
+          </svg>
+        </span>
+        {badge && <span className="rb"><Icon name={badge} /></span>}
       </span>
+    );
+  }
+  const uri = actor.kind === "person" || actor.kind === "you" ? faceUri("person", actor.key) : null;
+  const cls = actor.kind === "ken" ? "jd" : actor.kind === "unknown" ? "un" : "hu";
+  return (
+    <span className={`fc ${cls}${off ? " zz" : ""}`} style={{ "--s": `${size}px` } as CSSProperties} aria-hidden="true">
+      <span className="fi">{uri ? <img src={uri} alt="" /> : actor.kind === "ken" ? <KenMark /> : letter}</span>
     </span>
   );
 }

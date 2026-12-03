@@ -115,10 +115,10 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
   of a user's agents share one principal, `agents`, and so one budget, until KC2.
 - **Plain HTTP,** for a client with no MCP (a phone Shortcut, a script), with the same tokens:
   `POST /` (text in, Ken's reply out), `GET /today` (the deadline lanes), `GET /pending` (the open
-  cards). The owner's token alone also reaches `GET|POST /tokens`, `DELETE /tokens/<name>` (the
-  callers and their tokens, as `ken token`, with each token's `last_used_at`), `POST /secret-check`
-  (the secret filter, for a chat outside the engine) and `/turns` (Ask, below). They are not MCP
-  tools: every OAuth app acts as the owner.
+  cards). The owner's token alone also reaches `GET|POST /tokens`, `PATCH /tokens/<name>` (new rights),
+  `DELETE /tokens/<name>` (the callers and their tokens, as `ken token`, with each token's `last_used_at`,
+  platform; each change to them leaves an audit row), `POST /secret-check` (the secret filter, for a chat outside the engine) and
+  `/turns` (Ask, below). They are not MCP tools: every OAuth app acts as the owner.
 - **The web UI** (`ui/`, React, built into `ken/web/` and shipped in the wheel): `ken-mcp --http`
   serves its files at `/` and at every GET path that no route has (the router's default), to anyone,
   as they hold no data. The UI calls the MCP tools over `POST /mcp`. With a token set, the owner

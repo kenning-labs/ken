@@ -25,17 +25,45 @@ function load() {
   );
 }
 
+let watching = false;
+/** Dark mode: the theme pinned on <html>, else the device's. The agents' tones follow it. */
+function dark() {
+  const t = document.documentElement.dataset.theme;
+  return t ? t === "dark" : typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
 function subscribe(f: () => void) {
   load();
+  if (!watching) {                         // a theme change redraws every face in its tones
+    watching = true;
+    const all = () => subs.forEach((g) => g());
+    new MutationObserver(all).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    if (typeof matchMedia === "function") matchMedia("(prefers-color-scheme: dark)").addEventListener("change", all);
+  }
   subs.add(f);
   return () => subs.delete(f);
 }
 
-/** True once the styles are loaded; a component that draws faces re-renders then. */
-export const useFacesReady = () => useSyncExternalStore(subscribe, () => lib !== null, () => false);
+// the owner may turn faces off in Settings (saved in this browser): then every face shows its first letter
+const FACES_KEY = "ken-faces";
+let on = typeof localStorage === "undefined" || localStorage.getItem(FACES_KEY) !== "off";
+export const facesOn = () => on;
+export function setFacesOn(next: boolean) {
+  on = next;
+  localStorage.setItem(FACES_KEY, next ? "on" : "off");
+  subs.forEach((f) => f());
+}
 
-// one blue ramp for agents, each its own lightness: [shape, eyes and mouth]
-const TONES = [["13285e", "ffffff"], ["2751b8", "ffffff"], ["4f76d8", "ffffff"], ["7d9beb", "1f1f1c"], ["3a5fc4", "ffffff"]];
+/** "light" or "dark" once the styles are loaded (and faces are on), else "": a component that draws faces
+ *  re-renders when they load and when the theme changes. */
+export const useFacesReady = () => useSyncExternalStore(subscribe, () => (lib && on ? (dark() ? "dark" : "light") : ""), () => "");
+
+// one blue ramp for agents, each its own lightness: [shape, eyes and mouth]. Dark mode lifts the ramp, so no
+// face sinks into the ground (v10 TONE).
+const TONES = {
+  light: [["13285e", "ffffff"], ["2751b8", "ffffff"], ["4f76d8", "ffffff"], ["7d9beb", "1f1f1c"], ["3a5fc4", "ffffff"]],
+  dark: [["c9d5f8", "18191a"], ["86a3ee", "18191a"], ["5f82dc", "ffffff"], ["4468c6", "ffffff"], ["a6baf1", "18191a"]],
+};
 const INK = "#2B2620"; // a person's line art: one warm ink
 
 export function hash(s: string): number {
@@ -46,15 +74,16 @@ export function hash(s: string): number {
 
 /** A face as a data URI, or null while the styles load. */
 export function faceUri(kind: "agent" | "person", seed: string): string | null {
-  if (!lib) return null;
-  const key = `${kind}:${seed}`;
+  if (!lib || !on) return null;
+  const tone = dark() ? "dark" : "light";
+  const key = `${kind}:${seed}:${kind === "agent" ? tone : ""}`;
   let uri = cache.get(key);
   if (uri === undefined) {
     let svg: string;
     if (kind === "agent") {
-      const [shape, eyes] = TONES[hash(seed) % TONES.length]!;
-      svg = lib.createAvatar(lib.thumbs, {
-        seed, shapeColor: [shape!], eyesColor: [eyes!], mouthColor: [eyes!], backgroundColor: ["transparent"], scale: 90,
+      const [shape, eyes] = TONES[tone][hash(seed) % TONES[tone].length]!;
+      svg = lib.createAvatar(lib.thumbs, {     // the face that sits inside its seal (parts.tsx Face)
+        seed, shapeColor: [shape!], eyesColor: [eyes!], mouthColor: [eyes!], backgroundColor: ["transparent"], scale: 100,
       }).toString();
     } else {
       // head and shoulders, no hands, no badge

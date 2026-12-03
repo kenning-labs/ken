@@ -164,7 +164,8 @@ CREATE TABLE IF NOT EXISTS principals (
   id          TEXT PRIMARY KEY,
   rights      TEXT NOT NULL,                   -- json: ["read", "propose", ...]
   created_at  INTEGER NOT NULL,
-  revoked_at  INTEGER
+  revoked_at  INTEGER,
+  platform    TEXT                             -- where it runs ("Claude Code"), set when it is made
 );
 CREATE TABLE IF NOT EXISTS tokens (
   hash        TEXT PRIMARY KEY,                -- sha256 of the token
@@ -396,6 +397,7 @@ async def init_db() -> None:
         await _add_column(conn, "audit", "principal", "TEXT")     # who a write belongs to (WHO); NULL on old rows
         await _add_column(conn, "audit", "card", "TEXT")          # the card it went through (CARD)
         await _add_column(conn, "tokens", "last_used_at", "INTEGER")  # when the token last authenticated
+        await _add_column(conn, "principals", "platform", "TEXT")     # where a caller runs, set when it is made
         # the connector layer is gone (agents fetch through their own tools), and so are the
         # chat-client tables nothing read and the Today panel's `views`; drop them on a DB that
         # still has them. Idempotent.

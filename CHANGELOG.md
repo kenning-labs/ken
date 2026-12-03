@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- The Agents, Analytics and Settings screens of the web UI, from the v10 design.
+  - **Agents**: a card for each agent with a Thumbs face, its platform, status, rights and week.
+    An agent's page shows its changes this week, its rights as switches (one click changes them)
+    and Revoke, after a confirm. **Plug in an agent**: a name, the platform (Claude Code,
+    Paperclip, Grok, Codex, n8n, any MCP or HTTP client), the rights, then the token. The token
+    shows once, at creation; Copy stays off until it exists. The setup text holds the token, and
+    the page shows the agent's first call.
+  - **Analytics**: ledger activity only, on one page: changes by hour or day (a bar shows its
+    changes), reads and writes by agent, cards answered by who asked, changes by kind, most read.
+  - **Settings**: faces or initials, and the theme (system, light, dark), saved in the browser.
+- `PATCH /tokens/<name>` changes an agent's rights (`{"rights": [...]}`), owner only, with the same
+  checks as `POST /tokens`. It never answers with a token. `POST /tokens` takes an optional
+  `platform` (40 characters) and `"new": true`: then a name in use gives 409, never a second token.
+  `GET /tokens` gives `platform`, `created_at` and `revoked_at`. A new token, a change of rights and
+  a revoke each write an audit row (`token_added`, `rights`, `token_revoked`), by the owner.
+- A token's `last_used_at` is stamped only by a call that worked: a refused call (403, 429) leaves it.
+- `changes` takes `until` and gives `counts.by_hour`, and to a caller with `decide`, `counts.answers`
+  (yes and no by who asked) and `counts.answers_by_type` (fact, change, commitment, conflict). The
+  counts cover every answer in the window. A yes that applied a write counts once, as the write. A
+  row says what it changed: `field`, `now`, and `was` for a caller with `decide`. `reads` gives
+  `entries`, the 10 entries read most, each with its kind and key. A caller sees an entry only when
+  it may read its kind.
 - Ledger fixes after the review of #59:
   - A deadline that is a date alone (stored at 09:00) is due all that day. It no longer goes overdue at
     09:00. `tasks` and `get_context` send it as a date (`2026-12-04`), and the web UI shows no time for it.

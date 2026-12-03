@@ -1,0 +1,125 @@
+// @vitest-environment jsdom
+// Analytics and Settings, with the engine's tools and token routes mocked.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Card, api, tokens } from "./api";
+import { Analytics, bins } from "./pages/Analytics";
+import { Settings } from "./pages/Settings";
+import { isoLocal } from "./time";
+
+vi.mock("./api", async (real) => ({
+  ...(await real<typeof import("./api")>()),
+  api: { pending: vi.fn(), changes: vi.fn(), reads: vi.fn() },
+  tokens: { list: vi.fn(), add: vi.fn(), setRights: vi.fn(), revoke: vi.fn() },
+}));
+const mapi = vi.mocked(api);
+const mtok = vi.mocked(tokens);
+
+const NOW = Date.now();
+const HOUR = 3_600_000;
+const hour = (ms: number) => isoLocal(ms).slice(0, 13);
+const card = (at: number, who: string): Card => ({
+  card_id: `c${at}`, question: "Mira, a designer", kind: "people.mira", title: "New person", subject: "Mira", at: isoLocal(at), who,
+  show: { question: "Add Mira?", yes: "Yes", no: "No", done: ["Added Mira", "Did not add Mira"] },
+});
+
+function show(page: ReactNode) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={qc}><MemoryRouter>{page}</MemoryRouter></QueryClientProvider>);
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  mtok.list.mockResolvedValue([
+    { id: "writer", rights: ["read", "propose"], revoked: false, platform: "Paperclip", created_at: NOW - 5 * HOUR, revoked_at: null, tokens: [] },
+    { id: "grok", rights: ["propose"], revoked: false, platform: "Grok", created_at: NOW - 5 * HOUR, revoked_at: null, tokens: [] },
+  ]);
+  mapi.pending.mockResolvedValue([card(NOW - HOUR, "grok")]);
+  mapi.reads.mockResolvedValue({ since: isoLocal(NOW), agents: [{ who: "writer", reads: 75 }],
+    entries: [{ entry: "x voice", kind: "preferences", key: "x voice", count: 18 }, { entry: "Ken", kind: null, key: "Ken", count: 8 }] });
+  mapi.changes.mockImplementation(async (since, until) => until
+    ? { since, changes: [
+      { entry: "x post format", kind: "preferences", change: "updated", who: "writer", by: "agent", at: isoLocal(NOW - 2 * HOUR), card_id: "k1", now: "One post" },
+      { entry: "x post format", kind: "preferences", change: "answered", who: "owner", by: "owner", at: isoLocal(NOW - 2 * HOUR), card_id: "k1", answer: "yes" },
+    ] }
+    : {
+      since, changes: [],
+      counts: { by_kind: { tasks: 11, preferences: 6 }, by_hour: { [hour(NOW - 3 * HOUR)]: 9, [hour(NOW - 2 * HOUR)]: 12 },
+        by_who: { writer: 27, owner: 3, grok: 2 }, answers: { writer: { yes: 6, no: 1 }, grok: { yes: 1 } },
+        answers_by_type: { fact: { yes: 5 }, change: { yes: 2, no: 1 }, conflict: { not_same: 1 } } },
+    });
+});
+afterEach(cleanup);
+
+describe("Analytics", () => {
+  it("bins the changes by hour and the waiting cards beside them", () => {
+    const lo = NOW - 3 * HOUR;
+    const B = bins(new Date(lo).setMinutes(0, 0, 0), NOW, "hour", { [hour(lo)]: 9, [hour(NOW - 2 * HOUR)]: 12 }, [card(NOW - HOUR, "grok")]);
+    expect(B.map((b) => [b.n, b.w])).toEqual([[9, 0], [12, 0], [0, 1], [0, 0]]);
+  });
+
+  it("draws every chart from the ledger's own counts", async () => {
+    show(<Analytics />);
+    const bar = await screen.findByRole("button", { name: /12 changes\. Shows them below/ });
+    expect(screen.getByRole("button", { name: /9 changes\. Shows them below/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /0 changes, 1 waiting for you/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Last 36 hours" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(bar);
+    expect(bar.getAttribute("aria-pressed")).toBe("true");
+    const entry = await screen.findByRole("link", { name: "x post format" });   // that hour's changes, read with until
+    expect(entry.getAttribute("href")).toBe("/ledger/rules/x%20post%20format");
+    expect(mapi.changes.mock.calls.some(([, until]) => !!until)).toBe(true);
+    const li = entry.closest("li")!;                                           // the yes is that write: one row
+    expect(within(li).getByText(/Yes here/)).toBeTruthy();
+    expect(screen.queryByText(/answered a card on/)).toBeNull();
+    const rw = screen.getByRole("heading", { name: "Reads and writes by agent" }).closest("section")!;
+    expect(within(rw).getByText("75 reads")).toBeTruthy();
+    expect(within(rw).getByText("27 writes")).toBeTruthy();
+    expect(within(rw).getByText("Write-only: reads nothing")).toBeTruthy();  // grok has no read right
+    const cards = screen.getByRole("heading", { name: "Cards answered" }).closest("section")!;   // by card type
+    expect(within(cards).getByRole("img", { name: "5 yes, 0 no, 1 waiting" })).toBeTruthy();       // new facts: Mira waits
+    expect(within(cards).getByRole("img", { name: "2 yes, 1 no, 0 waiting" })).toBeTruthy();       // changes
+    expect(within(cards).getByRole("img", { name: "1 yes, 0 no, 0 waiting" })).toBeTruthy();       // a conflict: settled
+    expect(within(cards).getByText(/9 answered · 1 waiting/)).toBeTruthy();
+    const kinds = screen.getByRole("heading", { name: "Changes by kind" }).closest("section")!;
+    expect(within(kinds).getByRole("link", { name: "Commitments" }).getAttribute("href")).toBe("/ledger/commitments");
+    expect(within(kinds).getByText("11")).toBeTruthy();
+    const most = screen.getByRole("heading", { name: "Most read" }).closest("section")!;
+    expect(within(most).getByRole("link", { name: "x voice" }).getAttribute("href")).toBe("/ledger/rules/x%20voice");
+    expect(within(most).getByText("Ken").closest("a")).toBeNull();             // a name Ken does not hold: no link
+    expect(within(most).getByText("18")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Last 30 days" }));
+    expect(await screen.findByRole("heading", { name: "Changes by day" })).toBeTruthy();
+  });
+
+  it("says what will show when the range is empty", async () => {
+    mapi.pending.mockResolvedValue([]);
+    mapi.reads.mockResolvedValue({ since: isoLocal(NOW), agents: [], entries: [] });
+    mapi.changes.mockResolvedValue({ since: isoLocal(NOW), changes: [], counts: { by_kind: {}, by_hour: {}, by_who: {}, answers: {} } });
+    show(<Analytics />);
+    expect(await screen.findByText("No change in this range.", { selector: ".nobar" })).toBeTruthy();
+    expect(await screen.findByText(/No card in this range/)).toBeTruthy();
+    expect(screen.getByText("No agent asked for an entry by name in this range.")).toBeTruthy();
+  });
+});
+
+describe("Settings", () => {
+  it("keeps the theme and the faces in this browser", async () => {
+    show(<Settings />);
+    fireEvent.click(screen.getByRole("button", { name: "Dark" }));
+    expect(localStorage.getItem("ken-theme")).toBe("dark");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    fireEvent.click(screen.getByRole("button", { name: "System" }));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "Initials" }));
+    expect(localStorage.getItem("ken-faces")).toBe("off");
+    expect(screen.getByRole("button", { name: "Initials" }).getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(screen.getByText("writer")).toBeTruthy());   // the real agents in the preview
+    fireEvent.click(screen.getByRole("button", { name: "Faces" }));
+    expect(localStorage.getItem("ken-faces")).toBe("on");
+    expect(screen.queryByText(/Account|Subscription|Team/)).toBeNull();     // Ken Cloud's, later
+  });
+});

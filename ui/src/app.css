@@ -122,7 +122,19 @@ h2 { margin: 32px 0 12px; font: 600 14px/20px var(--font); }
   background: var(--sand); color: #2B2620; font: 600 12px/1 var(--font);
 }
 .fi img, .fi svg { display: block; width: 100%; height: 100%; }
-.fc.ag .fi { border-radius: 28%; background: var(--tile); color: #1F1F1C; }
+/* an agent: its Thumbs face in its seal (v10 thumbseal), the platform's badge at the corner; grey when off */
+.fc.ag .fi { background: none; overflow: visible; color: var(--accent-deep); }
+.fc.ag .fi svg { overflow: visible; }
+.seal-s { fill: var(--accent-soft); stroke: currentColor; stroke-width: 2.2; stroke-linejoin: round; }
+.seal-t { fill: currentColor; font: 600 14px var(--font); text-anchor: middle; }
+.rb {
+  position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; border-radius: 50%;
+  width: max(12px, calc(var(--s) * 0.4)); height: max(12px, calc(var(--s) * 0.4));
+  background: var(--accent); color: var(--on-accent); box-shadow: 0 0 0 2px var(--card);
+}
+.rb .si { width: 66%; height: 66%; stroke-width: 2; }
+.fc.zz .fi { filter: grayscale(1); opacity: 0.7; }
+.fc.zz .rb { background: var(--faint); }
 .fc.jd .fi { border-radius: 28%; background: var(--accent-soft); color: var(--accent); }
 .fc.jd .fi svg { width: 62%; height: 62%; }
 .fc.un .fi { background: var(--soft); color: var(--muted); }

@@ -65,14 +65,14 @@ h2.sec { display: flex; align-items: baseline; gap: 8px; margin: 40px 0 12px; fo
 }
 .acard.off b, .acard.off .rts { color: var(--muted); }
 /* revoked agents: hairline rows under the grid, a grey face, no rights line */
-.gone { margin-top: 32px; }
-.gone ul { list-style: none; margin: 0; padding: 0; }
-.gone li a { display: flex; align-items: center; gap: 12px; min-height: 44px; border-top: 1px solid var(--line); color: var(--ink); text-decoration: none; }
-.gone li:last-child a { border-bottom: 1px solid var(--line); }
-.gone li a b { font-weight: 500; color: var(--muted); }
-.gone li a .dim { font-size: 13px; }
-.gone li a .dim:last-child { margin-left: auto; font-variant-numeric: tabular-nums; }
-.gone li a:hover b { text-decoration: underline; }
+section.gone { margin-top: 32px; }
+section.gone ul { list-style: none; margin: 0; padding: 0; }
+section.gone li a { display: flex; align-items: center; gap: 12px; min-height: 44px; border-top: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+section.gone li:last-child a { border-bottom: 1px solid var(--line); }
+section.gone li a b { font-weight: 500; color: var(--muted); }
+section.gone li a .dim { font-size: 13px; }
+section.gone li a .dim:last-child { margin-left: auto; font-variant-numeric: tabular-nums; }
+section.gone li a:hover b { text-decoration: underline; }
 
 .ag2 { display: grid; grid-template-columns: minmax(0, 1fr) 300px; }
 .ag2 .mc { min-width: 0; padding-right: 40px; }

@@ -48,8 +48,8 @@ _DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_SLOT_MINUTES = 24 * 60
 _NS = {"preference": "preferences", "preferences": "preferences", "fact": "facts", "facts": "facts",
        "person": "people", "people": "people", "project": "projects", "projects": "projects",
-       "asset": "assets", "assets": "assets"}
-_KINDS = "person, project, preference, fact or asset"
+       "asset": "assets", "assets": "assets", "decision": "decisions", "decisions": "decisions"}
+_KINDS = "person, project, preference, fact, asset or decision"
 _ME = {"", "me", "i", "you", "user", "the user", "myself", "self"}
 
 
@@ -552,7 +552,7 @@ class Captures:
         return out, notes
 
     async def remember(self, kind: str, name: str, note: str, links=None, url: str = "", at: str = "") -> CaptureResult:
-        """kind: preference, fact, person, project, asset. A new record in the user's own words is
+        """kind: preference, fact, person, project, asset, decision. A new record in the user's own words is
         saved at once; a change to one, or an agent's words, is a confirm card. `name` is
         the topic or the entity; `note` is the COMPLETE statement to store. `links` =
         [{kind, name, rel}] to records that exist; `url` for an asset."""
@@ -594,7 +594,7 @@ class Captures:
     async def forget(self, kind: str, name: str, at: str = "") -> CaptureResult:
         ns = _NS.get(str(kind).lower().strip())
         if ns is None:
-            return CaptureResult(f"unknown kind {kind!r}: use preference, fact, person or project", "invalid")
+            return CaptureResult(f"unknown kind {kind!r}: use {_KINDS}", "invalid")
         if no := self._may(ns):
             return no
         at_ms, bad = _parse_at(at)

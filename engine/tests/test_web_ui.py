@@ -14,7 +14,9 @@ from ken import db, mcp_server, principals, webui
 OWNER_TOKEN = "owner-secret"
 AGENT = {"authorization": "Bearer agent-secret"}
 UI = {"x-ken-ui": "1"}
-INDEX = '<!doctype html><div id="root"></div><script type="module" src="/assets/index-abc123.js"></script>'
+INDEX = ('<!doctype html><html><head><title>Ken</title></head><body><div id="root"></div>'
+         '<script type="module" src="/assets/index-abc123.js"></script></body></html>')
+MCP_URL, ACCOUNT_URL = "https://api.kenninglabs.com/u/u-abc123/mcp", "https://app.kenninglabs.com/account"
 
 
 @pytest.fixture
@@ -138,11 +140,61 @@ async def test_the_real_build_serves_its_index_and_assets(tmp_path):
     async with _client(_app()) as c:
         index = await c.get("/")
         assert index.status_code == 200 and '<div id="root"></div>' in index.text
+        assert index.text.count("</head>") == 1                            # where a host's <meta> tags go
         assets = re.findall(r'(?:src|href)="(/assets/[^"]+)"', index.text)
         assert assets
         for path in assets:
             r = await c.get(path)
             assert r.status_code == 200 and "immutable" in r.headers["cache-control"], path
+
+
+# ── a host's addresses (Ken Cloud) ────────────────────────────────────────────
+
+async def test_a_hosts_addresses_reach_the_page_as_meta_tags(world, tmp_path):
+    (tmp_path / "config.yaml").write_text(f"ui:\n  mcp_url: {MCP_URL}\n  account_url: {ACCOUNT_URL}\n")
+    tags = f'<meta name="ken-mcp-url" content="{MCP_URL}"><meta name="ken-account-url" content="{ACCOUNT_URL}">'
+    async with _client(_app()) as c:
+        for path in ("/", "/ledger", "/login", "/index.html"):
+            r = await c.get(path)
+            assert r.status_code == 200 and r.text == INDEX.replace("</head>", f"{tags}</head>"), path
+            assert r.headers["content-type"].startswith("text/html") and r.headers["cache-control"] == "no-cache"
+            assert r.headers["x-frame-options"] == "DENY" and r.headers["x-content-type-options"] == "nosniff"
+        assert (await c.get("/assets/index-abc123.js")).text == "console.log('ken')"   # the index only
+
+
+async def test_an_unset_or_empty_address_leaves_the_index_as_built(world, tmp_path, capsys):
+    for text in ("", "ui:\n", 'ui:\n  mcp_url: ""\n  account_url:\n'):
+        (tmp_path / "config.yaml").write_text(text)
+        async with _client(_app()) as c:
+            assert (await c.get("/")).text == INDEX, text
+    assert capsys.readouterr().err == ""
+
+
+async def test_a_bad_address_is_ignored_with_a_warning_at_start(world, tmp_path, capsys):
+    (tmp_path / "config.yaml").write_text(f"ui:\n  mcp_url: javascript:alert(1)\n  account_url: {ACCOUNT_URL}\n")
+    app = _app()
+    err = capsys.readouterr().err
+    assert "ui.mcp_url is not an absolute http(s) URL" in err and "ui.account_url" not in err
+    async with _client(app) as c:
+        r = await c.get("/")
+        assert "ken-mcp-url" not in r.text and f'<meta name="ken-account-url" content="{ACCOUNT_URL}">' in r.text
+
+
+@pytest.mark.parametrize("bad", ["javascript:alert(1)", "/mcp", "api.kenninglabs.com/mcp", "ftp://host/s3cret",
+                                 "https://", "https:///mcp", " https://a.example/mcp", "https://a.example/s3cret mcp",
+                                 "https://a.example/\nmcp", 42, True, ["https://a.example/mcp"]])
+def test_only_an_absolute_http_url_is_taken(bad, capsys):
+    assert webui.hosted({"mcp_url": bad}) == ""
+    err = capsys.readouterr().err
+    assert "ui.mcp_url is not an absolute http(s) URL" in err and "s3cret" not in err   # the value is never logged
+
+
+def test_an_address_is_html_escaped():
+    url = 'https://a.example/mcp?q="><script>alert(1)</script>&b=1'
+    assert webui.hosted({"mcp_url": url}) == ('<meta name="ken-mcp-url" content="https://a.example/mcp?q=&quot;&gt;'
+                                              '&lt;script&gt;alert(1)&lt;/script&gt;&amp;b=1">')
+    assert webui.hosted({"account_url": "http://127.0.0.1:9180/account"}) == \
+        '<meta name="ken-account-url" content="http://127.0.0.1:9180/account">'
 
 
 # ── the login ─────────────────────────────────────────────────────────────────

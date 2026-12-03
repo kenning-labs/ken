@@ -1872,7 +1872,8 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
     The web UI: GET / and a GET of a path no route has serve its files (webui.py), to anyone;
     `POST /login` {token} takes `http.token` and sets a session cookie; the gate takes that cookie as
     the owner only with the `X-Ken-UI: 1` header (a page on another site cannot send it). With no
-    token at all, the gate answers only loopback Host names and no cross-site page."""
+    token at all, the gate answers only loopback Host names and no cross-site page. A host's addresses
+    (`ui.mcp_url`, `ui.account_url`) go into the UI's index.html as <meta> tags (`webui.hosted`)."""
     from mcp.server.transport_security import TransportSecuritySettings
     from starlette.requests import Request, cookie_parser
     from starlette.responses import JSONResponse, PlainTextResponse
@@ -1880,6 +1881,7 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
     from . import webui
 
     srv = build_server()
+    head = webui.hosted(config.section("ui"))   # a host's addresses for the page (Ken Cloud), else none
 
     async def refused(route: str) -> PlainTextResponse | None:
         """None when the caller may use the route (its readable kinds and its read-log row are set);
@@ -2085,7 +2087,7 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
 
     @srv.custom_route("/", methods=["GET"])
     async def ui_index(_: Request):
-        return webui.serve("")
+        return webui.serve("", head)
 
     @srv.custom_route("/login", methods=["GET", "POST"])
     async def login(request: Request):
@@ -2096,7 +2098,7 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
             return PlainTextResponse(NO_LOGIN, 400) if request.method == "GET" else JSONResponse(
                 {"error": NO_LOGIN}, 400)
         if request.method == "GET":
-            return webui.serve("login")
+            return webui.serve("login", head)
         tok = (await json_body(request) or {}).get("token")
         if not isinstance(tok, str) or not tok:
             return JSONResponse({"error": 'send JSON: {"token": "..."}'}, 400)
@@ -2149,7 +2151,7 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
 
     async def ui_or_not_found(scope, receive, send):
         if scope["type"] == "http" and ui_get(scope["method"], scope["path"]):
-            return await webui.serve(scope["path"][1:])(scope, receive, send)
+            return await webui.serve(scope["path"][1:], head)(scope, receive, send)
         await not_found(scope, receive, send)
     app.router.default = ui_or_not_found
     prefix = f"/t/{token}" if token else None    # a client that cannot send a header (a

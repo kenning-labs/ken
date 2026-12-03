@@ -252,6 +252,22 @@ describe("Plug in an agent", () => {
     expect(screen.getByText("Codex setup")).toBeTruthy();
   });
 
+  it("puts the host's MCP address in the setup, else this page's origin + /mcp", () => {
+    const setup = () => document.querySelector(".snips > :not(.off) pre")!.textContent;
+    show("/agents/new");
+    expect(setup()).toContain(`  ${location.origin}/mcp \\\n`);
+    cleanup();
+    const meta = Object.assign(document.createElement("meta"), { name: "ken-mcp-url", content: "https://api.kenninglabs.com/u/u-abc123/mcp" });
+    document.head.append(meta);
+    try {
+      show("/agents/new");
+      expect(setup()).toContain("  https://api.kenninglabs.com/u/u-abc123/mcp \\\n");
+      expect(setup()).not.toContain(location.origin);
+    } finally {
+      meta.remove();
+    }
+  });
+
   it("says why when the engine refuses the name", async () => {
     mtok.add.mockRejectedValue(new Error("'owner' is taken (the owner, or an agent token in config)"));
     show("/agents/new");

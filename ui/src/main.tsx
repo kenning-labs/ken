@@ -1,12 +1,12 @@
-import "@fontsource-variable/inter";
+import "@fontsource-variable/inter/opsz.css";   // weight + optical size axes: small text drawn for its size (rule 2)
 import "./tokens.css";
 import "./app.css";
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
-import { Toaster, toast } from "sonner";
 import { Unauthorized } from "./api";
+import { Toasts, toast } from "./parts";
 import { Shell, applyTheme } from "./Shell";
 import { Home } from "./pages/Home";
 import { Login } from "./pages/Login";
@@ -16,7 +16,7 @@ const queryClient = new QueryClient({
   queryCache: new QueryCache({
     onError: (error) => {
       if (error instanceof Unauthorized) window.location.assign("/login");
-      else toast.error(error.message);
+      else toast(error.message);
     },
   }),
   defaultOptions: {
@@ -43,7 +43,7 @@ createRoot(document.getElementById("root")!).render(
           </Route>
         </Routes>
       </BrowserRouter>
-      <Toaster position="bottom-right" />
+      <Toasts />
     </QueryClientProvider>
   </StrictMode>,
 );

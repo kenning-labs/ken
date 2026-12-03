@@ -42,7 +42,9 @@ _LINKS_SCHEMA = {"type": "array", "description": "records this one is connected 
                  "items": {"type": "object", "properties": {
                      "kind": {"type": "string", "enum": ["person", "project", "asset"]},
                      "name": {"type": "string"},
-                     "rel": {"type": "string", "enum": list(RELS)}},
+                     # kip links people, projects and assets: `affects` (a decision's or a rule's) stays
+                     # with the typed remember until `ken eval reconcile` covers it
+                     "rel": {"type": "string", "enum": [r for r in RELS if r != "affects"]}},
                      "required": ["kind", "name", "rel"]}}
 
 _SYSTEM = (

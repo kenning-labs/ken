@@ -285,7 +285,76 @@ async def test_reads_says_who_read_what_for_the_owner_only(tmp_path):
         await _as(coder, "who_is" if "name" in args else "get_context", **args)   # each read is logged
     await _as(coder, "tasks")
     out = await _as(principals.OWNER, "reads")
-    assert out["agents"] == [{"who": "coder", "reads": 4, "top": {"entry": "nora quist", "count": 2}}]
+    assert out["agents"] == [{"who": "coder", "reads": 4, "world": 0, "kinds": None,
+                              "top": {"entry": "nora quist", "count": 2}, "named": {"nora quist": 2}}]
     assert out["since"].endswith("T00:00")
     assert (await _as(coder, "reads"))["outcome"] == "forbidden"         # an agent token: who read what is not its
     assert json.loads(await mcp_server.reads(since="2999-01-01"))["agents"] == []
+
+
+# ── the Ledger screens: who changed a record last, decisions, what a decision or a rule affects, reads ──
+
+async def _ruled(tmp_path) -> str:
+    """A project, a person and a rule from the owner; the coder proposes a decision that affects the project and
+    the rule, owned by the person (a card), and the owner says yes. Returns the card id."""
+    await _setup(tmp_path)
+    await principals.add("coder", ["read", "propose"])
+    for kind, name, note in (("project", "Launch", "The spring launch."), ("person", "Nora Quist", "Runs the docs."),
+                             ("preference", "post format", "One hook, then up to 3 replies.")):
+        await _send(OWNER, "remember", kind=kind, name=name, note=note)
+    for card in await mcp_server.pending_cards():               # an owner write with no provenance may still ask
+        await _send(OWNER, token=f"approve:{card['card_id']}")
+    await _send(CODER, "remember", kind="decision", name="No video", note="Static images only. A video takes hours.",
+                links=[{"kind": "project", "name": "Launch", "rel": "affects"},
+                       {"kind": "preference", "name": "post format", "rel": "affects"},
+                       {"kind": "person", "name": "Nora Quist", "rel": "owner"}])
+    (card,) = [c["card_id"] for c in await mcp_server.pending_cards()]
+    await _send(OWNER, token=f"approve:{card}")
+    return card
+
+
+async def test_a_decision_is_a_kind_that_names_what_it_affects_and_its_owner(tmp_path):
+    await _ruled(tmp_path)
+    w = json.loads(await mcp_server.world())
+    (d,) = w["decisions"]
+    assert (d["id"], d["name"], d["note"], d["owner"]) == ("decisions.no_video", "no video",
+                                                         "Static images only. A video takes hours.", "nora quist")
+    assert d["affects"] == [{"name": "post format", "kind": "preference"}, {"name": "launch", "kind": "project"}]
+    assert (d["who"], d["by"]) == ("coder", "agent")             # the coder's write, through the owner's yes
+    assert w["counts"]["decisions"] == 1 and w["preferences"][0]["affects"] == []
+    assert {(r["name"], r["who"], r["by"]) for r in w["projects"] + w["people"]} == {
+        ("launch", "owner", "owner"), ("nora quist", "owner", "owner")}
+    out = json.loads(await mcp_server.who_is("no video"))       # any record kind, by name
+    assert out["known"] and out["kind"] == "decision" and {lk["text"] for lk in out["links"]} == {
+        "no video affects launch", "no video affects post format", "nora quist is the owner of no video"}
+    assert json.loads(await mcp_server.who_is("launch", kind="decision"))["known"] is False   # that kind only
+    assert json.loads(await mcp_server.who_is("post format", kind="preference"))["kind"] == "preference"
+    from ken.contracts import orient
+    assert orient("projects.launch", "people.nora", "affects") is None          # only a decision or a rule affects
+    assert orient("projects.launch", "decisions.no_video", "affects") == ("decisions.no_video", "projects.launch", "affects")
+
+
+async def test_a_caller_sees_only_the_decisions_and_links_it_may_read(tmp_path):
+    await _ruled(tmp_path)
+    people = await _as(principals.Principal("hr", frozenset({"read:people"})), "world")
+    assert people["decisions"] == [] and people["preferences"] == [] and [p["name"] for p in people["people"]] == ["nora quist"]
+    decisions = await _as(principals.Principal("ops", frozenset({"read:decisions"})), "world")
+    (d,) = decisions["decisions"]
+    assert d["affects"] == [] and "owner" not in d               # the project, the rule and the person are not its to read
+    assert (d["who"], d["by"]) == (None, "agent")                # another caller's change: by, never who
+    coder = await _as(principals.Principal("coder", frozenset({"read", "propose"})), "world")
+    assert coder["decisions"][0]["who"] == "coder"               # its own change
+    assert (await _as(principals.Principal("hr", frozenset({"read:people"})), "who_is", name="no video"))["known"] is False
+    assert principals.valid_right("read:decisions") and principals.valid_right("propose:decisions")
+
+
+async def test_reads_count_the_world_reads_and_the_kinds_each_caller_may_read(tmp_path):
+    await _setup(tmp_path)
+    await principals.add("writer", ["read:preferences", "read:decisions"])
+    writer = principals.Principal("writer", frozenset({"read:preferences", "read:decisions"}))
+    await _as(writer, "world")
+    await _as(writer, "world")
+    await _as(writer, "who_is", name="Post Format")
+    (row,) = (await _as(principals.OWNER, "reads"))["agents"]
+    assert row == {"who": "writer", "reads": 3, "world": 2, "kinds": ["decisions", "preferences"],
+                   "top": {"entry": "Post Format", "count": 1}, "named": {"post format": 1}}

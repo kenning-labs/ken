@@ -668,8 +668,9 @@ async def test_world_lists_what_ken_knows_with_links_and_the_tasks_that_name_eac
     await store.complete_task(done)                                                   # a done task is not counted
 
     w = json.loads(await mcp_server.world(now=now))
-    assert w["counts"] == {"people": 2, "projects": 4, "assets": 1, "facts": 0, "preferences": 1} and w["truncated"] is False
-    assert w["preferences"] == [{"name": "coffee beans", "note": "Cuban"}]                # the rules themselves, not a count
+    assert w["counts"] == {"people": 2, "projects": 4, "assets": 1, "facts": 0, "preferences": 1,
+                           "decisions": 0} and w["truncated"] is False
+    assert [(p["name"], p["note"], p["affects"]) for p in w["preferences"]] == [("coffee beans", "Cuban", [])]   # the rules themselves
     assert json.loads(await mcp_server.world(now=now, budget_chars=10))["preferences"] == w["preferences"]  # never cut
     by = {p["name"]: p for p in w["projects"]}
     assert [p["name"] for p in w["projects"]][:2] == ["recipes in app", "node js"]      # late first, then open, then name

@@ -1,0 +1,277 @@
+// Ledger: it only shows. No cards and no Yes / No here: Home is the one place that asks. One page, a kind
+// switcher (a select on a phone), the commitments' scopes, a "Changed by" filter, one visual per kind:
+// commitments on a board by lane, projects and people as cards, decisions as rows with what they affect,
+// rules as tiles. An entry opens its own page (ledger/Entry.tsx).
+import { useState } from "react";
+import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router";
+import { type Kind, KINDS, LANES, RECENT, type Row, type Ruling, type Task, type World, affecting, changer, changers,
+  dueLabel, entryPath, kindOf, laneOf, ownerActor, person } from "../ledger/data";
+import { EntryPage } from "../ledger/Entry";
+import "../ledger/ledger.css";
+import { AffectChips, Empty, Readers, useDone, useTasks, useWorld } from "../ledger/shared";
+import { Boundary, Face, Icon, State } from "../parts";
+import { hm, parseLocal, shortDate } from "../time";
+
+export function Ledger() {
+  return (
+    <div className="ledger">
+      <Routes>
+        <Route index element={<Navigate to="commitments" replace />} />
+        <Route path=":kind" element={<KindPage />} />
+        <Route path=":kind/:key" element={<EntryPage />} />
+      </Routes>
+    </div>
+  );
+}
+
+function KindPage() {
+  const k = kindOf(useParams().kind);
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const world = useWorld();
+  if (!k || !KINDS.includes(k)) return <Navigate to="/ledger/commitments" replace />;
+  const by = params.get("by") ?? "";
+  const keep = by ? `?by=${encodeURIComponent(by)}` : "";
+  const rows: Row[] = world.data ? [...world.data.projects, ...world.data.people, ...world.data.decisions, ...world.data.preferences] : [];
+  const who = changers(rows);
+  const setBy = (v: string) => setParams(v ? { by: v } : {}, { replace: true });
+
+  return (
+    <>
+      <div className="ph"><h1>Ledger</h1></div>
+      <div className="lfil">
+        <nav className="seg kseg" aria-label="Kinds">
+          {KINDS.map((x) => (
+            <Link key={x.seg} to={`/ledger/${x.seg}${keep}`} aria-current={x === k ? "page" : undefined}>
+              <Icon name={x.icon} />{x.label}
+            </Link>
+          ))}
+        </nav>
+        <select className="sel ksel" aria-label="Kind" value={k.seg} onChange={(e) => void navigate(`/ledger/${e.target.value}${keep}`)}>
+          {KINDS.map((x) => <option key={x.seg} value={x.seg}>{x.label}</option>)}
+        </select>
+      </div>
+      {k.seg === "commitments" ? (
+        <Boundary><Commitments scope={params.get("scope") === "open" ? "open" : ""} /></Boundary>
+      ) : (
+        <>
+          <div className="lfil2">
+            <label>
+              Changed by
+              <select className="sel" value={by} onChange={(e) => setBy(e.target.value)}>
+                <option value="">Anyone</option>
+                {who.map((a) => <option key={a.key} value={a.key}>{a.name}</option>)}
+                {by && !who.some((a) => a.key === by) && <option value={by}>{by.replace(/^agent:/, "")}</option>}
+              </select>
+            </label>
+          </div>
+          <Boundary>
+            {world.isPending ? <State>Loading the ledger…</State>
+              : world.isError ? <State retry={() => void world.refetch()}>Could not load the ledger.</State>
+              : <Records k={k} world={world.data} by={by} onShowAll={() => setBy("")} />}
+          </Boundary>
+        </>
+      )}
+    </>
+  );
+}
+
+// ── commitments: a board by lane. All = open, and closed in the last week; Open = open only ──
+function Commitments({ scope }: { scope: "" | "open" }) {
+  const tasks = useTasks();
+  const { done, tick } = useDone();
+  const [now] = useState(() => Date.now());
+  if (tasks.isPending) return <State>Loading commitments…</State>;
+  if (tasks.isError) return <State retry={() => void tasks.refetch()}>Could not load commitments.</State>;
+  const recent = (t: Task) => t.status === "done" && !!t.completed && parseLocal(t.completed) >= now - RECENT;
+  const all = tasks.data.tasks.filter((t) => t.status === "open" || recent(t));
+  const open = all.filter((t) => t.status === "open");
+  const shown = scope === "open" ? open : all;
+  const k = KINDS[0]!;
+  const order = (a: Task, b: Task) => (a.deadline ?? "9").localeCompare(b.deadline ?? "9") || a.text.localeCompare(b.text);
+  return (
+    <>
+      <div className="lfil2">
+        <nav className="seg" aria-label="Which commitments">
+          <Link to="/ledger/commitments" aria-current={scope === "" ? "page" : undefined} title="Open, and done in the last 7 days">
+            All <span className="n">{all.length}</span>
+          </Link>
+          <Link to="/ledger/commitments?scope=open" aria-current={scope === "open" ? "page" : undefined}>
+            Open <span className="n">{open.length}</span>
+          </Link>
+        </nav>
+      </div>
+      {!all.length ? (
+        <Empty k={k}>When you or an agent adds one, it shows here in its deadline lane.</Empty>
+      ) : (
+        <div className="board">
+          {LANES.map(([lane, label]) => {
+            const g = shown.filter((t) => laneOf(t, now) === lane).sort(order);
+            const late = lane === "overdue";
+            return (
+              <section key={lane} className={`bcol${late ? " late" : ""}`} aria-label={label}>
+                <h2>{late && <Icon name="alert" />}{label} <span className="n">{g.filter((t) => !done(t)).length}</span></h2>
+                {g.length ? (
+                  <ul>{g.map((t) => <CommitmentCard key={t.id} t={t} now={now} done={done(t)} late={late} onTick={tick} />)}</ul>
+                ) : (
+                  <p className="dim none">Nothing {late ? "overdue" : lane === "someday" ? "later" : `due ${lane}`}.</p>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
+function CommitmentCard({ t, now, done, late, onTick }: { t: Task; now: number; done: boolean; late: boolean; onTick: (t: Task) => void }) {
+  const owner = ownerActor(t);
+  const day = dueLabel(t, now);
+  const slot = t.slot && day && !day.includes("·") ? ` · ${hm(parseLocal(t.slot.start))}` : "";
+  return (
+    <li className={`card cm${done ? " done" : ""}`}>
+      <div className="t">
+        <button type="button" className="chk" role="checkbox" aria-checked={done} aria-disabled={done}
+          aria-label={`Done: ${t.text}`} onClick={() => !done && onTick(t)} />
+        <Link to={entryPath(KINDS[0]!, t.id)}>{t.text}</Link>
+      </div>
+      <div className="f">
+        <span className="who"><Face actor={owner} size={24} /><span>{owner.name}</span></span>
+        {done ? <span className="dn"><Icon name="check" />Done</span>
+          : late ? <span className="latei"><Icon name="alert" />{day}</span>
+          : <span>{day ? day + slot : "No deadline"}</span>}
+      </div>
+    </li>
+  );
+}
+
+// ── the record kinds, from `world` ──
+function Records({ k, world, by, onShowAll }: { k: Kind; world: World; by: string; onShowAll: () => void }) {
+  const all: Row[] = k.seg === "projects" ? world.projects : k.seg === "people" ? world.people
+    : k.seg === "decisions" ? world.decisions : world.preferences;
+  const rows = all.filter((r) => !by || changer(r).key === by);
+  if (!all.length) {
+    return (
+      <Empty k={k}>
+        {k.seg === "decisions" ? "When an agent saves a decision, it shows here with what it affects and which agents read it."
+          : k.seg === "rules" ? "A rule is a standing preference that agents read before they act."
+          : `When you or an agent adds a ${k.one}, it shows here.`}
+      </Empty>
+    );
+  }
+  if (!rows.length) {
+    const name = changers(all).find((a) => a.key === by)?.name ?? by.replace(/^agent:/, "");
+    return (
+      <p className="card emp">
+        Nothing in {k.label.toLowerCase()} was changed by {name === "You" ? "you" : name}.
+        <button type="button" className="lnk" onClick={onShowAll}>Show all</button>
+      </p>
+    );
+  }
+  if (k.seg === "projects") return <Projects rows={rows as World["projects"]} world={world} />;
+  if (k.seg === "people") return <People rows={rows as World["people"]} />;
+  return k.seg === "decisions" ? <Decisions rows={rows as Ruling[]} /> : <Rules rows={rows as Ruling[]} />;
+}
+
+function Projects({ rows, world }: { rows: World["projects"]; world: World }) {
+  const tasks = useTasks().data?.tasks;
+  return (
+    <div className="grid">
+      {rows.map((p) => {
+        const cs = (tasks ?? []).filter((t) => t.project === p.name && t.status !== "dropped");
+        const dn = cs.filter((t) => t.status === "done").length;
+        const faces = new Map([...p.people.map((x) => person(x.name)), ...cs.filter((t) => t.status === "open").map(ownerActor)].map((a) => [a.key, a]));
+        const rules = affecting(world, p.name, "project");
+        const n = (c: number, one: string, many: string) => `${c} ${c === 1 ? one : many}`;
+        const parent = p.projects.find((x) => x.text === `${p.name} is part of ${x.name}`);
+        return (
+          <Link key={p.id} className="card pj" to={entryPath(KINDS[1]!, p.name)}>
+            <span className="top">
+              <b>{p.name}</b>
+              <span className="stack">{[...faces.values()].slice(0, 5).map((a) => <Face key={a.key} actor={a} size={28} />)}</span>
+            </span>
+            {p.note && <p>{p.note}</p>}
+            {tasks && (cs.length ? (
+              <>
+                <span className="meter" role="img" aria-label={`${dn} of ${cs.length} commitments done`}><i style={{ width: `${(dn / cs.length) * 100}%` }} /></span>
+                <span className="ft">{dn} of {n(cs.length, "commitment", "commitments")} done{p.late ? ` · ${p.late} overdue` : ""}</span>
+              </>
+            ) : <span className="ft">No commitments</span>)}
+            <span className="cnts2">
+              {[parent && `Part of ${parent.name}`, n(rules.filter((r) => r.id.startsWith("decisions.")).length, "decision", "decisions"),
+                n(rules.filter((r) => r.id.startsWith("preferences.")).length, "rule", "rules"), n(p.people.length, "person", "people")]
+                .filter(Boolean).join(" · ")}
+            </span>
+          </Link>
+        );
+      })}
+    </div>
+  );
+}
+
+function People({ rows }: { rows: World["people"] }) {
+  const tasks = useTasks().data?.tasks;
+  return (
+    <div className="grid">
+      {rows.map((p) => {
+        const owns = (tasks ?? []).filter((t) => t.status === "open" && t.owner === p.name).length;
+        return (
+          <Link key={p.id} className="card pc" to={entryPath(KINDS[2]!, p.name)}>
+            <Face actor={person(p.name)} size={72} />
+            <b>{p.name}</b>
+            {p.note && <span className="r">{p.note}</span>}
+            <span className="chips">
+              {p.projects.map((x) => <span key={x.name} className="chip"><Icon name="project" /><span>{x.name}</span></span>)}
+              {tasks && <span className="chip"><Icon name="commitment" /><span>{owns} open {owns === 1 ? "commitment" : "commitments"}</span></span>}
+            </span>
+          </Link>
+        );
+      })}
+    </div>
+  );
+}
+
+function Decisions({ rows }: { rows: Ruling[] }) {
+  return (
+    <ul className="dlist">
+      {rows.map((d) => {
+        const who = d.owner ? person(d.owner) : changer(d);
+        return (
+          <li key={d.id} className="drow">
+            <div>
+              <Link className="dn2" to={entryPath(KINDS[3]!, d.name)}>{d.name}</Link>
+              {d.note && <p className="wy">{d.note}</p>}
+            </div>
+            <div><span className="lab">Affects</span><AffectChips r={d} /></div>
+            <div><span className="lab">Read by</span><Readers name={d.name} ns="decisions" /></div>
+            <div className="dm4">
+              <span className="lab">{d.owner ? "Decided" : "Added"}</span>
+              <span className="who"><Face actor={who} size={20} /><span>{who.name}</span></span>
+              {d.updated && <time>{shortDate(parseLocal(d.updated))}</time>}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function Rules({ rows }: { rows: Ruling[] }) {
+  return (
+    <div className="tiles">
+      {rows.map((r) => (
+        <Link key={r.id} className="card rt" to={entryPath(KINDS[4]!, r.name)}>
+          <b>{r.name}</b>
+          {r.note && <span className="gist">{r.note}</span>}
+          <span className="rtm">
+            {r.affects.length > 0 && (
+              <><span>Affects</span><span className="aff">{r.affects[0]!.name}{r.affects.length > 1 ? ` +${r.affects.length - 1}` : ""}</span><span className="sep" aria-hidden="true" /></>
+            )}
+            <span>Read</span><Readers name={r.name} ns="preferences" compact />
+          </span>
+        </Link>
+      ))}
+    </div>
+  );
+}

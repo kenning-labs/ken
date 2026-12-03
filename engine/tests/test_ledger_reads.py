@@ -285,8 +285,8 @@ async def test_reads_says_who_read_what_for_the_owner_only(tmp_path):
         await _as(coder, "who_is" if "name" in args else "get_context", **args)   # each read is logged
     await _as(coder, "tasks")
     out = await _as(principals.OWNER, "reads")
-    assert out["agents"] == [{"who": "coder", "reads": 4, "world": 0, "kinds": None,
-                              "top": {"entry": "nora quist", "count": 2}, "named": {"nora quist": 2}}]
+    assert out["agents"] == [{"who": "coder", "reads": 4,
+                              "top": {"entry": "nora quist", "count": 2}, "named": {"nora_quist": 2}}]
     assert out["since"].endswith("T00:00")
     assert (await _as(coder, "reads"))["outcome"] == "forbidden"         # an agent token: who read what is not its
     assert json.loads(await mcp_server.reads(since="2999-01-01"))["agents"] == []
@@ -348,13 +348,84 @@ async def test_a_caller_sees_only_the_decisions_and_links_it_may_read(tmp_path):
     assert principals.valid_right("read:decisions") and principals.valid_right("propose:decisions")
 
 
-async def test_reads_count_the_world_reads_and_the_kinds_each_caller_may_read(tmp_path):
+async def test_reads_key_each_looked_up_name_as_ken_keys_the_record(tmp_path):
     await _setup(tmp_path)
     await principals.add("writer", ["read:preferences", "read:decisions"])
     writer = principals.Principal("writer", frozenset({"read:preferences", "read:decisions"}))
-    await _as(writer, "world")
-    await _as(writer, "world")
-    await _as(writer, "who_is", name="Post Format")
+    await _as(writer, "world")                               # a world() read names no entry
+    await _as(writer, "who_is", name="Post-Format")
+    await _as(writer, "who_is", name="post format")
     (row,) = (await _as(principals.OWNER, "reads"))["agents"]
-    assert row == {"who": "writer", "reads": 3, "world": 2, "kinds": ["decisions", "preferences"],
-                   "top": {"entry": "Post Format", "count": 1}, "named": {"post format": 1}}
+    assert row["reads"] == 3 and row["named"] == {"post_format": 2}
+    assert "world" not in row and "kinds" not in row
+
+
+async def test_an_agent_card_names_only_the_linked_records_it_may_read(tmp_path):
+    await _setup(tmp_path)
+    await _send(OWNER, "remember", kind="fact", name="Nora salary", note="A private fact.")
+    await _send(OWNER, "remember", kind="person", name="Nora Quist", note="Runs docs.")
+    await _send(OWNER, "remember", kind="project", name="Launch", note="The spring launch.")
+    for c in await mcp_server.pending_cards():
+        await _send(OWNER, token=f"approve:{c['card_id']}")
+    rights = ["read:decisions", "read:projects", "propose:decisions", "propose:preferences"]
+    await principals.add("ops", rights)
+    ops = principals.Principal("ops", frozenset(rights))
+    # affects: a fact and a person it may not read, a project it may
+    await _send(("ops", "mcp:agent:ops"), "remember", kind="decision", name="d1", note="x",
+                links=[{"kind": "fact", "name": "nora salary", "rel": "affects"},
+                       {"kind": "person", "name": "Nora Quist", "rel": "affects"},
+                       {"kind": "project", "name": "Launch", "rel": "affects"}])
+    # member: a rel the pair does not fit is still resolved, so it must not leak either
+    await _send(("ops", "mcp:agent:ops"), "remember", kind="preference", name="p1", note="y",
+                links=[{"kind": "fact", "name": "nora salary", "rel": "member"}])
+    cards = await _as(ops, "pending")
+    assert [c["links"] for c in cards] == [[{"rel": "affects", "name": "launch"}], []]
+    assert "nora" not in json.dumps(cards).lower()
+    # the owner still sees every link on the same cards
+    assert len([lk for c in await mcp_server.pending_cards() for lk in c["links"]]) == 4
+
+
+async def test_who_is_with_an_unknown_kind_is_an_error(tmp_path):
+    await _ruled(tmp_path)
+    out = json.loads(await mcp_server.who_is("Launch", kind="commitment"))
+    assert "unknown kind" in out["error"] and "known" not in out
+    assert json.loads(await mcp_server.who_is("post format", kind="preference"))["known"] is True
+
+
+async def test_kip_does_not_write_an_affects_link_yet(tmp_path):
+    from ken.agents.assistant import KIP_RELS
+    await _setup(tmp_path)
+    links, notes = await Captures(None, rels=KIP_RELS)._resolve_links(
+        [{"kind": "project", "name": "Launch", "rel": "affects"}])
+    assert links == [] and "dropped" in notes[0] and "affects" not in notes[0]
+
+
+async def test_a_date_only_deadline_is_due_all_that_day_and_reads_as_a_date(tmp_path):
+    from datetime import datetime, timedelta
+    await _setup(tmp_path)
+    today = datetime.now().strftime("%Y-%m-%d")
+    await _send(OWNER, "add_task", text="ship it", deadline=today)
+    (t,) = await store.open_tasks()
+    assert datetime.fromtimestamp(t.deadline / 1000).hour == 9     # a date alone is stored at 09:00
+    late = datetime.now().replace(hour=21, minute=0, second=0, microsecond=0)
+    (row,) = json.loads(await mcp_server.tasks(now=int(late.timestamp() * 1000)))["tasks"]
+    assert row["deadline"] == today and row["lane"] == "today"      # not overdue from 09:00
+    tomorrow = int((late + timedelta(days=1)).timestamp() * 1000)
+    assert json.loads(await mcp_server.tasks(now=tomorrow))["tasks"][0]["lane"] == "overdue"
+    at = datetime.now().replace(hour=9, minute=30, second=0, microsecond=0)
+    timed = int(at.timestamp() * 1000)
+    assert mcp_server._deadline(timed) == at.strftime("%Y-%m-%dT09:30") and not mcp_server._date_only(timed)
+
+
+async def test_all_commitments_say_who_changed_each_last(tmp_path):
+    await _ledger(tmp_path)                                   # the owner adds it, then marks it done
+    await _send(CODER, "add_task", text="draft the post")
+    for c in await mcp_server.pending_cards():               # an agent's commitment goes through a card
+        await _send(OWNER, token=f"approve:{c['card_id']}")
+    rows = {r["text"]: r for r in (await _as(principals.OWNER, "tasks", status="all"))["tasks"]}
+    assert (rows["ship the release notes"]["who"], rows["ship the release notes"]["by"]) == ("owner", "owner")
+    assert (rows["draft the post"]["who"], rows["draft the post"]["by"]) == ("coder", "agent")
+    reader = principals.Principal("reader", frozenset({"read"}))       # may not decide: other principals hidden
+    rows = {r["text"]: r for r in (await _as(reader, "tasks", status="all"))["tasks"]}
+    assert (rows["draft the post"]["who"], rows["draft the post"]["by"]) == (None, "agent")
+    assert "who" not in (await _as(principals.OWNER, "tasks"))["tasks"][0]          # the open view is unchanged

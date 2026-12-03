@@ -2,6 +2,7 @@
 then the data contracts and a Jev choice pick its message type; text is the fallback. No network: a fake
 model and an httpx.MockTransport for Jev."""
 import asyncio
+import contextlib
 import json
 
 import httpx
@@ -463,6 +464,25 @@ async def test_at_most_three_turns_work_at_once(client, monkeypatch):
     hold.set()
     for turn_id in ids:
         assert (await _done(client, turn_id))["status"] == "done"
+
+
+async def test_a_turn_that_ends_during_a_read_is_not_lost(client, monkeypatch):
+    async with db.get_db() as c:
+        await c.execute("INSERT INTO chat_turns (id, thread, text, status, at) VALUES ('t1', 'chat', 'q', 'working', 1)")
+        await c.commit()
+    real = db.get_db
+
+    @contextlib.asynccontextmanager
+    async def ends_mid_read():
+        async with real() as c:
+            yield c
+        ask._RUNNING.pop("t1", None)              # the turn saves its answer and ends while the read closes
+
+    monkeypatch.setattr(db, "get_db", ends_mid_read)
+    ask._RUNNING["t1"] = ("chat", None)
+    assert (await ask.view("t1"))["status"] == "working"          # not "failed": the next poll sees the answer
+    ask._RUNNING["t1"] = ("chat", None)
+    assert [t["status"] for t in await ask.turns("chat")] == ["working"]
 
 
 async def test_ask_has_its_own_decisions_setting(monkeypatch):

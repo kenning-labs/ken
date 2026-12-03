@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ask: a poll no longer shows a turn as failed when the turn ends during the read. The check for a lost
+  turn now uses the turns that ran before the read.
 - The Agents, Analytics and Settings screens of the web UI, from the v10 design.
   - **Agents**: a card for each agent with a Thumbs face, its platform, status, rights and week.
     An agent's page shows its changes this week, its rights as switches (one click changes them)

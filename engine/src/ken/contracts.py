@@ -59,14 +59,6 @@ class Evidence:
     source: str
 
 
-@dataclass
-class Change:
-    """One versioned entry in a structured entry's changelog."""
-    at: int
-    by: Provenance
-    note: str
-
-
 # ── links between records: a closed vocabulary with a fixed direction ────────
 # A link is stored ONE way, so a reader never guesses: "<src> <phrase> <dst>".
 #   member   person  → project                       robert is a member of recipes
@@ -119,7 +111,6 @@ class StructuredEntry:
     evidence: list[Evidence] = field(default_factory=list)
     confidence: float = 0.5
     provenance: Provenance = Provenance.AGENT_INFERRED
-    changelog: list[Change] = field(default_factory=list)
     updated_at: int = 0
     url: str | None = None            # an asset's link (a sheet, a repo, a doc); None for everything else
 

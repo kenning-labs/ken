@@ -187,10 +187,12 @@ async def apply(proposal, *, conversation_id: str, author: str,
     # (a confirmation card), then deletes on approve. Universal: any agent's `retire:` is
     # confirmed the same way, for any belief the user owns.
     token = _ACTION.set(action_id) if action_id else None
+    why = _db.WHY.set((proposal.provenance.value, store.evidence_dump(list(proposal.evidence))))
     try:
         return await _apply_routed(proposal, conversation_id=conversation_id, author=author,
                                    judge=judge, message=message, details=details)
     finally:
+        _db.WHY.reset(why)
         if token is not None:
             _ACTION.reset(token)
 
@@ -803,13 +805,7 @@ async def _apply(proposal, *, conversation_id: str, author: str) -> str:
         # back to now only when the proposer left it unset.
         at = proposal.at if proposal.at is not None else now_ms()
         until = await _until_of((getattr(proposal, "meta", None) or {}).get("until"), proposal.intent)
-        eid = new_id()
-        async with _db.get_db() as c:
-            await c.execute(
-                "INSERT INTO events (id, summary, at, provenance, evidence, until) VALUES (?,?,?,?,?,?)",
-                (eid, proposal.content, at, proposal.provenance.value,
-                 store.evidence_dump(list(proposal.evidence)), until))
-            await c.commit()
+        eid = await store.add_event(proposal.content, at, proposal.provenance, list(proposal.evidence), until)
         await store.log_action(author, "event_logged", eid, "logged")
         return "event"
 
@@ -852,9 +848,12 @@ async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = 
     mine = bool((edited or "").strip()) and p["ask_type"] != "batch"
     who = _db.WHO.set(decider if mine else id_of_channel(p["raised_by"]) or "")
     card = _db.CARD.set(ask_id)
+    # a Yes makes the write the owner's instruction; a value they rewrote is their own word, with no evidence
+    why = _db.WHY.set((Provenance.USER_STATED.value, "[]") if mine else (Provenance.USER_INSTRUCTED.value, p["evidence"]))
     try:
         return await _resolved(ask_id, p, approved=approved, author=author, edited=edited, decider=decider)
     finally:
+        _db.WHY.reset(why)
         _db.CARD.reset(card)
         _db.WHO.reset(who)
 
@@ -962,6 +961,7 @@ async def _resolved(ask_id: str, p, *, approved: bool, author: str, edited: str 
                     held.append(it["name"])
                     continue
                 who = _db.WHO.set(decider) if own else None     # a rewritten item is the decider's
+                why = _db.WHY.set((Provenance.USER_STATED.value, "[]")) if own else None
                 try:
                     await store.upsert_structured(StructuredEntry(
                         id=kind, kind=kind, subject=it["name"], content=str(e.get("note") or it["note"]),
@@ -973,6 +973,8 @@ async def _resolved(ask_id: str, p, *, approved: bool, author: str, edited: str 
                 finally:
                     if who is not None:
                         _db.WHO.reset(who)
+                    if why is not None:
+                        _db.WHY.reset(why)
                 kept.append(it["name"])
             for it in items:                           # links last: a batch-mate now exists (or was dropped)
                 if it["name"] in kept or it["name"] in held:
@@ -1019,12 +1021,10 @@ async def _resolved(ask_id: str, p, *, approved: bool, author: str, edited: str 
     if p["ask_type"] == "event":
         # an approved event from an untrusted source: the user vouched for it, so it is theirs
         until = await _until_of((json.loads(p["meta"]) if p["meta"] else {}).get("until"), p["kind"])
-        eid = new_id()
         async with _db.get_db() as c:
-            await c.execute(
-                "INSERT INTO events (id, summary, at, provenance, evidence, until) VALUES (?,?,?,?,?,?)",
-                (eid, edit or p["content"], p["at"] if p["at"] is not None else now_ms(),
-                 (Provenance.USER_STATED if edit else Provenance.USER_INSTRUCTED).value, p["evidence"], until))
+            eid = await store.add_event(edit or p["content"], p["at"] if p["at"] is not None else now_ms(),
+                                        Provenance.USER_STATED if edit else Provenance.USER_INSTRUCTED,
+                                        store.evidence_load(p["evidence"]), until, conn=c)
             await c.execute("DELETE FROM pending WHERE ask_id=?", (ask_id,))
             await c.commit()
         await store.log_action(author, "consent_approve_event", p["kind"], "logged via card")

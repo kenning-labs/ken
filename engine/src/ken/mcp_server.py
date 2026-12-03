@@ -599,8 +599,7 @@ async def tasks(filter: str = "", now: int | None = None, status: str = "open", 
                                   created=_iso(t.created_at),
                                   **({"drop_reason": t.drop_reason} if t.status == "dropped" else {})))
     if status == "all":                                      # the ledger's view: who changed each one last
-        tk = ("task_added", "completed", "discarded", "rescheduled", "assigned", "linked", "unlinked")
-        last, me = await store.last_audit_who([r["id"] for r in rows], tk), await _viewer()
+        last, me = await store.last_who("tasks"), await _viewer()
         owners = await _as_owner(last.values())
         for r in rows:
             r.update(_who(last.get(r["id"]), owners, me))
@@ -841,12 +840,13 @@ async def who_is(name: str, kind: str = "") -> str:
         links.append({"rel": lk["rel"], "name": _title(other), "kind": _noun(other.kind.split(".", 1)[0]),
                       "text": link_sentence(_title(by_kind[lk["src"]]), lk["rel"], _title(by_kind[lk["dst"]]))})
     me = await _viewer()
-    log = list(reversed(await store.changelog(e.kind)))[:HISTORY_CAP]
-    owners = await _as_owner(c.get("who") for c in log)
-    history = [{"when": _iso(c.get("at")), **_who(c.get("who"), owners, me),
-                "what": "updated" if "prev" in c else "created", "detail": c.get("note"),
-                **({"card_id": c["card"]} if c.get("card") and me in (None, c.get("who")) else {}),
-                **({"was": _clip(str(c["prev"]), NOTE_CAP)} if "prev" in c and me is None else {})}
+    log = await store.history("structured", e.kind, HISTORY_CAP)
+    owners = await _as_owner(c["principal"] for c in log)
+    history = [{"when": _iso(c["at"]), **_who(c["principal"], owners, me),
+                "what": "created" if c["op"] == "created" else "updated", "detail": c["note"],
+                **({"card_id": c["card"]} if c["card"] and me in (None, c["principal"]) else {}),
+                **({"was": _clip(str(was), NOTE_CAP)} if (was := c["diff"].get("content", [None])[0]) is not None
+                   and c["op"] == "updated" and me is None else {})}
                for c in log]
     out = {"name": _title(e), "kind": _noun(e.kind.split(".", 1)[0]), "known": True,
            "note": e.content, "updated": _iso(e.updated_at),
@@ -860,11 +860,6 @@ async def who_is(name: str, kind: str = "") -> str:
 CHANGES_MAX = 200                # changes(): the newest rows; `more` says some were cut
 READS_TOP = 10                   # reads(): the entries read most, across every caller
 
-# the audit rows that are ledger changes: the row's kind -> the change it names
-_AUDIT_CHANGES = {"task_added": "created", "completed": "done", "discarded": "dropped",
-                  "rescheduled": "rescheduled", "assigned": "assigned", "linked": "linked", "unlinked": "unlinked",
-                  "event_logged": "created", "consent_approve_links": "linked",
-                  "consent_approve_forget": "forgotten", "forget_fast_track": "forgotten"}
 # a card's answer in plain words: yes / no; not_same = No on a "same record?" card (a new card asks to
 # save it as new); failed = the user said yes to an action, but nothing could perform it
 ANSWER_WORDS = {"approved": "yes", "rejected": "no", "not_same": "not_same", "failed": "failed"}
@@ -930,20 +925,49 @@ def _card_type(a: dict) -> str:
             else "change" if t in ("retire", "links") else "fact")
 
 
-def _task_diff(a: dict) -> dict:
-    """What a task's audit row changed: {field, was?, now}. The row keeps only the new deadline."""
-    if a["kind"] in ("completed", "discarded"):
-        return {"field": "Status", "was": "Open", "now": "Done" if a["kind"] == "completed" else "Dropped"}
-    if a["kind"] == "rescheduled" and (m := re.search(r"(\d{12,})$", a["reason"] or "")):
-        return {"field": "Deadline", "now": _iso(int(m.group(1)))}
-    return {}
+def _change_row(r: dict) -> dict | None:
+    """One row of the changes table as changes() lists it: the entry, its kind, the change in a word and what
+    it changed (`field`, `was`, `now`). None for a row it does not list: a commitment's slot, project, text or
+    evidence alone, an owner that kept its name (a forgotten person's tasks), and the links a forget took."""
+    d, op, rec = r["diff"], r["op"], r["record"]
+    base = {"at": r["at"], "pid": r["principal"], "card": r["card"]}
+    if r["tbl"] == "structured":
+        was, now = d.get("content", [None, None])
+        return {"entry": title_of(rec), "kind": rec.split(".", 1)[0], **base,
+                "change": {"created": "created", "updated": "updated"}.get(op, "forgotten"),
+                **({"was": _clip(str(was), DIFF_CAP)} if was is not None else {}),
+                **({"now": _clip(str(now), DIFF_CAP)} if now else {})}
+    if r["tbl"] == "links":
+        src = json.loads(rec)[0]
+        return {"entry": title_of(src), "kind": src.split(".", 1)[0], "change": "linked", **base} if op == "created" else None
+    if r["tbl"] == "events":
+        return {"entry": r["event"], "kind": "events", "change": "created", **base} if r["event"] is not None else None
+    if r["task"] is None:                                    # names nothing Ken still holds
+        return None
+    about = {"entry": r["task"], "kind": "tasks", "task_id": json.loads(rec)[0] if r["tbl"] == "task_deps" else rec, **base}
+    if r["tbl"] == "task_deps":
+        return {**about, "change": "linked" if op == "created" else "unlinked"}
+    if op == "created":
+        return {**about, "change": "created"}
+    if "status" in d:
+        done = d["status"][1] == "done"
+        return {**about, "change": "done" if done else "dropped", "field": "Status", "was": "Open",
+                "now": "Done" if done else "Dropped"}
+    if "deadline" in d:
+        was, now = d["deadline"]
+        return {**about, "change": "rescheduled", "field": "Deadline", **({"was": _iso(was)} if was else {}),
+                **({"now": _iso(now)} if now else {})}
+    if "owner" in d and owner_label(d["owner"][0]) != owner_label(d["owner"][1]):
+        return {**about, "change": "assigned"}
+    return None
 
 
 async def changes(since: str = "", now: int | None = None, until: str = "") -> str:
     """What changed in the ledger since `since` (default: the start of today, local) and up to `until`
     (default: now), newest first: each row's entry, kind, change, who (+ by: owner | agent | ken), when,
-    the card it went through, and what it changed: `field`, `was` (for a caller that may decide) and `now`. Built from the records' changelogs, the audit trail and the card answers.
-    A caller sees only the kinds it may read, and without `decide` only the answers to its own cards."""
+    the card it went through, and what it changed: `field`, `was` (for a caller that may decide) and `now`. Built from
+    the changes table and the card answers. A caller sees only the kinds it may read, and without `decide` only the
+    answers to its own cards."""
     now = now or now_ms()
     try:
         lo = local_ms(since) if str(since or "").strip() else _day_start(now)
@@ -951,23 +975,8 @@ async def changes(since: str = "", now: int | None = None, until: str = "") -> s
     except (ValueError, TypeError):
         return json.dumps({"error": "since and until must be local ISO dates or datetimes, not "
                                     f"{str(since)[:40]!r} / {str(until)[:40]!r}"})
-    rows = []                                                # pid, card: shown at the end, by who may see them
-    for kind, c, after in await store.changelog_since(lo):
-        diff = {"was": _clip(str(c["prev"]), DIFF_CAP)} if "prev" in c else {}
-        rows.append({"entry": title_of(kind), "kind": kind.split(".", 1)[0],
-                     "change": "updated" if "prev" in c else "created", "at": c["at"], "pid": c.get("who"),
-                     "card": c.get("card"), **diff, **({"now": _clip(str(after), DIFF_CAP)} if after else {})})
-    for a in await store.audit_since(lo, tuple(_AUDIT_CHANGES)):
-        if a["task"] is not None:
-            about = {"entry": a["task"], "kind": "tasks", "task_id": a["ref"]}
-        elif a["event"] is not None:
-            about = {"entry": a["event"], "kind": "events"}
-        elif "." in (a["ref"] or ""):                        # a record: links or forget
-            about = {"entry": title_of(a["ref"]), "kind": a["ref"].split(".", 1)[0]}
-        else:
-            continue                                         # names nothing Ken still holds
-        rows.append({**about, "change": _AUDIT_CHANGES[a["kind"]], "at": a["at"], "pid": a["principal"],
-                     "card": a["card"], **_task_diff(a)})
+    # pid, card: shown at the end, by who may see them
+    rows = [row for r in await store.changes_between(lo, hi) if (row := _change_row(r)) is not None]
     me = await _viewer()
     # every answer in the window, uncapped: the counts below cover them all (the list is cut at CHANGES_MAX)
     answers, _ = await store.card_answers(lo, hi, channel=None if me is None else _caller(), limit=None)
@@ -1097,7 +1106,7 @@ async def world(now: int | None = None, budget_chars: int = 60_000) -> str:
     by_kind = {e.kind: e for e in everything}
     ns_of = lambda kind: kind.split(".", 1)[0]
     ents = [e for e in everything if ns_of(e.kind) in ("projects", "people", "assets")]
-    last, me = await store.last_who(), await _viewer()
+    last, me = await store.last_who("structured"), await _viewer()
     owners = await _as_owner(last.values())
     of: dict[str, list[dict]] = {}
     for lk in await store.all_links():

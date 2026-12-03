@@ -7,7 +7,9 @@ to share this file, never call the engine. (ARCHITECTURE.md)
 """
 from __future__ import annotations
 
+import json
 import os
+import re
 import sqlite3
 import time
 from contextlib import asynccontextmanager
@@ -32,6 +34,20 @@ _DB_PATH: Path | None = None
 # audit() and the structured changelog stamp them on every row they write.
 WHO: ContextVar[str] = ContextVar("ken_who", default="")
 CARD: ContextVar[str] = ContextVar("ken_card", default="")
+# the provenance and the evidence (json) of the write being applied: the gate sets it, each change row keeps it
+WHY: ContextVar[tuple[str | None, str | None]] = ContextVar("ken_why", default=(None, None))
+
+# the fields of each ledger table that a change row records, as stored. The times Ken keeps for itself
+# (created_at, changed_at, completed_at, updated_at) and the old structured changelog are not facts of a
+# record. A link or a dependency is all key: [src, rel, dst] or [task, depends_on].
+FIELDS = {
+    "tasks": ("text", "status", "deadline", "slot_start", "slot_minutes", "slot_by", "drop_reason", "project",
+              "owner", "provenance", "evidence"),
+    "events": ("summary", "at", "until", "provenance", "evidence"),
+    "structured": ("subject", "content", "confidence", "provenance", "evidence", "url"),
+    "links": ("evidence",),
+    "task_deps": (),
+}
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
@@ -72,7 +88,7 @@ CREATE TABLE IF NOT EXISTS structured (
   evidence    TEXT,                            -- json: [{ref, source}]
   confidence  REAL NOT NULL DEFAULT 0.5,
   provenance  TEXT NOT NULL,
-  changelog   TEXT,                            -- json: [{at, by, note}]
+  changelog   TEXT,                            -- json: [{at, by, note}]; no longer written (see changes)
   updated_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_structured_kind ON structured(kind);
@@ -96,6 +112,25 @@ CREATE TABLE IF NOT EXISTS task_deps (
   at          INTEGER NOT NULL,
   PRIMARY KEY (task, depends_on)
 );
+
+-- the ledger's history: one row per committed write to tasks, events, structured, links or task_deps,
+-- written in the same transaction as the write. Append-only, but a forget blanks the forgotten record's
+-- values (diff and evidence); who, when and what stay.
+CREATE TABLE IF NOT EXISTS changes (
+  seq         INTEGER PRIMARY KEY AUTOINCREMENT,  -- the order of the writes
+  tbl         TEXT NOT NULL,                      -- tasks | events | structured | links | task_deps
+  record      TEXT NOT NULL,                      -- the row's id; a link or a dependency: its key as json (FIELDS)
+  op          TEXT NOT NULL,                      -- created | updated | deleted
+  diff        TEXT NOT NULL,                      -- json {field: [was, now]}: the fields that changed, as stored
+  principal   TEXT,                               -- who the write belongs to (WHO): '' = Ken; NULL = not known
+  card        TEXT,                               -- the card it went through (CARD), if any
+  provenance  TEXT,                               -- the write's provenance (WHY): user_stated | ... | world
+  evidence    TEXT,                               -- json [{ref, source}]: the evidence the write came with (WHY)
+  note        TEXT,                               -- how a record's save came about ("approved by you; proposed by kip")
+  at          INTEGER NOT NULL                    -- when it was committed (ms epoch)
+);
+CREATE INDEX IF NOT EXISTS idx_changes_at ON changes(at);
+CREATE INDEX IF NOT EXISTS idx_changes_record ON changes(tbl, record);
 
 -- outbox: the renderable log. the same renderable id may recur (versions).
 CREATE TABLE IF NOT EXISTS outbox (
@@ -404,6 +439,118 @@ async def init_db() -> None:
         for t in ("raw_events", "metrics", "notes", "conversations", "channel_cursors", "agent_log", "views"):
             await conn.execute(f"DROP TABLE IF EXISTS {t}")
         await conn.commit()
+        await _backfill_changes(conn)
+
+
+_TASK_EDITS = ("task_added", "completed", "discarded", "rescheduled", "assigned", "linked", "unlinked",
+               "event_logged", "consent_approve_forget", "forget_fast_track")
+
+
+async def _backfill_changes(conn) -> None:
+    """Once per database (kv `changes_backfilled`): the change rows that the old logs allow, oldest first.
+    A record's changelog gives each save (content, provenance, who, card, note). The audit trail gives the
+    commitment edits, the events, the dependencies and the forgets. The links, and the fields Ken kept no
+    history of, come from their rows as they are now. Who is NULL where Ken did not keep it (before #55).
+    An immediate transaction, so two processes that start together write it once."""
+    await conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not await (await conn.execute("SELECT 1 FROM kv WHERE key='changes_backfilled'")).fetchone():
+            rows = await _old_changes(conn)
+            rows.sort(key=lambda r: r[-1])                 # by when; a record's own rows keep their order
+            await conn.executemany("INSERT INTO changes (tbl, record, op, diff, principal, card, provenance, note, at) "
+                                   "VALUES (?,?,?,?,?,?,?,?,?)", rows)
+            await conn.execute("INSERT INTO kv (key, value, updated_at) VALUES ('changes_backfilled', ?, ?)",
+                               (str(len(rows)), now_ms()))
+        await conn.commit()
+    except BaseException:
+        await conn.rollback()
+        raise
+
+
+async def _old_changes(conn) -> list[tuple]:
+    rows: list[tuple] = []
+
+    def add(tbl, record, op, diff, at, a=None, provenance=None, note=None) -> None:
+        """One row; `a` is the audit row it comes from (its principal and card)."""
+        rows.append((tbl, record, op, json.dumps(diff), a["principal"] if a else None, a["card"] if a else None,
+                     provenance, note, at))
+
+    def made(r, tbl: str, skip=()) -> dict:
+        return {f: [None, r[f]] for f in FIELDS[tbl] if r[f] is not None and f not in skip}
+
+    for s in await (await conn.execute("SELECT * FROM structured")).fetchall():
+        try:
+            log = [e for e in json.loads(s["changelog"] or "[]") if isinstance(e, dict)]
+        except ValueError:
+            log = []
+        if not log:
+            add("structured", s["id"], "created", made(s, "structured"), s["updated_at"], provenance=s["provenance"])
+        for i, e in enumerate(log):                         # the content after a save: the next save's `prev`
+            after = log[i + 1].get("prev", s["content"]) if i + 1 < len(log) else s["content"]
+            by = {"principal": e.get("who"), "card": e.get("card")}
+            if "prev" not in e:                             # the first save: the fields Ken has, as they are now
+                diff = {**made(s, "structured", ("content", "provenance")), "content": [None, after],
+                        "provenance": [None, e.get("by")]}
+            else:
+                was_by = log[i - 1].get("by") if i else None
+                diff = {**({"content": [e["prev"], after]} if e["prev"] != after else {}),
+                        **({"provenance": [was_by, e.get("by")]} if was_by != e.get("by") else {})}
+            add("structured", s["id"], "created" if "prev" not in e else "updated", diff, e.get("at") or s["updated_at"],
+                by, e.get("by"), e.get("note"))
+
+    audit: dict[str, list] = {}
+    marks = ",".join("?" * len(_TASK_EDITS))
+    for a in await (await conn.execute(f"SELECT kind, ref, reason, at, principal, card FROM audit WHERE kind IN ({marks}) "
+                                       "ORDER BY at, rowid", _TASK_EDITS)).fetchall():
+        audit.setdefault(a["ref"] or "", []).append(a)
+    for t in await (await conn.execute("SELECT * FROM tasks")).fetchall():
+        log = audit.get(t["id"], [])
+        kinds = {a["kind"] for a in log}
+        # the commitment as it was made: open, with no deadline or owner when an edit set them later
+        state = {f: t[f] for f in FIELDS["tasks"]} | {"status": "open", "drop_reason": None}
+        state |= {"deadline": None} if "rescheduled" in kinds else {}
+        state |= {"owner": None} if "assigned" in kinds else {}
+        first = next((a for a in log if a["kind"] == "task_added"), None)
+        add("tasks", t["id"], "created", {f: [None, v] for f, v in state.items() if v is not None},
+            first["at"] if first else t["created_at"], first, t["provenance"])
+        for a in log:
+            reason = (a["reason"] or "").split(": ", 1)[-1]          # "by kip: <detail>"
+            if a["kind"] in ("completed", "discarded"):
+                now = "done" if a["kind"] == "completed" else "dropped"
+                diff = {"status": [state["status"], now],
+                        **({"drop_reason": [None, t["drop_reason"]]} if now == "dropped" and t["drop_reason"] else {})}
+                state["status"] = now
+            elif a["kind"] == "rescheduled" and (m := re.search(r"(\d{12,})$", reason)):
+                diff, state["deadline"] = {"deadline": [state["deadline"], int(m.group(1))]}, int(m.group(1))
+            elif a["kind"] == "assigned":
+                owner = None if reason == "the user" else reason
+                diff, state["owner"] = {"owner": [state["owner"], owner]}, owner
+            elif a["kind"] in ("linked", "unlinked") and "depends on " in reason:
+                key = json.dumps([t["id"], reason.rsplit("depends on ", 1)[1]])
+                add("task_deps", key, "created" if a["kind"] == "linked" else "deleted", {}, a["at"], a)
+                continue
+            else:
+                continue
+            add("tasks", t["id"], "updated", diff, a["at"], a)
+        if t["status"] != state["status"]:                  # closed before Ken audited it: when it closed, by whom unknown
+            add("tasks", t["id"], "updated", {"status": [state["status"], t["status"]],
+                                              **({"drop_reason": [None, t["drop_reason"]]} if t["drop_reason"] else {})},
+                t["completed_at"] or t["created_at"])
+    audited = {r[1] for r in rows if r[0] == "task_deps"}
+    for d in await (await conn.execute("SELECT * FROM task_deps")).fetchall():
+        if (key := json.dumps([d["task"], d["depends_on"]])) not in audited:
+            add("task_deps", key, "created", {}, d["at"])
+    for e in await (await conn.execute("SELECT * FROM events")).fetchall():
+        a = next(iter(audit.get(e["id"], [])), None)
+        # no audit row: the event's own time, but never later than now (an event ahead is not made yet)
+        add("events", e["id"], "created", made(e, "events"), a["at"] if a else min(e["at"], now_ms()), a, e["provenance"])
+    for lk in await (await conn.execute("SELECT * FROM links")).fetchall():
+        add("links", json.dumps([lk["src"], lk["rel"], lk["dst"]]), "created", made(lk, "links"), lk["at"])
+    for ref, log in audit.items():
+        for a in log:
+            if a["kind"] in ("consent_approve_forget", "forget_fast_track"):
+                add("structured", ref, "deleted", {}, a["at"], a)
+    return rows
 
 
 async def _add_column(conn, table: str, column: str, decl: str) -> None:

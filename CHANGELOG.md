@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- Ledger history: a new `changes` table (Phase 2, step 1). Each committed write to commitments,
+  events, records, links and dependencies appends one row in the same transaction: the record, the
+  fields that changed (`{field: [was, now]}`), who, the card, the write's provenance and evidence,
+  and a note. The current state is the projection of the table. On the first start after the
+  upgrade, Ken fills it once from the old logs (each record's changelog, the audit trail, the links
+  as they are now). Who is unknown where Ken did not keep it, for example the links. Restart every
+  engine process right after the upgrade: a write from an old process after that first start makes no row.
+  - `changes`, `who_is` history, and `who` / `by` in `tasks(status="all")` and `world()` read the
+    table. The fields are the same. What changes in the rows:
+    - A link saved with a record is its own `linked` row (one per link). Before, only a card for links
+      alone made one.
+    - A moved deadline (`rescheduled`) also gives `was`, the old deadline, to a caller with `decide`.
+    - A forgotten record's earlier saves stay in `changes`, with no `was` or `now`.
+    - A save that changes nothing makes no row. A record update gives `was` and `now` only when the note
+      changed.
+    - `who_is` history starts after the record's last forget.
+    - In `tasks(status="all")` and `world()`, a change of a slot or a project also counts as the last
+      change.
+  - A forget blanks the forgotten record's values in its rows and in its links' rows. Who, when and what
+    stay.
+  - The structured `changelog` column is no longer written. The column stays: the upgrade reads it.
+    `contracts.Change` and `StructuredEntry.changelog` are gone.
 - Web UI on a host: the config keys `ui.mcp_url` and `ui.account_url` (Ken Cloud's gateway sets them).
   Plug in shows `ui.mcp_url` in the setup text, else the page's address + `/mcp`, as before. The
   account menu links "Account and billing" (`ui.account_url`) above Log out. The engine gives each

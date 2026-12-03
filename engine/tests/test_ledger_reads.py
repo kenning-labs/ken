@@ -24,6 +24,15 @@ async def _setup(tmp_path):
     await db.init_db()
 
 
+async def _old_data(sql: str, *args) -> None:
+    """A row as a Ken from before the changes table wrote it, then the upgrade's backfill."""
+    async with db.get_db() as c:
+        await c.execute(sql, args)
+        await c.execute("DELETE FROM kv WHERE key='changes_backfilled'")
+        await c.commit()
+    await db.init_db()
+
+
 async def _send(who: tuple[str, str], tool: str = "", token: str = "", **args) -> None:
     """One inbound action from `who` (principal, channel), applied by the engine at once."""
     kind = ActionKind.ACTION_RESPONSE if token else ActionKind.TOOL
@@ -89,12 +98,9 @@ async def test_changes_says_what_changed_today_and_who_changed_it(tmp_path):
 async def test_a_change_at_exactly_until_is_in_the_window(tmp_path):
     await _setup(tmp_path)
     at = local_ms("2026-12-03T10:00")
-    async with db.get_db() as c:
-        await c.execute("INSERT INTO structured (id, kind, subject, content, provenance, changelog, updated_at) "
-                        "VALUES ('projects.x', 'projects.x', '', 'x', 'user_stated', json_array(json_object("
-                        "'at', ?, 'by', 'user_stated', 'note', 'n', 'who', 'owner')), ?)", (at, at))
-        await c.commit()
-
+    await _old_data("INSERT INTO structured (id, kind, subject, content, provenance, changelog, updated_at) "
+                    "VALUES ('projects.x', 'projects.x', '', 'x', 'user_stated', json_array(json_object("
+                    "'at', ?, 'by', 'user_stated', 'note', 'n', 'who', 'owner')), ?)", at, at)
 
     async def window(until: str) -> list:
         return json.loads(await mcp_server.changes(since="2026-12-03T09:00", until=until, now=at + 60_000))["changes"]
@@ -118,13 +124,11 @@ async def test_a_caller_sees_only_the_kinds_it_reads_and_its_own_cards(tmp_path)
 
 async def test_a_change_from_ken_itself_and_one_from_before_who_was_kept(tmp_path):
     await _setup(tmp_path)
+    await _old_data("INSERT INTO structured (id, kind, subject, content, provenance, changelog, updated_at) "   # no `who`
+                    "VALUES ('projects.x', 'projects.x', '', 'x', 'user_stated', json_array(json_object("
+                    "'at', ?, 'by', 'user_stated', 'note', 'old')), ?)", now_ms(), now_ms())
     await store.upsert_structured(StructuredEntry(id="facts.office", kind="facts.office", subject="", content="Leeds",
                                                   provenance=Provenance.USER_STATED), change_note="seed")
-    async with db.get_db() as c:                                # a changelog entry written before `who` was kept
-        await c.execute("INSERT INTO structured (id, kind, subject, content, provenance, changelog, updated_at) "
-                        "VALUES ('projects.x', 'projects.x', '', 'x', 'user_stated', json_array(json_object("
-                        "'at', ?, 'by', 'user_stated', 'note', 'old')), ?)", (now_ms(), now_ms()))
-        await c.commit()
     who = {r["entry"]: (r["who"], r["by"]) for r in json.loads(await mcp_server.changes())["changes"]}
     assert who == {"office": ("ken", "ken"), "x": (None, None)}
 
@@ -254,8 +258,8 @@ async def test_a_value_the_owner_rewrote_on_a_card_is_the_owners(tmp_path):
                                    channel="mcp:user", token=f"approve:{card}", text="Nora runs the design team.",
                                    at=now_ms(), principal="owner"))
     await Engine().pump_inbox()
-    (entry,) = await store.changelog("people.nora_quist")
-    assert (entry["who"], entry["card"]) == ("owner", card)
+    (entry,) = await store.history("structured", "people.nora_quist", 5)
+    assert (entry["principal"], entry["card"], entry["provenance"]) == ("owner", card, "user_stated")
 
 
 async def test_a_caller_that_cannot_decide_sees_no_other_callers(tmp_path):

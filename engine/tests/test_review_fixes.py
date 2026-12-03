@@ -49,17 +49,15 @@ async def test_structured_update_refreshes_provenance(tmp_path):
     assert only.provenance is Provenance.USER_STATED and only.content == "v2"
 
 
-# 10 — the changelog append does not lose an entry ───────────────────────────
+# 10 — each save of a record is a change row; a save that changes nothing is none ──
 
-async def test_changelog_accumulates_on_update(tmp_path):
+async def test_change_rows_accumulate_on_update(tmp_path):
     await _setup(tmp_path)
-    import json
     e = StructuredEntry(id="patterns.y", kind="patterns.y", subject="you",
                         content="c", provenance=Provenance.AGENT_INFERRED)
     await store.upsert_structured(e, change_note="first")
+    await store.upsert_structured(e, change_note="same")
+    e.content = "d"
     await store.upsert_structured(e, change_note="second")
-    async with db.get_db() as c:
-        cur = await c.execute("SELECT changelog FROM structured WHERE id=?", ("patterns.y",))
-        row = await cur.fetchone()
-    log = json.loads(row["changelog"])
-    assert [x["note"] for x in log] == ["first", "second"]
+    log = await store.history("structured", "patterns.y", 5)
+    assert [x["note"] for x in log] == ["second", "first"]

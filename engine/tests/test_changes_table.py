@@ -1,6 +1,10 @@
 """The changes table: one row per committed write, in the write's own transaction. The current state is
 a projection of it; a forget blanks the forgotten record's values; an old database gets its history once."""
 import json
+import os
+import sqlite3
+
+import pytest
 
 from ken import db, mcp_server, principals
 from ken.contracts import Action, ActionKind, Provenance
@@ -340,3 +344,44 @@ async def test_a_dated_write_happens_at_its_at(tmp_path, monkeypatch):
         (r,) = (await _call(OWNER, "tasks", status="all", as_of=as_of))["tasks"]
         assert r["status"] == status
 
+
+async def test_as_of_keeps_a_not_null_field_that_no_row_knows(tmp_path):
+    """An old save whose changelog starts with `prev` has no older provenance: the field keeps its value."""
+    await _setup(tmp_path)
+    t = local_ms("2020-01-10T10:00")
+    log = [{"at": t, "by": "user_stated", "note": "approved by you", "who": "owner", "prev": "Ruth v1"}]
+    async with db.get_db() as c:
+        await c.execute("INSERT INTO structured (id, kind, subject, content, provenance, changelog, updated_at) "
+                        "VALUES ('people.ruth', 'people.ruth', 'Ruth', 'Ruth v2', 'user_stated', ?, ?)", (json.dumps(log), t))
+        await c.execute("DELETE FROM kv WHERE key='changes_backfilled'")
+        await c.commit()
+    await db.init_db()
+    assert (await _call(OWNER, "who_is", name="Ruth", as_of="2020-01-05"))["note"] == "Ruth v1"
+
+
+async def test_as_of_takes_each_field_from_valid_time_not_from_write_order(tmp_path, monkeypatch):
+    await _setup(tmp_path)
+    clock = [local_ms("2020-01-01T09:00")]
+    monkeypatch.setattr(store, "now_ms", lambda: clock[0])
+    await _send(OWNER, "add_task", text="ship it")
+    (task,) = await store.open_tasks()
+    clock[0] = local_ms("2020-01-10T09:00")
+    await store.adopt_onto_task(task.id, deadline=local_ms("2999-01-05T09:00"))   # leaves changed_at as it was
+    await _send(OWNER, "reschedule_task", task="ship it", deadline="2999-02-01", at="2020-01-05T10:00")
+    for as_of, deadline in (("2020-01-03", None), ("2020-01-07", "2999-02-01"), ("2020-01-11", "2999-02-01")):
+        (r,) = (await _call(OWNER, "tasks", as_of=as_of))["tasks"]
+        assert r["deadline"] == deadline, as_of
+
+
+async def test_an_as_of_copy_never_outlives_its_read(tmp_path):
+    await _setup(tmp_path)
+    gone = tmp_path / "x.as-of.db"                         # a read cancelled before the copy was made
+    with pytest.raises(sqlite3.OperationalError):
+        store._rewind(db.db_path(), gone, now_ms())
+    assert not gone.exists()
+    old, fresh = tmp_path / "y.as-of.db", tmp_path / "z.as-of.db"
+    for p in (old, fresh):
+        p.write_text("")
+    os.utime(old, (0, 0))                                  # left by a process that died during its read
+    await db.init_db()
+    assert not old.exists() and fresh.exists()

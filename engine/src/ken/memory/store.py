@@ -630,29 +630,52 @@ _KEYS = {"links": ("src", "rel", "dst"), "task_deps": ("task", "depends_on")}   
 
 
 def _rewind(src: Path, dst: Path, at: int) -> None:
-    """Copy the database at `src` to `dst`, then undo there, newest first, each change that became true after
-    `at`: a created row goes, an updated row gets its `was` values back, a removed dependency comes back. Only
-    a forget removes anything else, and a forget blanks its rows, so a forgotten record stays gone."""
-    live, snap = sqlite3.connect(src, timeout=_db._BUSY_TIMEOUT_MS / 1000), sqlite3.connect(dst)
+    """Copy the database at `src` into the file `dst` (it must exist), then set there each record that changed
+    after `at` (valid time) as it stood at `at`. It existed if its newest created or deleted row at or before
+    `at` is a creation; with none, if it has no such rows. Each field that a later row changed holds the `now`
+    of its newest row at or before `at`, else the `was` of its first write. Not the order of the writes: a
+    dated write can come after a write that happened later. A NOT NULL field keeps its value when no row
+    knows an older one. Every removal but a dependency's is a forget, and a forget takes the values from the
+    rows (db.unname): a blank creation is a forgotten life, so a forgotten record never comes back."""
+    live, snap = sqlite3.connect(src, timeout=_db._BUSY_TIMEOUT_MS / 1000), sqlite3.connect(dst.absolute().as_uri() + "?mode=rw", uri=True)
     try:
         live.backup(snap)
         snap.execute("PRAGMA journal_mode = DELETE")            # the copy leaves no -wal file behind
-        later = "COALESCE(valid_from, at) > ?"
-        for tbl, record, op, raw, when in snap.execute(
-                f"SELECT tbl, record, op, diff, at FROM changes WHERE {later} ORDER BY seq DESC", (at,)).fetchall():
-            cols = _KEYS.get(tbl, ("id",))
-            where = " AND ".join(f"{k}=?" for k in cols)
+        vf = "COALESCE(valid_from, at)"
+        logs: dict[tuple, list] = {}
+        for r in snap.execute(f"SELECT tbl, record, op, diff, at, {vf}, seq FROM changes WHERE (tbl, record) IN "
+                              f"(SELECT tbl, record FROM changes WHERE {vf} > ?1) ORDER BY {vf}, seq", (at,)):
+            logs.setdefault(r[:2], []).append((r[2], json.loads(r[3] or "{}"), r[4], r[5], r[6]))
+        for (tbl, record), log in logs.items():
+            where = " AND ".join(f"{k}=?" for k in _KEYS.get(tbl, ("id",)))
             key = json.loads(record) if tbl in _KEYS else [record]
-            was = {f: v[0] for f, v in json.loads(raw or "{}").items() if f in _db.FIELDS[tbl]}
-            if op == "created":
+            deps = tbl == "task_deps"                       # a dependency is all key: its rows never hold values
+            life = [x for x in log if x[0] != "updated"]
+            then = [x for x in life if x[3] <= at]
+            if then:
+                existed = then[-1][0] == "created" and (deps or bool(then[-1][1]))
+            else:
+                existed = not life or (deps and life[0][0] == "deleted")
+            if not existed:
                 snap.execute(f"DELETE FROM {tbl} WHERE {where}", key)
-            elif op == "updated" and was:
-                snap.execute(f"UPDATE {tbl} SET {', '.join(f'{f}=?' for f in was)} WHERE {where}", [*was.values(), *key])
-            elif op == "deleted" and tbl == "task_deps":
-                snap.execute("INSERT OR IGNORE INTO task_deps (task, depends_on, at) VALUES (?,?,?)", (*key, when))
-        snap.execute(f"DELETE FROM changes WHERE {later}", (at,))
+            elif deps:
+                snap.execute("INSERT OR IGNORE INTO task_deps (task, depends_on, at) VALUES (?,?,?)",
+                             (*key, then[-1][2] if then else log[0][2]))
+            else:
+                later = {f for _, diff, _, v, _ in log if v > at for f in diff if f in _db.FIELDS[tbl]}
+                held: dict = {}
+                for _, diff, _, v, _ in log:                    # (valid_from, seq) order: the newest at or before `at` wins
+                    held.update({f: diff[f][1] for f in later & diff.keys() if v <= at})
+                first = {f: next(d[f][0] for _, d, *_ in sorted(log, key=lambda x: x[4]) if f in d)
+                         for f in later - held.keys()}
+                notnull = {c[1] for c in snap.execute(f"PRAGMA table_info({tbl})") if c[3]}
+                values = {f: x for f, x in (held | first).items() if x is not None or f not in notnull}
+                if values:
+                    snap.execute(f"UPDATE {tbl} SET {', '.join(f'{f}=?' for f in values)} WHERE {where}",
+                                 [*values.values(), *key])
+        snap.execute(f"DELETE FROM changes WHERE {vf} > ?", (at,))
         # a record's time of its last change: from the rows left
-        snap.execute("UPDATE structured SET updated_at=COALESCE((SELECT max(COALESCE(valid_from, at)) FROM changes "
+        snap.execute(f"UPDATE structured SET updated_at=COALESCE((SELECT max({vf}) FROM changes "
                      "WHERE tbl='structured' AND record=structured.id), updated_at) WHERE updated_at > ?", (at,))
         snap.commit()
     finally:

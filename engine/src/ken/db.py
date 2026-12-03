@@ -459,6 +459,10 @@ async def init_db() -> None:
         await conn.commit()
         await _once(conn, "changes_backfilled", _backfill_changes)
         await _once(conn, "changes_unnamed", _unname_forgotten)
+        # an as_of copy (store.as_of) left by a process that died during the read; a fresh one may be in use
+        for p in db_path().parent.glob("*.as-of.db*"):
+            if p.stat().st_mtime < time.time() - 3600:
+                p.unlink(missing_ok=True)
 
 
 _TASK_EDITS = ("task_added", "completed", "discarded", "rescheduled", "assigned", "linked", "unlinked",

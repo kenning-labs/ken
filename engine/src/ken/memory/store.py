@@ -10,6 +10,7 @@ import os
 import re
 import sqlite3
 import tempfile
+import unicodedata
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -732,10 +733,22 @@ def _names(v, name: str) -> bool:
     return isinstance(v, str) and v.lower() == name
 
 
+def _fold(text: str) -> str:
+    """Lowercase with no accents: 'José' and 'jose' are one name."""
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(ch))
+
+
 async def _unchat(c, kind: str) -> None:
     """A forgotten record leaves Ask's answers too: a turn whose data names it keeps only its text (type
-    text, no data), and its sources lose the ref. ponytail: the model's own words in the reply stay."""
+    text, no data), and its sources lose the ref. That turn, and each turn whose question or answer says the
+    record's name (its title or its subject), leaves the search index for good: `unsearched` (a trigger takes
+    its words out, and the fill skips it). ponytail: the question and the reply stay stored, as the inbox keeps
+    a write's text; a forget that blanks them is its own change. Reads every turn: a forget is rare."""
     name = title_of(kind).lower()
+    subject = await (await c.execute("SELECT subject FROM structured WHERE id=?", (kind,))).fetchone()
+    names = {_fold(n) for n in (name, subject[0] if subject else "") if n.strip() and n.lower() != "you"}
+    said = re.compile("|".join(r"\b" + r"\W+".join(map(re.escape, n.split())) + r"\b" for n in names))
+    hide = set()
     rows = await (await c.execute("SELECT id, type, data, sources FROM chat_turns "
                                   "WHERE lower(data) LIKE ?1 OR lower(sources) LIKE ?1", (f"%{name}%",))).fetchall()
     for r in rows:
@@ -745,6 +758,12 @@ async def _unchat(c, kind: str) -> None:
             await c.execute("UPDATE chat_turns SET type=?, data=?, sources=? WHERE id=?",
                             ("text" if held else r["type"], None if held else r["data"],
                              json.dumps(keep, ensure_ascii=False), r["id"]))
+            hide.add(r["id"])
+    for r in await (await c.execute("SELECT id, text, reply FROM chat_turns WHERE unsearched IS NULL")).fetchall():
+        if said.search(_fold(f"{r['text']}\n{r['reply'] or ''}")):
+            hide.add(r["id"])
+    for tid in hide:
+        await c.execute("UPDATE chat_turns SET unsearched=1 WHERE id=? AND unsearched IS NULL", (tid,))
 
 
 async def _forget(c, kind: str) -> bool:
@@ -774,7 +793,8 @@ async def delete_structured(kind: str, *, conn=None) -> bool:
     async with _db.get_db() as c:
         ok = await _forget(c, kind)
         await c.commit()
-        return ok
+    await _db.checkpoint()                                      # the forgotten words leave -wal too
+    return ok
 
 
 def _entry(r) -> StructuredEntry:

@@ -41,22 +41,23 @@ async def _task(text: str, **kw) -> str:
     return (await store.add_task(text, Provenance.USER_STATED, **kw))[0]
 
 
-async def _turn(text: str, reply: str | None, status: str = "done") -> str:
+async def _turn(text: str, reply: str | None, status: str = "done", at: int | None = None, data=None) -> str:
     tid = new_id()
     async with db.get_db() as c:
-        await c.execute("INSERT INTO chat_turns (id, thread, text, status, reply, at) VALUES (?,?,?,?,?,?)",
-                        (tid, "chat", text, status, reply, now_ms()))
+        await c.execute("INSERT INTO chat_turns (id, thread, text, status, reply, at, data) VALUES (?,?,?,?,?,?,?)",
+                        (tid, "chat", text, status, reply, at or now_ms(), data and json.dumps(data)))
         await c.commit()
     return tid
 
 
-async def _find(query: str, p=None) -> dict:
+async def _find(query: str, p=principals.OWNER, **args) -> dict:
+    """find as a request from `p` (default: the owner's token); None = a call from Ken's own code."""
     if p is None:
         return json.loads(await mcp_server.find(query))
     srv = mcp_server.build_server()
     tok, ptok = mcp_server._CALLER.set(p.channel), mcp_server._PRINCIPAL.set(p)
     try:
-        res = await srv.call_tool("find", {"query": query})
+        res = await srv.call_tool("find", {"query": query, **args})
     finally:
         mcp_server._PRINCIPAL.reset(ptok)
         mcp_server._CALLER.reset(tok)
@@ -179,15 +180,16 @@ async def test_the_index_follows_every_write(tmp_path):
 
 async def test_a_forget_leaves_no_word_in_the_index_or_the_file(tmp_path):
     await _setup(tmp_path)
+    other = sqlite3.connect(tmp_path / "ken.db")      # the other process (engine or ken-mcp): -wal stays
+    other.execute("SELECT count(*) FROM kv").fetchone()
     for i in range(300):                                                      # an index with some segments
         await _task(f"routine task {i} about the budget")
     await _record("people.vorpal", "Vorpal hides the wabberquex vault code")
     assert (await _find("wabberquex"))["beliefs"]
     await store.delete_structured("people.vorpal")
     assert (await _find("wabberquex"))["beliefs"] == [] and (await _find("vault"))["beliefs"] == []
-    async with db.get_db() as c:
-        await c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    raw = b"".join(p.read_bytes() for p in tmp_path.glob("ken.db*"))
+    raw = b"".join(p.read_bytes() for p in tmp_path.glob("ken.db*"))          # the file, -wal and -shm, as they are
+    other.close()
     assert b"budget" in raw                                                   # the scan reads the index
     assert b"berquex" not in raw
 
@@ -195,13 +197,7 @@ async def test_a_forget_leaves_no_word_in_the_index_or_the_file(tmp_path):
 async def test_an_older_database_fills_the_index_once(tmp_path, monkeypatch):
     await _setup(tmp_path)
     async with db.get_db() as c:                                              # as before this version
-        for t in db.SEARCHED:
-            for op in ("add", "edit", "drop"):
-                await c.execute(f"DROP TRIGGER search_{t}_{op}")
-        await c.execute("DROP TABLE search")
-        await c.execute("DROP TABLE search_rows")
-        await c.execute("DELETE FROM kv WHERE key='search_filled'")
-        await c.commit()
+        await db._drop_search(c)
     await _task("book the ferry to Hvar")
     await _record("projects.hvar_trip", "two weeks on the island")
     from ken.consent import gate
@@ -261,3 +257,66 @@ async def test_without_fts5_find_falls_back_and_writes_still_work(tmp_path, monk
     db.fts5.cache_clear()                                                     # a start with FTS5 again
     await db.init_db()
     assert sorted(_texts(await _find("walnuts"))) == ["order the walnut desk", "sand the walnut shelf"]
+
+
+async def test_a_forget_takes_the_ask_turns_that_name_the_record_out_for_good(tmp_path):
+    await _setup(tmp_path)
+    await store.upsert_structured(StructuredEntry(id="people.zorblat", kind="people.zorblat", subject="Zorblat Kade",
+                                                  content="runs the fund", provenance=Provenance.USER_STATED,
+                                                  updated_at=now_ms()), change_note="t")
+    said = await _turn("who runs the quimbly fund?", "Zorblat runs the quimbly fund.")
+    shown = await _turn("what is in the vault?", "The quimbly plans.", data={"kind": "person", "name": "zorblat"})
+    by_subject = await _turn("is Kade on the quimbly board?", "Yes, Zorblát Kade is.")      # the subject, an accent
+    other = await _turn("when is the quimbly party?", "On Friday.")
+    assert len((await _find("quimbly"))["asked"]) == 4
+    await store.delete_structured("people.zorblat")
+    assert [a["question"] for a in (await _find("quimbly"))["asked"]] == ["when is the quimbly party?"]
+    async with db.get_db() as c:                                              # a later edit does not bring it back
+        await c.execute("UPDATE chat_turns SET reply='Zorblat runs the quimbly fund, still.' WHERE id=?", (said,))
+        await c.execute("DELETE FROM kv WHERE key='search_filled'")           # nor does a fill from scratch
+        await c.commit()
+    await db.init_db()
+    assert [a["question"] for a in (await _find("quimbly"))["asked"]] == ["when is the quimbly party?"]
+    async with db.get_db() as c:
+        flags = dict(await (await c.execute("SELECT id, unsearched FROM chat_turns")).fetchall())
+    assert flags == {said: 1, shown: 1, by_subject: 1, other: None}
+
+
+async def test_without_fts5_the_index_leaves_the_file(tmp_path, monkeypatch):
+    await _setup(tmp_path)
+    await _record("people.vorpal", "Vorpal keeps the snorgleblat key")
+    monkeypatch.setattr(db, "fts5", lambda: False)
+    await db.init_db()
+    await store.delete_structured("people.vorpal")                           # a forget while the index is off
+    async with db.get_db() as c:
+        names = {r[0] for r in await (await c.execute("SELECT name FROM sqlite_master")).fetchall()}
+    assert not {n for n in names if n.startswith("search")}
+    assert b"gleblat" not in b"".join(p.read_bytes() for p in tmp_path.glob("ken.db*"))
+    monkeypatch.undo()
+    await db.init_db()                                                        # FTS5 again: filled again
+    await _record("people.nim", "Nim keeps the spare key")
+    assert [b["kind"] for b in (await _find("key"))["beliefs"]] == ["people.nim"]
+
+
+async def test_an_sqlite_with_no_fts5_empties_the_index_it_cannot_drop(tmp_path):
+    await _setup(tmp_path)
+    await _record("people.vorpal", "Vorpal keeps the snorgleblat key")
+    await _record("people.nim", "Nim keeps the spare key")
+
+    class NoModule:                                    # a connection of an SQLite built without FTS5
+        def __init__(self, c):
+            self.c = c
+
+        async def execute(self, sql, *args):
+            if sql == "DROP TABLE IF EXISTS search":
+                raise sqlite3.OperationalError("no such module: fts5")
+            return await self.c.execute(sql, *args)
+
+        def __getattr__(self, name):
+            return getattr(self.c, name)
+    async with db.get_db() as c:
+        await db._drop_search(NoModule(c))
+    await store.delete_structured("people.vorpal")    # a forget while the index is off
+    assert b"gleblat" not in b"".join(p.read_bytes() for p in tmp_path.glob("ken.db*"))
+    await db.init_db()                                 # FTS5 again: the fill drops the emptied index, fills anew
+    assert [b["kind"] for b in (await _find("key"))["beliefs"]] == ["people.nim"]

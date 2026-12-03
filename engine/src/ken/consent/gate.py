@@ -998,6 +998,7 @@ async def _resolved(ask_id: str, p, *, approved: bool, author: str, edited: str 
             await store.delete_structured(target, conn=c)
             await c.execute("DELETE FROM pending WHERE ask_id=?", (ask_id,))
             await c.commit()
+        await _db.checkpoint()                   # the forgotten words leave -wal too
         await store.log_action(author, "consent_approve_forget", target, "forgotten via card")
         await _confirm(p["conversation_id"], "Forgotten.")
         return "applied"

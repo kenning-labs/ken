@@ -13,7 +13,7 @@ from ken.contracts import Action, ActionKind, Provenance, StructuredEntry
 from ken.conversation import bus
 from ken.engine import Engine
 from ken.memory import store
-from ken.util import new_id, now_ms
+from ken.util import local_ms, new_id, now_ms
 
 OWNER = ("owner", "mcp:user")
 CODER = ("coder", "mcp:agent:coder")
@@ -71,16 +71,35 @@ async def test_changes_says_what_changed_today_and_who_changed_it(tmp_path):
                           ("ship the release notes", "tasks", "done", "owner", "owner", None)}
     assert out["changes"][0]["change"] == "done" and out["changes"][0]["task_id"] == task   # newest first
     answered = next(r for r in out["changes"] if r["change"] == "answered")
-    assert answered["answer"] == "yes" and answered["raised_by"] == "coder"
+    assert answered["answer"] == "yes" and answered["raised_by"] == "coder" and answered["type"] == "fact"
+    assert out["changes"][0]["field"] == "Status" and out["changes"][0]["now"] == "Done"     # what the change did
+    assert next(r for r in out["changes"] if r["entry"] == "nora quist" and r["change"] == "created")["now"]
     hour = out["changes"][0]["at"][:13]
-    assert out["counts"] == {"by_kind": {"tasks": 2, "people": 2}, "by_hour": {hour: 4}, "by_who": {"owner": 3, "coder": 1},
-                             "answers": {"coder": {"yes": 1}}}       # the answers to each caller's cards
+    # the yes that wrote nora quist is that write: counted once (in `answers`, it still counts as an answer)
+    assert out["counts"] == {"by_kind": {"tasks": 2, "people": 1}, "by_hour": {hour: 3}, "by_who": {"owner": 2, "coder": 1},
+                             "answers": {"coder": {"yes": 1}}, "answers_by_type": {"fact": {"yes": 1}}}
     assert out["since"].endswith("T00:00") and "more" not in out
     assert json.loads(await mcp_server.changes(since="2999-01-01"))["changes"] == []
     assert json.loads(await mcp_server.changes(until="2000-01-01"))["changes"] == []   # a window that ends before them
     assert len(json.loads(await mcp_server.changes(until="2999-01-01"))["changes"]) == 4
     assert "error" in json.loads(await mcp_server.changes(since="yesterday-ish"))
     assert "error" in json.loads(await mcp_server.changes(until="soon"))
+
+
+async def test_a_change_at_exactly_until_is_in_the_window(tmp_path):
+    await _setup(tmp_path)
+    at = local_ms("2026-12-03T10:00")
+    async with db.get_db() as c:
+        await c.execute("INSERT INTO structured (id, kind, subject, content, provenance, changelog, updated_at) "
+                        "VALUES ('projects.x', 'projects.x', '', 'x', 'user_stated', json_array(json_object("
+                        "'at', ?, 'by', 'user_stated', 'note', 'n', 'who', 'owner')), ?)", (at, at))
+        await c.commit()
+
+
+    async def window(until: str) -> list:
+        return json.loads(await mcp_server.changes(since="2026-12-03T09:00", until=until, now=at + 60_000))["changes"]
+    assert [r["entry"] for r in await window("2026-12-03T10:00")] == ["x"]
+    assert await window("2026-12-03T09:59") == []
 
 
 async def test_a_caller_sees_only_the_kinds_it_reads_and_its_own_cards(tmp_path):
@@ -173,23 +192,27 @@ async def test_a_token_says_when_it_was_last_used(tmp_path, monkeypatch):
     clock = [1_000_000]
     monkeypatch.setattr(principals, "now_ms", lambda: clock[0])
     assert (await principals.by_token(token)).id == "coder"
+    assert (await used())["coder"] == [None]                 # authenticating alone stamps nothing
+    await principals.touch(token)
     clock[0] += 30_000                                       # within the minute: no second write
-    await principals.by_token(token)
+    await principals.touch(token)
     assert await used() == {"coder": [1_000_000], "grok": [None], "old": [None]}
     clock[0] += 31_000
-    await principals.by_token(token)
+    await principals.touch(token)
     assert (await used())["coder"] == [1_061_000]
-    assert await principals.by_token(other + "x") is None    # a failed auth stamps nothing
-    assert await principals.by_token(gone) is None           # nor does a revoked token
-    assert (await used())["grok"] == [None] and (await used())["old"] == [None]
+    await principals.touch(gone)                             # a revoked token stays as it was
+    assert (await used())["old"] == [None]
     monkeypatch.undo()
     app = mcp_server.http_app("owner-secret")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         assert (await c.get("/today", headers={"authorization": f"Bearer {other}"})).status_code == 403
         assert (await c.get("/today", headers={"authorization": f"Bearer {gone}"})).status_code == 401
         listed = (await c.get("/tokens", headers={"authorization": "Bearer owner-secret"})).json()["principals"]
+        assert {p["id"]: p["tokens"][0]["last_used_at"] for p in listed}["grok"] is None   # refused: not "Connected"
+        assert (await c.post("/", headers={"authorization": f"Bearer {other}"}, json={"text": "hi"})).status_code < 400
+        listed = (await c.get("/tokens", headers={"authorization": "Bearer owner-secret"})).json()["principals"]
     used_at = {p["id"]: p["tokens"][0]["last_used_at"] for p in listed}
-    assert used_at["grok"] and used_at["old"] is None        # authenticated, then refused for its rights: still used
+    assert used_at["grok"] and used_at["old"] is None        # a call that worked: used
 
 
 async def test_a_locked_database_never_fails_a_good_token(tmp_path, monkeypatch):
@@ -292,10 +315,15 @@ async def test_reads_says_who_read_what_for_the_owner_only(tmp_path):
     out = await _as(principals.OWNER, "reads")
     assert out["agents"] == [{"who": "coder", "reads": 4, "world": 0, "kinds": None,
                               "top": {"entry": "nora quist", "count": 2}, "named": {"nora quist": 2}}]
-    assert out["entries"] == [{"entry": "nora quist", "count": 2}, {"entry": "ship the release notes", "count": 1}]
+    assert out["entries"] == [{"entry": "nora quist", "kind": None, "key": "nora quist", "count": 2},
+                              {"entry": "ship the release notes", "kind": "tasks", "key": task.id, "count": 1}]
     assert out["since"].endswith("T00:00")
     assert (await _as(coder, "reads"))["outcome"] == "forbidden"         # an agent token: who read what is not its
     assert json.loads(await mcp_server.reads(since="2999-01-01"))["agents"] == []
+    # `decide` with only some read rights: no entry of a kind it may not read, not even a name Ken does not hold
+    boss = await _as(principals.Principal("boss", frozenset({"decide", "read:people"})), "reads")
+    assert boss["entries"] == [] and "top" not in boss["agents"][0]
+    assert "release notes" not in json.dumps(boss) and "nora" not in json.dumps(boss)
 
 
 # ── the Ledger screens: who changed a record last, decisions, what a decision or a rule affects, reads ──

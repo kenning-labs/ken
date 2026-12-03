@@ -433,13 +433,14 @@ async def events_between(lo: int, hi: int, *, now: int | None = None, limit: int
         return [_event(r) for r in await cur.fetchall()]
 
 
-async def card_answers(lo: int, hi: int, *, channel: str | None = None, limit: int = 200) -> tuple[list[dict], bool]:
+async def card_answers(lo: int, hi: int, *, channel: str | None = None, limit: int | None = 200) -> tuple[list[dict], bool]:
     """The user's answers to cards in [lo, hi], newest first, from the gate's card_outcome rows:
     {card_id, kind, ask_type, outcome (approved | rejected | not_same), channel, at, kept?, dropped?,
     held?, decided_by? (the principal that answered)}. With `channel`, only the cards that channel raised (an agent token sees its own cards,
     never another's), filtered in SQL (a pre-JSON row is skipped, never an error). One answer per
     card: the newest row IN THE WINDOW wins (a failed apply retried by a second tap leaves two rows).
-    Returns (answers, more): `more` when the limit cut the OLDEST answers (page with an earlier until)."""
+    Returns (answers, more): `more` when the limit cut the OLDEST answers (page with an earlier until).
+    `limit=None`: every answer in the window (changes() counts them all)."""
     sql = ("SELECT ref, reason, at FROM audit WHERE kind='card_outcome' AND at BETWEEN ? AND ?"
            + (" AND json_valid(reason) AND json_extract(reason, '$.channel') = ?" if channel is not None else "")
            + " ORDER BY at DESC, rowid DESC")
@@ -450,7 +451,7 @@ async def card_answers(lo: int, hi: int, *, channel: str | None = None, limit: i
         async for r in cur:
             if r["ref"] in seen:
                 continue
-            if len(out) >= limit:
+            if limit is not None and len(out) >= limit:
                 more = True
                 break
             try:
@@ -460,7 +461,7 @@ async def card_answers(lo: int, hi: int, *, channel: str | None = None, limit: i
             seen.add(r["ref"])
             out.append({"card_id": r["ref"], "kind": d.get("kind", ""), "ask_type": d.get("ask_type", ""),
                         "outcome": d.get("outcome", ""), "channel": d.get("channel", ""), "at": r["at"],
-                        **{k: d[k] for k in ("kept", "dropped", "held", "decided_by") if k in d}})
+                        **{k: d[k] for k in ("kept", "dropped", "held", "decided_by", "origin") if k in d}})
     return out, more
 
 
@@ -537,13 +538,18 @@ async def last_who() -> dict[str, str | None]:
         return {r["id"]: r["who"] for r in await cur.fetchall()}
 
 
-async def changelog_since(lo: int) -> list[tuple[str, dict]]:
-    """Every changelog entry written at or after `lo`, across all records: [(kind, entry)].
+async def changelog_since(lo: int) -> list[tuple[str, dict, str]]:
+    """Every changelog entry written at or after `lo`, across all records: [(kind, entry, the content right
+    after it)]. The content after an entry is the next entry's `prev`, or the record's content now.
     ponytail: scans every record's changelog in SQL; a `changes` table (Phase 2) when it grows."""
     async with _db.get_db() as c:
-        cur = await c.execute("SELECT s.id AS kind, j.value AS entry FROM structured s, "
-                              "json_each(COALESCE(s.changelog, '[]')) j WHERE json_extract(j.value, '$.at') >= ?", (lo,))
-        return [(r["kind"], json.loads(r["entry"])) for r in await cur.fetchall()]
+        cur = await c.execute("SELECT s.id AS kind, s.content AS content, j.value AS entry FROM structured s, "
+                              "json_each(COALESCE(s.changelog, '[]')) j WHERE json_extract(j.value, '$.at') >= ? "
+                              "ORDER BY s.id, j.key", (lo,))
+        rows = [(r["kind"], json.loads(r["entry"]), r["content"]) for r in await cur.fetchall()]
+    nxt = rows[1:] + [None]
+    return [(kind, e, n[1].get("prev", content) if n and n[0] == kind else content)
+            for (kind, e, content), n in zip(rows, nxt)]
 
 
 async def audit_since(lo: int, kinds: tuple[str, ...]) -> list[dict]:

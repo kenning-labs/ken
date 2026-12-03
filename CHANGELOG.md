@@ -14,9 +14,16 @@
   - **Settings**: faces or initials, and the theme (system, light, dark), saved in the browser.
 - `PATCH /tokens/<name>` changes an agent's rights (`{"rights": [...]}`), owner only, with the same
   checks as `POST /tokens`. It never answers with a token. `POST /tokens` takes an optional
-  `platform` (40 characters) and `note` (200), and `GET /tokens` gives them with `created_at`.
-- `changes` takes `until` and gives `counts.by_hour`, and `counts.answers` (yes and no by who
-  asked) to a caller with `decide`. `reads` gives `entries`, the 10 records read most.
+  `platform` (40 characters) and `"new": true`: then a name in use gives 409, never a second token.
+  `GET /tokens` gives `platform`, `created_at` and `revoked_at`. A new token, a change of rights and
+  a revoke each write an audit row (`token_added`, `rights`, `token_revoked`), by the owner.
+- A token's `last_used_at` is stamped only by a call that worked: a refused call (403, 429) leaves it.
+- `changes` takes `until` and gives `counts.by_hour`, and to a caller with `decide`, `counts.answers`
+  (yes and no by who asked) and `counts.answers_by_type` (fact, change, commitment, conflict). The
+  counts cover every answer in the window. A yes that applied a write counts once, as the write. A
+  row says what it changed: `field`, `now`, and `was` for a caller with `decide`. `reads` gives
+  `entries`, the 10 entries read most, each with its kind and key. A caller sees an entry only when
+  it may read its kind.
 - Ask in the engine: the owner's chat with Ken moves here from the Ken Cloud gateway (`ask.py`). One
   turn is an agent loop on the `reasoning` model (`llm.overrides.Ask`) over the engine's own MCP
   tools, called in-process, with the gateway's limits (12 tool rounds, the last 24 turns), its skip

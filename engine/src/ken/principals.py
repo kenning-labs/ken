@@ -119,26 +119,30 @@ _TOUCHED: dict[str, int] = {}             # token hash -> when its last_used_at 
 
 
 async def by_token(token: str) -> Principal | None:
-    """The principal a stored token belongs to, or None (unknown or revoked). A match stamps the token's
-    last_used_at (at most once a minute); a failed one stamps nothing."""
+    """The principal a stored token belongs to, or None (unknown or revoked). It stamps nothing: the
+    HTTP gate calls touch() once the call has succeeded."""
     if not token:
         return None
-    h = _hash(token)
     async with _db.get_db() as c:
         row = await (await c.execute(
             "SELECT t.principal FROM tokens t JOIN principals p ON p.id = t.principal "
-            "WHERE t.hash=? AND t.revoked_at IS NULL AND p.revoked_at IS NULL", (h,))).fetchone()
-    p = await resolve(row["principal"]) if row else None
-    now = now_ms()
-    if p is not None and not 0 <= now - _TOUCHED.get(h, now - 60_000) < 60_000:
-        _TOUCHED[h] = now
-        try:
-            async with _db.get_db() as c:
-                await c.execute("UPDATE tokens SET last_used_at=? WHERE hash=?", (now, h))
-                await c.commit()
-        except Exception:  # bookkeeping (a locked database) must never fail a good token: logged
-            logging.getLogger("ken.principals").warning("last_used_at not written for %s", h[:8], exc_info=True)
-    return p
+            "WHERE t.hash=? AND t.revoked_at IS NULL AND p.revoked_at IS NULL", (_hash(token),))).fetchone()
+    return await resolve(row["principal"]) if row else None
+
+
+async def touch(token: str) -> None:
+    """Stamp a stored token's last_used_at (at most once a minute): a call it authenticated has succeeded.
+    A refused call (403, 429) stamps nothing, so "Connected" means a call that worked."""
+    h, now = _hash(token), now_ms()
+    if 0 <= now - _TOUCHED.get(h, now - 60_000) < 60_000:
+        return
+    _TOUCHED[h] = now
+    try:
+        async with _db.get_db() as c:
+            await c.execute("UPDATE tokens SET last_used_at=? WHERE hash=? AND revoked_at IS NULL", (now, h))
+            await c.commit()
+    except Exception:  # bookkeeping (a locked database) must never fail a good token: logged
+        logging.getLogger("ken.principals").warning("last_used_at not written for %s", h[:8], exc_info=True)
 
 
 async def any_token() -> bool:
@@ -157,6 +161,19 @@ def any_token_sync() -> bool:
         return False                      # no tokens table yet: no stored token
 
 
+class NameInUse(ValueError):
+    """POST /tokens with "new": the name already has a principal (live or revoked)."""
+
+
+async def _audit(kind: str, name: str, **reason) -> None:
+    """One audit row per change to who may call Ken: the owner made it (`ken token`, the web UI)."""
+    tok = _db.WHO.set(OWNER_ID)
+    try:
+        await _db.audit(kind, name, json.dumps(reason, sort_keys=True))
+    finally:
+        _db.WHO.reset(tok)
+
+
 def _check_rights(rights) -> None:
     bad = [r for r in rights or [] if not valid_right(r)]
     if bad:
@@ -164,9 +181,10 @@ def _check_rights(rights) -> None:
                          f"or read:<kind> / propose:<kind> for a kind in {', '.join(KINDS)}")
 
 
-async def add(name: str, rights: list[str] | None, platform: str = "", note: str = "") -> tuple[str, str]:
-    """A new token for principal `name` (created with `rights`, `platform` and `note` when new; an existing
-    principal keeps them unless `rights` is given). Returns (the token, shown once; its short id)."""
+async def add(name: str, rights: list[str] | None, platform: str = "", *, new: bool = False) -> tuple[str, str]:
+    """A new token for principal `name` (created with `rights` and `platform` when new; an existing
+    principal keeps them unless `rights` is given). With `new`, an existing name is refused (NameInUse).
+    Returns (the token, shown once; its short id)."""
     if not _NAME.match(name or ""):
         raise ValueError("a name is 1-40 characters: a-z, 0-9 and '-', starting with a letter or digit")
     if name == OWNER_ID or name in config_agents():
@@ -175,18 +193,23 @@ async def add(name: str, rights: list[str] | None, platform: str = "", note: str
     token = secrets.token_urlsafe(32)
     now = now_ms()
     async with _db.get_db() as c:
-        row = await (await c.execute("SELECT revoked_at FROM principals WHERE id=?", (name,))).fetchone()
+        row = await (await c.execute("SELECT revoked_at, rights FROM principals WHERE id=?", (name,))).fetchone()
+        if row is not None and new:
+            raise NameInUse(f"'{name}' is in use; choose another name")
         if row is not None and row["revoked_at"]:
             raise ValueError(f"'{name}' is revoked; choose another name")
+        was = None if row is None else json.loads(row["rights"])
         if row is None:
             if not rights:
                 raise ValueError("a new principal needs --rights")
-            await c.execute("INSERT INTO principals (id, rights, created_at, platform, note) VALUES (?,?,?,?,?)",
-                            (name, json.dumps(sorted(set(rights))), now, platform or None, note or None))
+            await c.execute("INSERT INTO principals (id, rights, created_at, platform) VALUES (?,?,?,?)",
+                            (name, json.dumps(sorted(set(rights))), now, platform or None))
         elif rights:
             await c.execute("UPDATE principals SET rights=? WHERE id=?", (json.dumps(sorted(set(rights))), name))
         await c.execute("INSERT INTO tokens (hash, principal, created_at) VALUES (?,?,?)", (_hash(token), name, now))
         await c.commit()
+    await _audit("token_added", name, token=_hash(token)[:8], platform=platform or None,
+                 to=sorted(set(rights)) if rights else was, **({"from": was} if was is not None else {}))
     return token, _hash(token)[:8]
 
 
@@ -197,21 +220,25 @@ async def set_rights(name: str, rights: list[str]) -> bool:
         raise ValueError("send at least one right; to take every right away, revoke the name")
     _check_rights(rights)
     async with _db.get_db() as c:
+        row = await (await c.execute("SELECT rights FROM principals WHERE id=? AND revoked_at IS NULL", (name,))).fetchone()
         cur = await c.execute("UPDATE principals SET rights=? WHERE id=? AND revoked_at IS NULL",
                               (json.dumps(sorted(set(rights))), name))
         await c.commit()
+    if cur.rowcount > 0:
+        await _audit("rights", name, **{"from": json.loads(row["rights"]), "to": sorted(set(rights))})
     return cur.rowcount > 0
 
 
 async def listing() -> list[dict]:
-    """Every principal made with `ken token add`, with its rights, platform, note, when it was made (ms epoch)
-    and its tokens (short ids only), each with last_used_at (ms epoch, None = never): when it last authenticated."""
+    """Every principal made with `ken token add`, with its rights, platform, when it was made and revoked (ms
+    epoch) and its tokens (short ids only), each with last_used_at (ms epoch, None = never): when it last authenticated."""
     async with _db.get_db() as c:
         ps = await (await c.execute("SELECT * FROM principals ORDER BY created_at")).fetchall()
         ts = await (await c.execute("SELECT hash, principal, created_at, revoked_at, last_used_at FROM tokens "
                                     "ORDER BY created_at")).fetchall()
     return [{"id": p["id"], "rights": json.loads(p["rights"]), "revoked": bool(p["revoked_at"]),
-             "platform": p["platform"], "note": p["note"], "created_at": p["created_at"],
+             "platform": p["platform"], "created_at": p["created_at"],
+             "revoked_at": p["revoked_at"],
              "tokens": [{"id": t["hash"][:8], "revoked": bool(t["revoked_at"]), "last_used_at": t["last_used_at"]}
                         for t in ts if t["principal"] == p["id"]]}
             for p in ps]
@@ -228,6 +255,8 @@ async def revoke(name: str, token_id: str = "") -> bool:
             cur = await c.execute("UPDATE principals SET revoked_at=? WHERE id=? AND revoked_at IS NULL", (now, name))
             await c.execute("UPDATE tokens SET revoked_at=? WHERE principal=? AND revoked_at IS NULL", (now, name))
         await c.commit()
+    if cur.rowcount > 0:
+        await _audit("token_revoked", name, token=token_id or None)
     return cur.rowcount > 0
 
 

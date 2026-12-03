@@ -585,7 +585,9 @@ async def _drop_search(conn) -> None:
     except sqlite3.OperationalError:                        # no such module: fts5
         for (t,) in await (await conn.execute("SELECT name FROM sqlite_master WHERE name IN "
                                               "('search_data', 'search_idx', 'search_docsize', 'search_content')")).fetchall():
-            await conn.execute(f"DELETE FROM {t}")
+            # search_data rows 1 and 10 hold counts and segment ids, no word: without them, SQLite before
+            # 3.5x cannot open the table to drop it
+            await conn.execute(f"DELETE FROM {t}" + (" WHERE id NOT IN (1, 10)" if t == "search_data" else ""))
     await conn.execute("DROP TABLE IF EXISTS search_rows")
     await conn.execute("DELETE FROM kv WHERE key='search_filled'")
     await conn.commit()

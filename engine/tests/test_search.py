@@ -364,3 +364,37 @@ async def test_a_word_inside_another_word_is_not_a_hit(tmp_path):
     await _task("buy a notebook")
     await _task("book the venue")
     assert _texts(await _find("book")) == ["book the venue"]
+
+
+async def _forget_named(kind: str, subject: str = "") -> None:
+    await store.upsert_structured(StructuredEntry(id=kind, kind=kind, subject=subject, content="a note",
+                                                  provenance=Provenance.USER_STATED, updated_at=now_ms()), change_note="t")
+    await store.delete_structured(kind)
+
+
+async def test_a_forgotten_person_takes_the_turns_that_say_a_part_of_the_name(tmp_path):
+    await _setup(tmp_path)
+    await _turn("did Ruth send the deck?", "Not yet.")                        # the first name only
+    await _turn("is the deck for the Lindy hop?", "Yes.")                     # 'lin' inside a word: no name
+    await _turn("what is in the quimbly deck?", "The fund plans.")           # its details, not its name: stays
+    await _forget_named("people.ruth_lin", "Ruth Lin")
+    assert sorted(a["question"] for a in (await _find("deck"))["asked"]) == [
+        "is the deck for the Lindy hop?", "what is in the quimbly deck?"]
+
+
+async def test_a_forgotten_preference_hides_only_the_turns_that_showed_it(tmp_path):
+    await _setup(tmp_path)
+    await _turn("how many hours did I log?", "Twelve hours.")                 # says the title, a common word
+    await _turn("when do I start?", "After 10.", data={"kind": "preference", "name": "hours"})
+    await _forget_named("preferences.hours")
+    assert [a["question"] for a in (await _find("hours start log"))["asked"]] == ["how many hours did I log?"]
+
+
+async def test_a_forget_never_hides_every_turn(tmp_path):
+    await _setup(tmp_path)
+    await _turn("ask Al about the barn", "He fixed it.")
+    await _turn("is the barn painted?", "Red.")
+    for kind in ("people._", "people.al", "projects.the"):                    # an empty, a short, a common name
+        await _forget_named(kind)
+    assert len((await _find("barn"))["asked"]) == 2
+    assert [store._said(k, "") for k in ("people._", "people.al", "projects.the")] == [None] * 3

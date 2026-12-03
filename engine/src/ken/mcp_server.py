@@ -1885,7 +1885,9 @@ def build_server():
 
     @tool(name="forget", description=(
         "Forget a saved belief by kind and name (a card confirms). `at` = when this was said; older than "
-        "the record's last update = `stale`, nothing forgotten."))
+        "the record's last update = `stale`, nothing forgotten. Search then no longer finds the record, nor an Ask "
+        "chat turn that showed it or (for a person or a project) says its name or a part of a person's name. A chat "
+        "turn that tells its details without its name stays searchable, and every chat keeps its text."))
     async def forget_tool(kind: str, name: str, source: str = "", provenance: str = "agent", at: str = "") -> str:
         return await typed("forget", {"kind": kind, "name": name, "at": at}, source=source, provenance=provenance)
 

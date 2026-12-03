@@ -128,8 +128,11 @@ and id. Triggers on the four tables add, change and remove a row's words in the 
 change removes the old words with FTS5's `delete` command and the row's old values. The index is in
 secure-delete mode, and every connection sets `PRAGMA secure_delete`: a forget leaves none of the record's
 words in the index or in the file, and a checkpoint (`db.checkpoint`) right after it empties `-wal`. A
-forget also sets `unsearched` on each Ask turn that names the record (`store._unchat`): a trigger takes its
-words out, and it has no `search_rows` row, so no edit and no fill adds it back. The turn's stored text stays.
+forget also sets `unsearched` on each Ask turn whose data showed the record, and for a person or a project on
+each turn that says its name (`store._said`: the title, the subject and, for a person, each name part of 3
+letters or more; never a shorter or a common word). A trigger takes its words out, and it has no `search_rows`
+row, so no edit and no fill adds it back. A turn that tells the record's details without its name stays
+searchable, and the turn's stored text stays.
 The first start fills the index once (`db._fill_search`, kv `search_filled`), in one transaction.
 
 A SQLite with no FTS5, or older than 3.42 (no secure-delete): `db.fts5()` logs one error, the start removes

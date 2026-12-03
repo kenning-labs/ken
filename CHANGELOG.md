@@ -20,9 +20,12 @@
     record's words from the index (FTS5 secure-delete). Every connection now sets `PRAGMA secure_delete`, so
     the bytes of a removed row are zeroed in the file. After a forget, Ken checkpoints the WAL, so its words do
     not stay in `-wal`.
-  - A forget also takes out of the index, for good, each Ask turn that names the record: in its data, its
-    question or its answer (the record's name or its subject, any case or accent). The turn keeps its stored
-    question and answer. A later change blanks them, together with the text that the inbox keeps.
+  - A forget also takes out of the index, for good, each Ask turn whose data showed the record. For a person
+    or a project, it also takes out each turn whose question or answer says its name or its subject (any case
+    or accent), and for a person each part of the name of 3 letters or more ("Ruth"). For any other kind (a
+    preference, a fact), only the turns whose data showed it. A turn that tells the record's details without
+    its name stays searchable. Every turn keeps its stored question and answer: a later change clears chat
+    text, together with the text that the inbox keeps.
   - Restart every engine process right after the upgrade. The first start fills the index once from the rows
     you have, in one transaction (kv `search_filled`). A start that stops before the end leaves nothing, and the
     next start fills it again. On a test database with 100,000 commitments and 30,000 records, the fill took

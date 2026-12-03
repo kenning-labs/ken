@@ -24,7 +24,7 @@ from ..contracts import (
     Task,
     orient,
 )
-from ..util import find_words, new_id, norm, now_ms, split_deadline, title_of
+from ..util import FIND_SKIP, find_words, new_id, norm, now_ms, split_deadline, title_of
 
 # ── evidence serde (one shape, shared by the store and the consent gate) ────
 
@@ -738,16 +738,33 @@ def _fold(text: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(ch))
 
 
+_NAMED = ("people", "projects", "orgs")       # the kinds whose title is a name that a chat says
+
+
+def _said(kind: str, subject: str | None) -> re.Pattern | None:
+    """The names of a named record that a chat may say: its title and subject, and for a person each part of
+    them (Ruth, Lin). None for any other kind (a preference called "hours" is no name), and never a name under
+    3 letters or a common word, so a forget never hides every turn."""
+    if kind.split(".", 1)[0] not in _NAMED:
+        return None
+    full = {" ".join(re.findall(r"\w+", _fold(n))) for n in (title_of(kind), subject or "") if n.lower() != "you"}
+    parts = {w for n in full for w in n.split()} if kind.startswith("people.") else set()
+    names = {n for n in full | parts if len(n) >= 3 and n not in FIND_SKIP}
+    if not names:
+        return None
+    return re.compile("|".join(r"\b" + r"\W+".join(map(re.escape, n.split())) + r"\b" for n in names))
+
+
 async def _unchat(c, kind: str) -> None:
     """A forgotten record leaves Ask's answers too: a turn whose data names it keeps only its text (type
     text, no data), and its sources lose the ref. That turn, and each turn whose question or answer says the
-    record's name (its title or its subject), leaves the search index for good: `unsearched` (a trigger takes
-    its words out, and the fill skips it). ponytail: the question and the reply stay stored, as the inbox keeps
-    a write's text; a forget that blanks them is its own change. Reads every turn: a forget is rare."""
+    name of a named record (_said), leaves the search index for good: `unsearched` (a trigger takes its words
+    out, and the fill skips it). A turn that tells the record's details without its name stays searchable.
+    ponytail: the question and the reply stay stored, as the inbox keeps a write's text; a forget that blanks
+    them is its own change. Reads every turn: a forget is rare."""
     name = title_of(kind).lower()
     subject = await (await c.execute("SELECT subject FROM structured WHERE id=?", (kind,))).fetchone()
-    names = {_fold(n) for n in (name, subject[0] if subject else "") if n.strip() and n.lower() != "you"}
-    said = re.compile("|".join(r"\b" + r"\W+".join(map(re.escape, n.split())) + r"\b" for n in names))
+    said = _said(kind, subject[0] if subject else None)
     hide = set()
     rows = await (await c.execute("SELECT id, type, data, sources FROM chat_turns "
                                   "WHERE lower(data) LIKE ?1 OR lower(sources) LIKE ?1", (f"%{name}%",))).fetchall()
@@ -759,9 +776,10 @@ async def _unchat(c, kind: str) -> None:
                             ("text" if held else r["type"], None if held else r["data"],
                              json.dumps(keep, ensure_ascii=False), r["id"]))
             hide.add(r["id"])
-    for r in await (await c.execute("SELECT id, text, reply FROM chat_turns WHERE unsearched IS NULL")).fetchall():
-        if said.search(_fold(f"{r['text']}\n{r['reply'] or ''}")):
-            hide.add(r["id"])
+    if said:
+        for r in await (await c.execute("SELECT id, text, reply FROM chat_turns WHERE unsearched IS NULL")).fetchall():
+            if said.search(_fold(f"{r['text']}\n{r['reply'] or ''}")):
+                hide.add(r["id"])
     for tid in hide:
         await c.execute("UPDATE chat_turns SET unsearched=1 WHERE id=? AND unsearched IS NULL", (tid,))
 

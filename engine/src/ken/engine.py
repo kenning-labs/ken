@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 
+from . import db as _db
 from . import principals
 from .agents.assistant import READS, reconcile
 from .agents.base import Context
@@ -91,12 +92,17 @@ class Engine:
         await bus.mark_handled_many(done)
 
     async def _dispatch_action(self, action) -> None:
-        if action.kind == ActionKind.MESSAGE:
-            await self._reconcile(action)
-        elif action.kind == ActionKind.ACTION_RESPONSE:
-            await self._dispatch_token(action)
-        elif action.kind == ActionKind.TOOL:
-            await self._dispatch_tool(action)
+        # every write this action makes belongs to its sender: the audit rows and the changelog stamp it
+        who = _db.WHO.set(action.principal or principals.id_of_channel(action.channel) or "")
+        try:
+            if action.kind == ActionKind.MESSAGE:
+                await self._reconcile(action)
+            elif action.kind == ActionKind.ACTION_RESPONSE:
+                await self._dispatch_token(action)
+            elif action.kind == ActionKind.TOOL:
+                await self._dispatch_tool(action)
+        finally:
+            _db.WHO.reset(who)
 
     # the typed writes an interface may post without a model turn: one capture each
     _TOOLS = frozenset({"add_task", "complete_task", "discard_task", "reschedule_task", "log_event",

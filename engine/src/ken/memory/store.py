@@ -436,7 +436,7 @@ async def events_between(lo: int, hi: int, *, now: int | None = None, limit: int
 async def card_answers(lo: int, hi: int, *, channel: str | None = None, limit: int = 200) -> tuple[list[dict], bool]:
     """The user's answers to cards in [lo, hi], newest first, from the gate's card_outcome rows:
     {card_id, kind, ask_type, outcome (approved | rejected | not_same), channel, at, kept?, dropped?,
-    held?}. With `channel`, only the cards that channel raised (an agent token sees its own cards,
+    held?, decided_by? (the principal that answered)}. With `channel`, only the cards that channel raised (an agent token sees its own cards,
     never another's), filtered in SQL (a pre-JSON row is skipped, never an error). One answer per
     card: the newest row IN THE WINDOW wins (a failed apply retried by a second tap leaves two rows).
     Returns (answers, more): `more` when the limit cut the OLDEST answers (page with an earlier until)."""
@@ -460,7 +460,7 @@ async def card_answers(lo: int, hi: int, *, channel: str | None = None, limit: i
             seen.add(r["ref"])
             out.append({"card_id": r["ref"], "kind": d.get("kind", ""), "ask_type": d.get("ask_type", ""),
                         "outcome": d.get("outcome", ""), "channel": d.get("channel", ""), "at": r["at"],
-                        **{k: d[k] for k in ("kept", "dropped", "held") if k in d}})
+                        **{k: d[k] for k in ("kept", "dropped", "held", "decided_by") if k in d}})
     return out, more
 
 
@@ -507,7 +507,9 @@ async def upsert_structured(entry: StructuredEntry, *, change_note: str, conn=No
     to apply the write and clear the pending ask together, so a mid-write failure
     cannot lose an approval. When `conn` is given, the caller commits."""
     change = Change(at=now_ms(), by=entry.provenance, note=change_note)
-    change_json = json.dumps({"at": change.at, "by": change.by.value, "note": change.note})
+    # who: the principal the write belongs to ('' = Ken itself); card: the card it went through
+    change_json = json.dumps({"at": change.at, "by": change.by.value, "note": change.note, "who": _db.WHO.get(),
+                              **({"card": _db.CARD.get()} if _db.CARD.get() else {})})
     params = (entry.id, entry.kind, entry.subject, entry.content,
               evidence_dump(entry.evidence), entry.confidence, entry.provenance.value,
               change_json, now_ms(), entry.url, change_json)
@@ -517,6 +519,36 @@ async def upsert_structured(entry: StructuredEntry, *, change_note: str, conn=No
     async with _db.get_db() as c:
         await c.execute(_UPSERT_STRUCTURED_SQL, params)
         await c.commit()
+
+
+async def changelog(kind: str) -> list[dict]:
+    """One record's changelog, oldest first: [{at, by (provenance), note, who?, card?, prev?}]. `prev` = the
+    content a revision replaced; `who` is missing on entries written before Ken kept it."""
+    async with _db.get_db() as c:
+        row = await (await c.execute("SELECT changelog FROM structured WHERE id=?", (kind,))).fetchone()
+    return [e for e in json.loads(row["changelog"] or "[]") if isinstance(e, dict)] if row else []
+
+
+async def changelog_since(lo: int) -> list[tuple[str, dict]]:
+    """Every changelog entry written at or after `lo`, across all records: [(kind, entry)].
+    ponytail: scans every record's changelog in SQL; a `changes` table (Phase 2) when it grows."""
+    async with _db.get_db() as c:
+        cur = await c.execute("SELECT s.id AS kind, j.value AS entry FROM structured s, "
+                              "json_each(COALESCE(s.changelog, '[]')) j WHERE json_extract(j.value, '$.at') >= ?", (lo,))
+        return [(r["kind"], json.loads(r["entry"])) for r in await cur.fetchall()]
+
+
+async def audit_since(lo: int, kinds: tuple[str, ...]) -> list[dict]:
+    """The audit rows of `kinds` written at or after `lo`, newest first, with who and the card, and the
+    text of the task or the event the row names (its ref is that id): [{kind, ref, reason, at, principal,
+    card, task, event}]."""
+    marks = ",".join("?" * len(kinds))
+    async with _db.get_db() as c:
+        cur = await c.execute(
+            "SELECT a.kind, a.ref, a.reason, a.at, a.principal, a.card, t.text AS task, e.summary AS event FROM audit a "
+            "LEFT JOIN tasks t ON t.id = a.ref LEFT JOIN events e ON e.id = a.ref "
+            f"WHERE a.kind IN ({marks}) AND a.at >= ? ORDER BY a.at DESC, a.rowid DESC", (*kinds, lo))
+        return [dict(r) for r in await cur.fetchall()]
 
 
 async def _unown(c, kind: str) -> None:

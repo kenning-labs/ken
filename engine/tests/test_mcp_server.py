@@ -677,7 +677,7 @@ async def test_world_lists_what_ken_knows_with_links_and_the_tasks_that_name_eac
     assert (recipes["open"], recipes["late"]) == (2, 1)
     assert recipes["tasks"][0] == {"id": late, "text": "ask Ruth about the recipes in app toolbar",
                                   "deadline": mcp_server._iso(now - 3_600_000), "late": True,
-                                  "project": None, "owner": None, "evidence": []}   # the one task-row shape
+                                  "project": None, "owner": None, "owner_type": None, "evidence": []}   # the one task-row shape
     assert recipes["tasks"][1]["late"] is False                                        # the date-only task
     assert recipes["people"] == [{"name": "ruth van dalen", "rel": "member", "text": "ruth van dalen is a member of recipes in app"}]
     assert recipes["assets"] == [{"name": "design file", "rel": "part_of", "text": "design file is part of recipes in app",
@@ -924,7 +924,8 @@ def test_every_tool_says_what_it_does_to_the_users_data():
         assert hints["readOnlyHint"] is (does == "read") and hints["destructiveHint"] is (does == "remove"), name
         assert hints["openWorldHint"] is False, name
     reads = {n for n, (_, does) in mcp_server.TOOL_LABELS.items() if does == "read"}
-    assert reads == {"tasks", "events", "get_context", "who_is", "world", "find", "chat_history", "pending", "inbox"}
+    assert reads == {"tasks", "events", "get_context", "who_is", "world", "find", "chat_history", "pending", "inbox",
+                     "changes"}
     assert {n for n, (_, does) in mcp_server.TOOL_LABELS.items() if does == "remove"} == {"discard_task", "forget"}
 
 

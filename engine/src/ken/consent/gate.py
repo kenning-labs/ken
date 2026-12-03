@@ -30,6 +30,7 @@ from ..contracts import (
 )
 from ..conversation import bus
 from ..memory import store
+from ..principals import id_of_channel
 from ..util import (
     display_name,
     gone,
@@ -741,6 +742,8 @@ async def _apply(proposal, *, conversation_id: str, author: str) -> str:
             evidence=list(proposal.evidence),
             project=await _project_of(getattr(proposal, "meta", None)),
             owner=(getattr(proposal, "meta", None) or {}).get("owner"))
+        if created:
+            await store.log_action(author, "task_added", _id, "added")
         return "task" if created else "task_exists"   # idempotent: a re-proposed task is a no-op
 
     if intent == "complete":
@@ -800,12 +803,14 @@ async def _apply(proposal, *, conversation_id: str, author: str) -> str:
         # back to now only when the proposer left it unset.
         at = proposal.at if proposal.at is not None else now_ms()
         until = await _until_of((getattr(proposal, "meta", None) or {}).get("until"), proposal.intent)
+        eid = new_id()
         async with _db.get_db() as c:
             await c.execute(
                 "INSERT INTO events (id, summary, at, provenance, evidence, until) VALUES (?,?,?,?,?,?)",
-                (new_id(), proposal.content, at, proposal.provenance.value,
+                (eid, proposal.content, at, proposal.provenance.value,
                  store.evidence_dump(list(proposal.evidence)), until))
             await c.commit()
+        await store.log_action(author, "event_logged", eid, "logged")
         return "event"
 
     raise ValueError(f"unknown proposal intent: {intent!r}")
@@ -841,6 +846,21 @@ async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = 
         return "no_pending"                    # silent: the real outcome was already posted
     if conversation_id is not None and p["conversation_id"] != conversation_id:
         return "no_pending"                    # a token resolves only its own conversation's ask
+    # what the card applies belongs to the principal that raised it, through this card (changes()); a
+    # value the decider rewrote is theirs (a batch: per item, below)
+    decider = _DECIDER.get() or _db.WHO.get()
+    mine = bool((edited or "").strip()) and p["ask_type"] != "batch"
+    who = _db.WHO.set(decider if mine else id_of_channel(p["raised_by"]) or "")
+    card = _db.CARD.set(ask_id)
+    try:
+        return await _resolved(ask_id, p, approved=approved, author=author, edited=edited, decider=decider)
+    finally:
+        _db.CARD.reset(card)
+        _db.WHO.reset(who)
+
+
+async def _resolved(ask_id: str, p, *, approved: bool, author: str, edited: str | None, decider: str) -> str:
+    """resolve() past the lookup: apply or drop the open card `p`."""
     if p["ask_type"] == "identity":
         return await _resolve_identity(ask_id, p, approved=approved, edit=(edited or "").strip(), author=author)
     if not approved:
@@ -941,13 +961,18 @@ async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = 
                 if kind in existing and not own:
                     held.append(it["name"])
                     continue
-                await store.upsert_structured(StructuredEntry(
-                    id=kind, kind=kind, subject=it["name"], content=str(e.get("note") or it["note"]),
-                    evidence=[] if own else store.evidence_load(p["evidence"]),
-                    confidence=1.0 if own else 0.8,
-                    provenance=Provenance.USER_STATED if own else Provenance.USER_INSTRUCTED,
-                    url=it.get("url") or None),
-                    change_note=f"hydrated; approved by {author}", conn=c)
+                who = _db.WHO.set(decider) if own else None     # a rewritten item is the decider's
+                try:
+                    await store.upsert_structured(StructuredEntry(
+                        id=kind, kind=kind, subject=it["name"], content=str(e.get("note") or it["note"]),
+                        evidence=[] if own else store.evidence_load(p["evidence"]),
+                        confidence=1.0 if own else 0.8,
+                        provenance=Provenance.USER_STATED if own else Provenance.USER_INSTRUCTED,
+                        url=it.get("url") or None),
+                        change_note=f"hydrated; approved by {author}", conn=c)
+                finally:
+                    if who is not None:
+                        _db.WHO.reset(who)
                 kept.append(it["name"])
             for it in items:                           # links last: a batch-mate now exists (or was dropped)
                 if it["name"] in kept or it["name"] in held:
@@ -994,14 +1019,16 @@ async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = 
     if p["ask_type"] == "event":
         # an approved event from an untrusted source: the user vouched for it, so it is theirs
         until = await _until_of((json.loads(p["meta"]) if p["meta"] else {}).get("until"), p["kind"])
+        eid = new_id()
         async with _db.get_db() as c:
             await c.execute(
                 "INSERT INTO events (id, summary, at, provenance, evidence, until) VALUES (?,?,?,?,?,?)",
-                (new_id(), edit or p["content"], p["at"] if p["at"] is not None else now_ms(),
+                (eid, edit or p["content"], p["at"] if p["at"] is not None else now_ms(),
                  (Provenance.USER_STATED if edit else Provenance.USER_INSTRUCTED).value, p["evidence"], until))
             await c.execute("DELETE FROM pending WHERE ask_id=?", (ask_id,))
             await c.commit()
         await store.log_action(author, "consent_approve_event", p["kind"], "logged via card")
+        await store.log_action(author, "event_logged", eid, "logged via card")
         await _confirm(p["conversation_id"], "Logged.")
         return "applied"
 
@@ -1019,6 +1046,8 @@ async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = 
             await c.execute("DELETE FROM pending WHERE ask_id=?", (ask_id,))
             await c.commit()
         await store.log_action(author, "consent_approve_task", text, "approved via card")
+        if created:
+            await store.log_action(author, "task_added", _id, "added via card")
         await _confirm(p["conversation_id"], "Saved." if created else "Already on your list.")
         return "applied"
 

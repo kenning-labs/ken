@@ -320,9 +320,10 @@ cron or launchd. Nothing waiting means nothing sent. Try it with `ken push --dry
 | Tool | What it does |
 |---|---|
 | `tasks`, `get_context` | open (or closed) commitments, each in a deadline lane (overdue, today, this week, someday); everything that matters for one commitment, with the evidence for each item |
-| `who_is`, `find`, `world`, `events` | one person or project, a search, your whole world, what happened in a date range (with `answers=true`, also your yes/no on cards; an agent sees only the answers to its own cards) |
+| `who_is`, `find`, `world`, `events` | one person or project (with its history: who changed it, when), a search, your whole world, what happened in a date range (with `answers=true`, also your yes/no on cards; an agent sees only the answers to its own cards) |
+| `changes` | what changed in Ken since a time (default: today) and who changed it: you, an agent or Ken, with the card it went through, and counts by kind and by who |
 | `add_task`, `complete_task`, `discard_task`, `reschedule_task`, `schedule_task` | commitment writes |
-| `assign_task`, `link_tasks` | who does a commitment; which commitment waits on which |
+| `assign_task`, `link_tasks` | who does a commitment (a person, or an agent by its token name); which commitment waits on which |
 | `log_event`, `remember`, `forget` | events, people, projects, preferences, facts |
 | `tell`, `chat_history` | a free-text report, which Ken turns into the right writes; one client's earlier `tell` messages and Ken's replies |
 | `hydrate` | day zero: build your world in batches you confirm |

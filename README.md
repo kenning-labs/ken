@@ -362,6 +362,7 @@ cron or launchd. Nothing waiting means nothing sent. Try it with `ken push --dry
 | `tell`, `chat_history` | a free-text report, which Ken turns into the right writes; one client's earlier `tell` messages and Ken's replies |
 | `hydrate` | day zero: build your world in batches you confirm |
 | `pending`, `decide` | the open cards, and your answer to one |
+| `cards`, `card`, `answer` | the card API: the open and the answered cards; one card, with what its answer changed; an answer that returns the closed card |
 | `inbox`, `inbox_chat`, `inbox_apply`, `inbox_close` | what the Dreamer found overnight, and your answer |
 
 `tasks`, `get_context`, `who_is`, `find` and `world` also take `as_of` (a date or a time): the answer

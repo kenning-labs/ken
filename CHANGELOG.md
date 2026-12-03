@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Card API (Phase 2, step 3): three new MCP tools, for the web UI, agents and the Paperclip panel.
+  `pending` and `decide` stay as they are.
+  - `cards(status, since)`: the open cards (as `pending`), the cards answered since `since` (default:
+    the last 30 days, as `events(answers=true)`), or all. Each card has `status`: open | answered.
+  - `card(card_id)`: one card. An answered card has its `answer`, `when` and `changes`: what the answer
+    changed in the ledger, as `changes()` lists it (from the `changes` table, by card).
+  - `answer(card_id, approved, edited)`: `decide`, then the card as it stands (`status: answered`).
+  - Rights: `cards` and `card` need `read:any`, `answer` needs `decide`. An agent token sees only the
+    cards its own writes raised.
 - Ledger: `as_of` reads and valid time (Phase 2, step 2). `tasks`, `get_context`, `who_is`, `find` and
   `world` take an optional `as_of` (a local ISO date or datetime; a date alone is its whole local day):
   the answer as the ledger stood then, from the `changes` table, with times relative to then. A forgotten

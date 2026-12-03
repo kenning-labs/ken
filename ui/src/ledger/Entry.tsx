@@ -9,7 +9,7 @@ import { YOU, actorOf, cardLabel } from "../home/model";
 import { type Actor, Face, Icon, Peek, State, toast } from "../parts";
 import { dateOnly, dayLabel, hm, parseLocal, shortDate } from "../time";
 import { type Entry, type Kind, KINDS, type Link as Lk, type Row, type Ruling, type Task, type World, affecting,
-  changer, dueLabel, entryPath, kindOf, kindOfNoun, laneOf, ledger, ownerActor, person, splitWhy } from "./data";
+  changer, deadlineLane, dueLabel, entryPath, kindOf, kindOfNoun, laneOf, ledger, ownerActor, person, splitWhy } from "./data";
 import { AffectChips, Readers, useAgents, useDone, useTasks, useWorld } from "./shared";
 
 export function EntryPage() {
@@ -250,7 +250,7 @@ function CommitmentEntry({ id }: { id: string }) {
   const lane = laneOf(t, now);
   const owner = ownerActor(t);
   const deadline = dueLabel(t, now);
-  const wasLate = lane === "overdue";                       // the deadline passed: the line under the title stays
+  const wasLate = deadlineLane(t.deadline, now) === "overdue";   // the deadline passed: the line under the title stays
   const late = t.status === "open" && wasLate && !isDone;
   const open = t.status === "open" && !isDone;
   const mine = (changes.data?.changes ?? []).filter((c) => c.task_id === id);

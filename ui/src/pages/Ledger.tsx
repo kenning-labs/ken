@@ -2,8 +2,10 @@
 // switcher (a select on a phone), the commitments' scopes, a "Changed by" filter, one visual per kind:
 // commitments on a board by lane, projects and people as cards, decisions as rows with what they affect,
 // rules as tiles. An entry opens its own page (ledger/Entry.tsx).
-import { useState } from "react";
+import { type MouseEvent, useState } from "react";
+import { flushSync } from "react-dom";
 import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router";
+import type { Lane } from "../api";
 import { type Kind, KINDS, LANES, RECENT, type Row, type Ruling, type Task, type World, affecting, changer, changers,
   dueLabel, entryPath, kindOf, laneOf, ownerActor, person, splitWhy } from "../ledger/data";
 import { EntryPage } from "../ledger/Entry";
@@ -93,10 +95,19 @@ function NoMatch({ label, by, who, onShowAll }: { label: string; by: string; who
 }
 
 // ── commitments: a board by lane. All = open, and closed in the last week; Open = open only ──
+const CAP = 8;   // a lane shows this many cards, then "Show N more"
+
 function Commitments({ scope, by, setBy }: { scope: "" | "open"; by: string; setBy: (v: string) => void }) {
   const tasks = useTasks();
   const { done, tick } = useDone();
   const [now] = useState(() => Date.now());
+  const [full, setFull] = useState<Lane[]>([]);
+  // the lane opens in place, and focus goes to the first card it shows, where the button was
+  const showAll = (lane: Lane, e: MouseEvent<HTMLButtonElement>) => {
+    const ul = e.currentTarget.previousElementSibling;
+    flushSync(() => setFull((f) => [...f, lane]));
+    ul?.querySelectorAll<HTMLElement>(".t a")[CAP]?.focus();
+  };
   if (tasks.isPending) return <State>Loading commitments…</State>;
   if (tasks.isError) return <State retry={() => void tasks.refetch()}>Could not load commitments.</State>;
   const recent = (t: Task) => t.status === "done" && !!t.completed && parseLocal(t.completed) >= now - RECENT;
@@ -105,7 +116,9 @@ function Commitments({ scope, by, setBy }: { scope: "" | "open"; by: string; set
   const who = changers(all);
   const shown = (scope === "open" ? open : all).filter((t) => !by || changer(t).key === by);
   const k = KINDS[0]!;
-  const order = (a: Task, b: Task) => (a.deadline ?? "9").localeCompare(b.deadline ?? "9") || a.text.localeCompare(b.text);
+  // open first, so the cap never hides an open card behind a done one; then by deadline
+  const order = (a: Task, b: Task) => Number(a.status !== "open") - Number(b.status !== "open")
+    || (a.deadline ?? "9").localeCompare(b.deadline ?? "9") || a.text.localeCompare(b.text);
   return (
     <>
       <div className="lfil2">
@@ -128,11 +141,17 @@ function Commitments({ scope, by, setBy }: { scope: "" | "open"; by: string; set
           {LANES.map(([lane, label]) => {
             const g = shown.filter((t) => laneOf(t, now) === lane).sort(order);
             const late = lane === "overdue";
+            const cut = full.includes(lane) ? g : g.slice(0, CAP);
             return (
               <section key={lane} className={`bcol${late ? " late" : ""}`} aria-label={label}>
                 <h2>{late && <Icon name="alert" />}{label} <span className="n">{g.filter((t) => !done(t)).length}</span></h2>
                 {g.length ? (
-                  <ul>{g.map((t) => <CommitmentCard key={t.id} t={t} now={now} done={done(t)} late={late} onTick={tick} />)}</ul>
+                  <>
+                    <ul>{cut.map((t) => <CommitmentCard key={t.id} t={t} now={now} done={done(t)} late={late} onTick={tick} />)}</ul>
+                    {cut.length < g.length && (
+                      <button type="button" className="lnk more" onClick={(e) => showAll(lane, e)}>Show {g.length - cut.length} more</button>
+                    )}
+                  </>
                 ) : (
                   <p className="dim none">Nothing {late ? "overdue" : lane === "someday" ? "later" : `due ${lane}`}.</p>
                 )}

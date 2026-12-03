@@ -114,6 +114,24 @@ describe("commitments", () => {
     expect(within(week).getByText("Done")).toBeTruthy();
   });
 
+  it("shows 8 cards a lane, open first, and the rest in place on Show more", async () => {
+    const later = Array.from({ length: 12 }, (_, i) => task(`l${i}`, `Later ${String(i).padStart(2, "0")}`, { lane: "someday", deadline: day(20 + i) }));
+    const shut = task("d1", "Closed earlier", { status: "done", lane: undefined, completed: isoLocal(NOW - DAY), deadline: day(-9) });
+    const week = Array.from({ length: 8 }, (_, i) => task(`w${i}`, `Week ${i}`, { lane: "this week", deadline: day(2) }));
+    mock.tasks.mockResolvedValue({ tasks: [...later, ...week, shut] });
+    open("/ledger/commitments");
+    const lane = await screen.findByRole("region", { name: "Later" });
+    expect(within(lane).getAllByRole("listitem")).toHaveLength(8);
+    expect(within(lane).getByRole("heading").textContent).toBe("Later 12");
+    const thisWeek = screen.getByRole("region", { name: "This week" });
+    expect(within(thisWeek).queryByText("Closed earlier")).toBeNull();            // the cap hides the done one, not an open one
+    expect(within(thisWeek).getByRole("button", { name: "Show 1 more" })).toBeTruthy();
+    fireEvent.click(within(lane).getByRole("button", { name: "Show 4 more" }));
+    expect(within(lane).getAllByRole("listitem")).toHaveLength(12);
+    expect(within(lane).queryByRole("button", { name: /more/ })).toBeNull();
+    expect(document.activeElement?.textContent).toBe("Later 08");                   // focus on the first card it showed
+  });
+
   it("undoes the tick and says why when Ken does not mark it done", async () => {
     mapi.completeTask.mockResolvedValue({ outcome: "no_task", text: "that task is no longer open" });
     open("/ledger/commitments");

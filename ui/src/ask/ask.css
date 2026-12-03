@@ -10,7 +10,10 @@
 .page:has(> .askp) { max-width: 840px; display: flex; flex-direction: column; padding-bottom: 0; }
 .askp { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .askp > h1 { margin: 0 0 24px; }
-.askp.first .hint { margin: -12px 0 20px; font-size: 14px; line-height: 20px; color: var(--muted); }
+/* an empty thread: Ken's character, one line, the box and the questions, in the middle of the page */
+.aemp { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 12px; padding-bottom: 24px; text-align: center; }
+.aemp .hint { margin: 0; font-size: 14px; line-height: 20px; color: var(--muted); }
+.ahints { margin-bottom: auto; padding: 16px 0 12vh; }
 
 .thread { flex: 1; display: flex; flex-direction: column; gap: 24px; padding-bottom: 96px; }
 .mu {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The web UI shell, from the v10 design. Each page in the sidebar has its icon. Settings sits apart, at
+  the foot of the sidebar. The top of the sidebar is the account: the Ken mark and "Your ledger". A click
+  opens its menu, which holds Log out only. The theme is in Settings only. At 720 px and less, a top bar
+  holds the account, Analytics and Settings, and a bottom tab bar holds Home, Ask, Ledger and Agents.
 - The Agents, Analytics and Settings screens of the web UI, from the v10 design.
   - **Agents**: a card for each agent with a Thumbs face, its platform, status, rights and week.
     An agent's page shows its changes this week, its rights as switches (one click changes them)

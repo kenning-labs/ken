@@ -27,7 +27,7 @@ from .util import now_ms, slug
 RIGHTS = ("read", "propose", "decide", "inbox", "as-owner")
 # the kinds a right can name: `read:<kind>` reads one kind, `propose:<kind>` proposes one kind;
 # plain `read` / `propose` cover every kind (and any namespace outside this list)
-KINDS = ("tasks", "events", "people", "projects", "assets", "preferences", "facts")
+KINDS = ("tasks", "events", "people", "projects", "assets", "preferences", "facts", "decisions")
 OWNER_ID = "owner"
 AGENT_RIGHTS = frozenset({"read", "propose"})     # an agent token from config: read all, propose (as `world`)
 READ_LOG_DAYS = 90

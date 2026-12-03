@@ -68,20 +68,24 @@ class Change:
 
 
 # ── links between records: a closed vocabulary with a fixed direction ────────
-# A link is stored ONE way, so a reader never guesses: "<src> is <phrase> <dst>".
-#   member   person  → project            robert is a member of recipes
-#   owner    person  → project | asset    robert is the owner of the ledger
-#   part_of  project | asset → project    the ledger is part of recipes
-#   client   person | project → project   acme is a client of recipes
+# A link is stored ONE way, so a reader never guesses: "<src> <phrase> <dst>".
+#   member   person  → project                       robert is a member of recipes
+#   owner    person  → project | asset | decision    robert is the owner of the ledger
+#   part_of  project | asset → project               the ledger is part of recipes
+#   client   person | project → project              acme is a client of recipes
+#   affects  decision | preference → a project, person, asset, preference or fact
+#                                                    no video affects post drafts
 # `asset` is accepted as input (a project naming its asset) and stored as part_of the other way.
-RELS = ("member", "owner", "asset", "part_of", "client")
-REL_PHRASE = {"member": "a member of", "owner": "the owner of", "part_of": "part of", "client": "a client of"}
+RELS = ("member", "owner", "asset", "part_of", "client", "affects")
+REL_PHRASE = {"member": "is a member of", "owner": "is the owner of", "part_of": "is part of",
+              "client": "is a client of", "affects": "affects"}
 _REL_ENDS = {"member": (("people",), ("projects",)),
-             "owner": (("people",), ("projects", "assets")),
+             "owner": (("people",), ("projects", "assets", "decisions")),
              "part_of": (("projects", "assets"), ("projects",)),
-             "client": (("people", "projects"), ("projects",))}
+             "client": (("people", "projects"), ("projects",)),
+             "affects": (("decisions", "preferences"), ("projects", "people", "assets", "preferences", "facts"))}
 NOUN = {"people": "person", "projects": "project", "preferences": "preference", "facts": "fact",
-        "assets": "asset", "patterns": "note"}
+        "assets": "asset", "decisions": "decision", "patterns": "note"}
 
 
 def orient(a: str, b: str, rel: str) -> tuple[str, str, str] | None:
@@ -101,7 +105,7 @@ def orient(a: str, b: str, rel: str) -> tuple[str, str, str] | None:
 
 
 def link_sentence(src_title: str, rel: str, dst_title: str) -> str:
-    return f"{src_title} is {REL_PHRASE.get(rel, rel)} {dst_title}"
+    return f"{src_title} {REL_PHRASE.get(rel, 'is ' + rel)} {dst_title}"
 
 
 @dataclass

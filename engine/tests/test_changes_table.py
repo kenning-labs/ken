@@ -203,7 +203,7 @@ async def test_an_old_database_gets_its_history_once(tmp_path):
 
 
 async def test_two_writers_on_one_record_each_keep_a_true_was(tmp_path):
-    """Each row's `was` is the value the row before it left, also when writers race on one record."""
+    """Each row's `was` is the value the row before it left, also when four writers race on one record."""
     import asyncio
 
     from ken.contracts import StructuredEntry
@@ -219,7 +219,12 @@ async def test_two_writers_on_one_record_each_keep_a_true_was(tmp_path):
             await store.set_slot(tid, 4_000_000_000_000 + i, 30, "user")
         else:
             await store.set_task_owner(tid, f"people.p{i}")
-    await asyncio.gather(*(f(i) for i in range(40) for f in (save, edit)))
+
+    async def writer(n: int) -> None:                   # one writer, like the inbox pump or the Dreamer
+        for i in range(n, 80, 4):
+            await save(i)
+            await edit(i)
+    await asyncio.gather(*(writer(n) for n in range(4)))
     async with db.get_db() as c:
         rows = await (await c.execute("SELECT tbl, record, diff FROM changes ORDER BY seq")).fetchall()
     state: dict = {}

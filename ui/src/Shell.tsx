@@ -2,7 +2,7 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useMemo } from "react";
 import { NavLink, Outlet, useLocation, useMatch } from "react-router";
-import { Unauthorized, api, logout, tokens } from "./api";
+import { Unauthorized, api, hosted, logout, tokens } from "./api";
 import { Boundary, Icon, type IconName, KenMark, Platforms, toast } from "./parts";
 
 // tab: on a phone, the page sits in the bottom tab bar; the others are icons in the top bar.
@@ -99,8 +99,10 @@ export function Shell() {
   );
 }
 
-/** The account: the Ken mark and the ledger, as v10 draws it. Its menu holds Log out only: the theme is in Settings. */
+/** The account: the Ken mark and the ledger, as v10 draws it. Its menu holds Log out, and on a host that gives
+ * one (Ken Cloud), a link to its account and billing page. The theme is in Settings. */
 function AccountMenu() {
+  const account = hosted("ken-account-url");
   return (
     <Menu.Root>
       <Menu.Trigger className="ws">
@@ -110,6 +112,11 @@ function AccountMenu() {
       <Menu.Portal>
         <Menu.Content className="menu" side="bottom" align="start" sideOffset={6}>
           <Menu.Label className="menu-label">Signed in with the owner's token</Menu.Label>
+          {account && (
+            <Menu.Item className="menu-item" asChild>
+              <a href={account}>Account and billing</a>
+            </Menu.Item>
+          )}
           <Menu.Item className="menu-item" onSelect={() => void logout().then(
             () => nav.assign("/login"),
             () => toast("Log out did not work. Try again."),

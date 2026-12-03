@@ -24,6 +24,11 @@
     stay.
   - The structured `changelog` column is no longer written. The column stays: the upgrade reads it.
     `contracts.Change` and `StructuredEntry.changelog` are gone.
+- Web UI on a host: the config keys `ui.mcp_url` and `ui.account_url` (Ken Cloud's gateway sets them).
+  Plug in shows `ui.mcp_url` in the setup text, else the page's address + `/mcp`, as before. The
+  account menu links "Account and billing" (`ui.account_url`) above Log out. The engine gives each
+  to the page as a `<meta>` tag, only when it is an absolute http(s) URL; it ignores any other value,
+  with a warning at start. With neither set, the UI is the same as before.
 - The web UI shell, from the v10 design. Each page in the sidebar has its icon. Settings sits apart, at
   the foot of the sidebar. The top of the sidebar is the account: the Ken mark and "Your ledger". A click
   opens its menu, which holds Log out only. The theme is in Settings only. At 720 px and less, a top bar

@@ -1297,15 +1297,113 @@ async def events(since: str = "", until: str = "", now: int | None = None, answe
                       for e in await store.events_between(lo, hi, now=now)],
            "since": _iso(lo), "until": _iso(hi)}
     if answers:
-        mine = None if principals.allowed(await _principal(), "decide") else _caller()
+        mine = await _mine()
         rows, more = await store.card_answers(lo, hi, channel=mine)
-        out["answers"] = [{"card_id": a["card_id"], "about": a["kind"], "type": a["ask_type"] or "belief",
-                           "answer": ANSWER_WORDS.get(a["outcome"], a["outcome"]), "when": _iso(a["at"]),
-                           **{k: a[k] for k in ("kept", "dropped", "held") if k in a},
-                           **({} if mine else {"raised_by": a["channel"] or "unknown"})}
-                          for a in rows]
+        out["answers"] = [_answered(a, mine) for a in rows]
         if more:
             out["more"] = True        # newest first, so the OLDEST were cut: ask again with until = the oldest `when`
+    return json.dumps(out)
+
+
+CARDS_DAYS = 30                  # cards(status=answered): the default window, as events()
+CARDS_MAX = 200                  # cards(status=answered): the newest answers; `next` pages to older ones
+_CURSOR = re.compile(r"(\d{1,18})-(\d{1,18})")      # cards(before=): `next`, the (at, seq) of a page's last answer
+CARD_CHANGES_MAX = 50            # card(): the changes one answer made; `more` says some were cut
+_CARD_ID = re.compile(r"[0-9a-f]{8,64}")   # a card id as Ken makes it (new_id)
+
+
+def _answered(a: dict, mine: str | None) -> dict:
+    """One answered card (store.card_answers), as events(answers) shows it."""
+    return {"card_id": a["card_id"], "about": a["kind"], "type": a["ask_type"] or "belief",
+            "answer": ANSWER_WORDS.get(a["outcome"], a["outcome"]), "when": _iso(a["at"]),
+            **{k: a[k] for k in ("kept", "dropped", "held") if k in a},
+            **({} if mine else {"raised_by": a["channel"] or "unknown"})}
+
+
+def _closed(a: dict, mine: str | None) -> dict:
+    """One answered card as the card tools show it: the same keys as an open card where Ken keeps them.
+    `raised_by` = the proposing author and `who` = the principal whose write raised it, as on an open card."""
+    return {**_answered(a, mine), "status": "answered", "raised_by": a.get("author"),
+            "who": principals.id_of_channel(a["channel"]) or "ken", **({"title": a["title"]} if "title" in a else {})}
+
+
+async def _mine() -> str | None:
+    """The cards this caller sees: None = every card (a caller that may decide); else its own channel."""
+    return None if principals.allowed(await _principal(), "decide") else _caller()
+
+
+def _readable_card(kind: str) -> bool:
+    """A card shows only to a caller that may read the kind it is about, as a row in changes()."""
+    return _can(_card_about(kind)[0])
+
+
+async def cards(status: str = "open", since: str = "", until: str = "", before: str = "",
+                now: int | None = None) -> str:
+    """The cards: the open ones, oldest first (as pending()), then the ones answered in [since, until] (default:
+    the last CARDS_DAYS days up to now), newest first. Each has `status`: open | answered. An agent token sees
+    only the cards its own writes raised, and every caller only the kinds it may read. When older answers were
+    cut, `next` is the `before` of the next page: it starts after the last answer listed."""
+    now = now or now_ms()
+    status = str(status or "open").strip().lower()
+    if status not in ("open", "answered", "all"):
+        return json.dumps({"error": f"status must be open, answered or all, not {status[:20]!r}"})
+    try:
+        lo = local_ms(since) if str(since or "").strip() else now - CARDS_DAYS * 86_400_000
+        hi = min(_as_of_ms(str(until).strip()), now) if str(until or "").strip() else now
+    except (ValueError, TypeError):
+        return json.dumps({"error": "since and until must be local ISO dates or datetimes, not "
+                                    f"{str(since)[:40]!r} / {str(until)[:40]!r}"})
+    cursor = _CURSOR.fullmatch(str(before or "").strip())
+    if str(before or "").strip() and cursor is None:
+        return json.dumps({"error": f"before must be a `next` that cards() returned, not {str(before)[:40]!r}"})
+    mine, out = await _mine(), {"cards": []}
+    if status != "answered":
+        out["cards"] += [{**c, "status": "open"} for c in await pending_cards(channel=mine) if _readable_card(c["kind"])]
+    if status != "open":
+        rows, more = await store.card_answers(lo, hi, channel=mine, limit=CARDS_MAX,
+                                              before=cursor and (int(cursor[1]), int(cursor[2])))
+        out["cards"] += [_closed(a, mine) for a in rows if _readable_card(a["kind"])]
+        if more:                                         # newest first, so the OLDEST were cut
+            out["next"] = f"{rows[-1]['at']}-{rows[-1]['seq']}"
+    return json.dumps(out)
+
+
+async def card(card_id: str) -> str:
+    """One card: an open one as pending() shows it; an answered one with its answer, the changes its answer made
+    (as changes() lists them; the first CARD_CHANGES_MAX), the evidence they kept and its title (answers since the
+    card API). Its question is not kept once it is answered: a forget must be able to take a record's words away.
+    An agent token sees only the cards its own writes raised, and every caller only the kinds it may read."""
+    if not _CARD_ID.fullmatch(str(card_id or "")):
+        return json.dumps({"error": f"card_id must be a card's id, as cards() lists it, not {str(card_id)[:40]!r}"})
+    mine = await _mine()
+    if found := next((c for c in await pending_cards(channel=mine) if c["card_id"] == card_id), None):
+        return json.dumps({**found, "status": "open"} if _readable_card(found["kind"]) else
+                          {"card_id": card_id, "outcome": "no_such_card"})
+    rows, _ = await store.card_answers(0, now_ms(), channel=mine, card=card_id, limit=1)
+    if not rows or not _readable_card(rows[0]["kind"]):
+        return json.dumps({"card_id": card_id, "outcome": "no_such_card"})
+    made, evidence = [], None
+    for r in await store.changes_between(0, now_ms(), card=card_id):
+        if (row := _change_row(r)) is not None and _can(row["kind"]):
+            evidence = evidence or _evidence(store.evidence_load(r["evidence"]))   # a forget blanks it
+            del row["pid"], row["card"]
+            if mine is not None:
+                row.pop("was", None)                         # what a record held before: for a caller that may decide
+            made.append({**row, "at": _iso(row["at"])})
+    out = {**_closed(rows[0], mine), "evidence": evidence or [], "changes": made[:CARD_CHANGES_MAX]}
+    if len(made) > CARD_CHANGES_MAX:
+        out["more"] = True
+    return json.dumps(out)
+
+
+async def answer(card_id: str, approved: bool, edited: str = "", timeout: float = 30.0) -> str:
+    """decide(), then `card`: the card as it stands, when this caller may read it. Answered: status answered,
+    with the changes it made. Still open (the answer was refused, e.g. secret_blocked): as before. Replaced
+    (restaled: the value changed under it, reasked: not the same record): the old card is closed and the fresh
+    one's id is in `cards`; restaled keeps no answer, so it has no `card`."""
+    out = json.loads(await decide(card_id, approved, edited, timeout=timeout))
+    if out["outcome"] not in ("forbidden", "no_such_card", "queued") and "status" in (c := json.loads(await card(card_id))):
+        out["card"] = c
     return json.dumps(out)
 
 
@@ -1438,7 +1536,8 @@ async def decide(card_id: str, approved: bool, edited: str = "", timeout: float 
 TOOL_NAMES = frozenset({"tasks", "get_context", "who_is", "find", "add_task", "complete_task", "discard_task",
                         "reschedule_task", "log_event", "remember", "forget", "tell", "pending", "decide",
                         "hydrate", "world", "schedule_task", "assign_task", "link_tasks", "events", "chat_history",
-                        "inbox", "inbox_close", "inbox_apply", "inbox_chat", "changes", "reads"})
+                        "inbox", "inbox_close", "inbox_apply", "inbox_chat", "changes", "reads", "cards", "card",
+                        "answer"})
 
 # The right each tool and each plain-HTTP route needs (principals.RIGHTS). `allowed()` checks it on
 # every call; a tool or route missing here fails at build time and in the table test.
@@ -1447,13 +1546,13 @@ TOOL_NAMES = frozenset({"tasks", "get_context", "who_is", "find", "add_task", "c
 REQUIRES = {
     **{t: "read:tasks" for t in ("tasks", "get_context")},
     "events": "read:events",
-    **{t: "read:any" for t in ("who_is", "find", "world", "pending", "changes")},
+    **{t: "read:any" for t in ("who_is", "find", "world", "pending", "changes", "cards", "card")},
     **{t: "read" for t in ("chat_history", "inbox", "hydrate")},
     **{t: "propose:tasks" for t in ("add_task", "complete_task", "discard_task", "reschedule_task", "schedule_task",
                                     "assign_task", "link_tasks")},
     "log_event": "propose:events",
     **{t: "propose:any" for t in ("remember", "forget", "tell")},
-    "decide": "decide",
+    **{t: "decide" for t in ("decide", "answer")},
     "reads": "decide",                                  # who read what: the owner's view, as who changed what
     **{t: "inbox" for t in ("inbox_chat", "inbox_apply", "inbox_close")},
 }
@@ -1501,6 +1600,7 @@ TOOL_LABELS = {
     "tell": ("Tell Ken what happened", "write"), "hydrate": ("Set up the world", "write"),
     "inbox_chat": ("Answer an Inbox item in words", "write"), "inbox_apply": ("Apply a fix from the Inbox", "write"),
     "inbox_close": ("Close an Inbox item", "write"), "decide": ("Answer a question for the user", "write"),
+    "cards": ("List cards", "read"), "card": ("Show a card", "read"), "answer": ("Answer a card", "write"),
     "discard_task": ("Drop a task", "remove"), "forget": ("Forget a saved belief", "remove"),
 }
 ICONS = (("https://kenninglabs.com/icon-192.png", "image/png", "192x192"), ("https://kenninglabs.com/icon-512.png", "image/png", "512x512"),
@@ -1850,6 +1950,34 @@ def build_server():
         "user's corrected value on an approve."))
     async def decide_tool(card_id: str, approved: bool, edited: str = "") -> str:
         return await decide(card_id, approved, edited)
+
+    @tool(name="cards", description=(
+        "The cards, each with `status`: `open` (default: the ones that wait for the user, as pending() shows them), "
+        "`answered` (between `since` and `until`, local ISO dates or datetimes; default: the last 30 days up to now; "
+        "newest first, each with `answer`: yes | no | not_same | failed, and `when`), or `all`. `raised_by` = the "
+        "author that proposed it, `who` = the principal whose write raised it. An agent token sees only the cards "
+        "its own writes raised; every caller sees only the kinds it may read. `next`: older answers were cut: ask "
+        "again with before=`next` (the same since and until)."))
+    async def cards_tool(status: str = "open", since: str = "", until: str = "", before: str = "") -> str:
+        return await cards(status, since, until, before)
+
+    @tool(name="card", description=(
+        "One card by `card_id`: an open card as pending() shows it, or an answered card with its `answer`, "
+        "`when`, `title`, `evidence` and `changes`: what the answer changed in the ledger, as changes() lists it "
+        "(the first 50; `more`: true when cut). An answered card keeps no question: a forget must be able to take "
+        "a record's words away. An agent token sees only the cards its own writes raised; every caller sees only "
+        "the kinds it may read."))
+    async def card_tool(card_id: str) -> str:
+        return await card(card_id)
+
+    @tool(name="answer", description=(
+        "Answer one card on the user's behalf after asking them, as decide() does: approved true/false; "
+        "`edited` = the user's corrected value on an approve. Returns the outcome and, when you may read it, `card`: "
+        "the card as it stands after the answer (status answered, with the changes it made; still open when the "
+        "answer was refused). A card the answer replaced (restaled: the value changed under it) has no `card`: "
+        "its fresh card's id is in `cards`."))
+    async def answer_tool(card_id: str, approved: bool, edited: str = "") -> str:
+        return await answer(card_id, approved, edited)
 
     return srv
 

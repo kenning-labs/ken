@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Card API (Phase 2, step 3): three new MCP tools, for the web UI, agents and the Paperclip panel.
+  `pending` and `decide` stay as they are.
+  - `cards(status, since, until, before)`: the open cards (as `pending`), the cards answered between `since`
+    and `until` (default: the last 30 days up to now), newest first, or all. Each card has `status`:
+    open | answered. `next`: older answers were cut; ask again with `before=next`. It names the last
+    answer listed (its time and row), so a page always moves on.
+  - `card(card_id)`: one card. An answered card has its `answer`, `when`, `title`, `evidence` and
+    `changes`: what the answer changed in the ledger, as `changes()` lists it (the first 50; `more`
+    when cut). An id that is not a card's id is an error. `raised_by` (the author) and `who` (the
+    principal) mean the same on an open and an answered card. An answered card keeps no question: a
+    forget must be able to take a record's words away.
+  - `answer(card_id, approved, edited)`: `decide`, then `card`: the card as it stands, only when the
+    caller may read it. A restaled answer has no `card`: its fresh card's id is in `cards`.
+  - Rights: `cards` and `card` need `read:any`, `answer` needs `decide`. An agent token sees only the
+    cards its own writes raised. Each caller sees only the cards about the kinds it may read.
+  - Each `card_outcome` row now keeps the card's title.
 - Home: when Needs you and Due sit side by side (1100 px and wider), their cards' top edges now align.
   The Needs you heading has its own row over the left column; Due starts on the next row.
 - Fix: forgetting a person no longer makes the owner of their commitments "you". The commitments keep the

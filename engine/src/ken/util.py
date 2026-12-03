@@ -141,7 +141,7 @@ def name_twin(ns: str, a: str, b: str) -> str:
 def local_ms(value: str) -> int:
     """A local ISO 8601 date or datetime ('2026-03-11', '2026-03-11T09:30') -> ms epoch.
     Naive = the box's local clock. Raises ValueError on anything else."""
-    return int(datetime.fromisoformat(str(value).strip()).timestamp() * 1000)
+    return round(datetime.fromisoformat(str(value).strip()).timestamp() * 1000)   # round: '.123' stays 123 ms
 
 
 def real_ms() -> int:

@@ -1163,7 +1163,7 @@ async def _outcome_row(ask_id: str, p, *, approved: bool, outcome: str | None = 
         "outcome": outcome or ("approved" if approved else "rejected"),
         "age_ms": max(0, now_ms() - (p["created_at"] or now_ms())),
         "kind": p["kind"], "channel": p["raised_by"] or "", "decided_by": _DECIDER.get(),
-        "origin": p["origin"], **(extra or {})}))
+        "origin": p["origin"], "title": _card_label(p["kind"], p["existing_snapshot"])[0], **(extra or {})}))
 
 
 async def withdraw(ask_id: str, *, reason: str) -> None:

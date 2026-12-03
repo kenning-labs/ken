@@ -6,7 +6,7 @@ export class Unauthorized extends Error {}
 
 export type Lane = "overdue" | "today" | "this week" | "someday";
 
-/** One open commitment, as `tasks` returns it. */
+/** One open commitment, as `tasks` returns it. Times are local ISO ("2026-12-02T12:30"). */
 export interface Commitment {
   id: string;
   text: string;
@@ -14,6 +14,7 @@ export interface Commitment {
   deadline: string | null;
   project: string | null;
   owner: string | null;
+  owner_type?: "person" | "agent" | null;
   slot?: { start: string; minutes: number; by?: "user"; missed?: boolean };
 }
 
@@ -22,15 +23,80 @@ export interface TasksResult {
   open_questions: number;
 }
 
-/** One open card, as `pending` returns it. */
+export interface Evidence {
+  ref: string;
+  source: string;
+}
+
+/** One open card, as `pending` returns it. `question` is the proposed value; `current` the value now. */
 export interface Card {
   card_id: string;
   question: string;
   kind: string;
   title: string;
+  type?: string;
   subject: string | null;
   at: string | null;
-  show: { question: string; yes: string; no: string };
+  existing?: string | null;
+  current?: string | null; // the value in the ledger a yes would change; null: a new record
+  note?: string | null;
+  who?: string | null;
+  task_id?: string | null;
+  url?: string | null;
+  links?: { rel: string; name: string }[];
+  evidence?: Evidence[];
+  items?: { kind: string; name: string; note: string }[];
+  // done: the receipt after each answer (past tense); effect: what each answer does (present tense)
+  show: { question: string; yes: string; no: string; done: [string, string]; effect?: [string, string] };
+}
+
+/** One row of `changes`: who changed what, and when. */
+export interface Change {
+  entry: string;
+  kind: string;
+  change: string;
+  who: string | null;
+  by: "owner" | "agent" | "ken" | null;
+  at: string;
+  card_id?: string;
+  task_id?: string;
+  answer?: string;
+}
+
+export interface ChangesResult {
+  since: string;
+  changes: Change[];
+  more?: boolean;
+}
+
+/** Who read Ken since a time: each caller, its reads, the entry it asked for most. The owner's view. */
+export interface ReadsResult {
+  since: string;
+  agents: { who: string; reads: number; top?: { entry: string; count: number } }[];
+}
+
+/** What a write did: the engine's own word, never inferred. */
+export interface Outcome {
+  outcome: string;
+  text?: string;
+  cards?: string[];
+}
+
+export interface TaskContext {
+  error?: string;
+  task?: { text: string; deadline: string | null; owner: string | null; status: string };
+  related?: { kind: string; name: string; why: string; note: string }[];
+  events?: { what: string; when: string }[];
+  last_report?: { what: string; when: string } | null;
+}
+
+export interface WhoIs {
+  known: boolean;
+  name: string;
+  kind?: string;
+  note?: string;
+  links?: { text: string }[];
+  history?: { when: string | null; who: string | null; by: string | null; what: string; detail?: string }[];
 }
 
 interface RpcReply {
@@ -63,6 +129,14 @@ export async function callTool<T>(name: string, args: Record<string, unknown> = 
 export const api = {
   pending: () => callTool<Card[]>("pending"),
   tasks: (filter = "") => callTool<TasksResult>("tasks", { filter }),
+  changes: (since: string) => callTool<ChangesResult>("changes", { since }),
+  reads: (since: string) => callTool<ReadsResult>("reads", { since }),
+  decide: (card_id: string, approved: boolean) => callTool<Outcome>("decide", { card_id, approved }),
+  // the owner's own tick: provenance user, so it lands without a card
+  completeTask: (task_id: string) =>
+    callTool<Outcome>("complete_task", { task_id, source: "web UI", provenance: "user" }),
+  context: (task_id: string) => callTool<TaskContext>("get_context", { task_id }),
+  whoIs: (name: string) => callTool<WhoIs>("who_is", { name }),
 };
 
 /** POST /login with the owner's token. Resolves when the engine set the session cookie. */

@@ -27,6 +27,34 @@
   thumb). The gateway's old threads are not moved. Forgetting a record blanks it from these rows.
 - `claude -p` (the Claude Code provider) runs in its own process group, killed when its call is
   cancelled or times out, so Stop leaves no process behind.
+- The Home screen of the web UI, from the v10 design. Home is wide (up to 1240 px). It has three
+  parts:
+  - **Since you left**: one timeline from your last visit (kept in the browser; the first visit
+    starts at 00:00 today) to now, from `changes(since)`. It has a lane for each agent, one for
+    Ken, one for you (always there, "Nothing from you yet" when empty) and one for what is due.
+    Quiet gaps longer than 90 minutes fold into narrow bands. A side column holds what waited from
+    before you left, another what comes later today. A click on a chip opens a popover. A narrow
+    window shows the same items as a list.
+  - **Needs you**: the open cards from `pending`, one at a time. Every card of the visit sits in
+    one cell, so the cell is as tall as the tallest card: the question, Now → Proposed, who asks,
+    what each answer does, then the answers (`decide`). The next card takes the same place. An
+    answer counts only when Ken took it (applied, rejected, queued). "See context" opens a side
+    panel (a bottom sheet on a phone) with the answers at its foot. "Discuss in Ask" links to
+    `/ask?card=<id>`.
+  - **Due**: a week strip and the chosen day from `tasks`. The tick calls `complete_task`.
+  Under the timeline, who read Ken since you left (`reads`). A click never changes the page height.
+  Faces: DiceBear Thumbs for agents, Notionists for people, bundled from npm (no CDN). The UI's own
+  toasts replace `sonner`. On a phone, the pages sit in a bottom tab bar.
+- `pending` gives more fields on each card: `who`, the principal whose write raised it (as in
+  `changes()`; `ken` is Ken itself), `current`, the value in the ledger that a yes would change
+  (null for a new record; for a `retire:` or `links:` card, the record it names), and
+  `show.effect`, what each answer does, in the present tense. `existing` and `current` are null
+  for a caller that may not read the record the card is about (for an identity card, its target).
+  Before, `existing` showed a judge conflict's old value to any caller with a read right.
+- `subject` on a card about a topic or a preference is now the record's name, so the question
+  names it.
+- A new owner tool `reads(since)`: who read Ken since a time, from the read log (each caller, its
+  reads, the entry it asked for most). It needs `decide`, so an agent token gets `forbidden`.
 
 - The web UI foundation. `ken-mcp --http` serves a React app (in `ui/`, built with Vite into
   `engine/src/ken/web/`) at `/`: a sidebar (Home, Ask, Ledger, Analytics, Agents, Settings) and

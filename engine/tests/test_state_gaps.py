@@ -409,7 +409,12 @@ async def test_add_task_says_when_the_owner_was_not_applied(tmp_path):
 async def test_forgetting_a_person_leaves_their_tasks_a_plain_name_owner(tmp_path):
     await _setup(tmp_path)
     await _person("Robert")
+    kind = "people.ruth_lin"                                    # saved as the gate saves a record: subject "you"
+    await store.upsert_structured(StructuredEntry(id=kind, kind=kind, subject="you", content="Ruth is a colleague",
+                                                  provenance=Provenance.USER_STATED), change_note="test")
     await _cap().add_task("send the contract", owner="Robert")
-    assert await store.delete_structured("people.robert")
-    (t,) = await store.open_tasks()
-    assert t.owner == "Robert"
+    await _cap().add_task("book the venue", owner="Ruth Lin")
+    for k in ("people.robert", kind):
+        assert await store.delete_structured(k)
+    assert {t.text: t.owner for t in await store.open_tasks()} == {"send the contract": "Robert",
+                                                                    "book the venue": "ruth lin"}

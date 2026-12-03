@@ -47,9 +47,9 @@ const when = (at: string, now: number) => {
 
 /** The value in the ledger now that a yes would change: a record write or an identity question.
  *  null: the card adds a new record (a retire or a links card says it in its question). */
-const held = (card: Card) => (/^(identity:|[^:]*$)/.test(card.kind) ? card.current ?? card.existing ?? null : null);
+export const held = (card: Card) => (/^(identity:|[^:]*$)/.test(card.kind) ? card.current ?? card.existing ?? null : null);
 
-function typeIcon(card: Card): IconName {
+export function typeIcon(card: Card): IconName {
   if (held(card) != null) return "pen";
   return iconOf(card.kind);
 }
@@ -330,7 +330,7 @@ function recordOf(card: Card): string | null {
   return card.subject && (ns === "people" || ns === "projects" || ns === "assets") ? card.subject : null;
 }
 
-function Context({ card, now }: { card: Card; now: number }) {
+export function Context({ card, now }: { card: Card; now: number }) {
   const named = recordOf(card);
   const task = useQuery({
     queryKey: ["context", card.task_id], queryFn: () => api.context(card.task_id!), enabled: !!card.task_id,

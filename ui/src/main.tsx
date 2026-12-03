@@ -8,6 +8,7 @@ import { BrowserRouter, Route, Routes } from "react-router";
 import { Unauthorized } from "./api";
 import { Toasts, toast } from "./parts";
 import { Shell, applyTheme } from "./Shell";
+import { Ask } from "./pages/Ask";
 import { Home } from "./pages/Home";
 import { Login } from "./pages/Login";
 import { Placeholder } from "./pages/Placeholder";
@@ -34,7 +35,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="/login" element={<Login />} />
           <Route element={<Shell />}>
             <Route index element={<Home />} />
-            <Route path="ask" element={<Placeholder title="Ask" />} />
+            <Route path="ask" element={<Ask />} />
             <Route path="ledger/*" element={<Placeholder title="Ledger" />} />
             <Route path="analytics" element={<Placeholder title="Analytics" />} />
             <Route path="agents/*" element={<Placeholder title="Agents" />} />

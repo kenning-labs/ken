@@ -145,6 +145,21 @@ describe("Shell", () => {
     expect(screen.queryByRole("menuitemradio")).toBeNull();                      // the theme is in Settings only
   });
 
+  it("links Account and billing above Log out only when the host gives the address", async () => {
+    const meta = Object.assign(document.createElement("meta"), { name: "ken-account-url", content: "https://app.kenninglabs.com/account" });
+    document.head.append(meta);
+    try {
+      show(<Shell />);
+      fireEvent.keyDown(screen.getByRole("button", { name: /Your ledger/ }), { key: "Enter" });
+      const items = await screen.findAllByRole("menuitem");
+      expect(items.map((i) => i.textContent)).toEqual(["Account and billing", "Log out"]);
+      expect(items[0]!.tagName).toBe("A");
+      expect(items[0]!.getAttribute("href")).toBe("https://app.kenninglabs.com/account");
+    } finally {
+      meta.remove();
+    }
+  });
+
   it("logs out and goes to /login; a failed log out toasts and stays", async () => {
     const go = vi.spyOn(nav, "assign").mockImplementation(() => {});
     const out = vi.mocked(logout);

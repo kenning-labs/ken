@@ -1764,10 +1764,11 @@ def build_server():
 
     @tool(name="find", description=(
         "A word search for something specific in commitments (open and done), events, people, projects, "
-        "preferences: a hit holds at least one query word (any form: 'budgets' finds 'budget'), best matches "
-        "first (the exact phrase, then the rarer words). `beliefs` and open "
+        "preferences: a hit holds at least one query word, as a whole word in any form ('budgets' finds "
+        "'budget') or as the start of a word ('kitch' finds 'kitchen'), never as text inside a word ('book' does "
+        "not find 'notebook'); best matches first. `beliefs` and open "
         "commitments are the CURRENT state; `events` are dated history, newest first — when they disagree, "
-        "the belief is current. For the owner's token, `asked`: earlier Ask chats that match (question, answer, "
+        "the belief is current. For the owner's own token, `asked`: earlier Ask chats that match (question, answer, "
         "when), what was said then. If it finds nothing, look in tasks() or world() before concluding "
         "Ken does not know." + _AS_OF))
     async def find_tool(query: str, as_of: str = "") -> str:

@@ -352,3 +352,15 @@ async def test_as_of_lists_only_the_ask_turns_from_then(tmp_path):
     then = (datetime.now() - timedelta(days=5)).strftime("%Y-%m-%d")
     assert [a["question"] for a in (await _find("kiln", as_of=then))["asked"]] == ["is the kiln fixed?"]
     assert len((await _find("kiln"))["asked"]) == 2
+
+
+async def test_find_says_it_matches_words_and_word_starts_only():
+    desc = {t.name: t.description for t in await mcp_server.build_server().list_tools()}["find"]
+    assert "never as text inside a word" in desc and "start of a word" in desc
+
+
+async def test_a_word_inside_another_word_is_not_a_hit(tmp_path):
+    await _setup(tmp_path)
+    await _task("buy a notebook")
+    await _task("book the venue")
+    assert _texts(await _find("book")) == ["book the venue"]

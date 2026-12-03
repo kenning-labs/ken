@@ -115,20 +115,27 @@ dependencies and forgets, and the links as they are now. Who is unknown where Ke
 `find` reads one SQLite FTS5 index, `search` (`db.SEARCHED`): the text of each commitment (its text and its
 project's name), event (its summary), record (its name and note) and Ask turn (the question and the answer).
 The porter tokenizer stems words ("budgets" finds "budget"). `store.search` quotes each word of the query (so
-no FTS5 syntax gets in), matches any of them, also as a prefix, and ranks each table: the exact phrase first,
-then bm25. The caller's rights are in the SQL: tasks and events by their kind, records by their namespace,
-events that are still live, and Ask turns only for the owner principal, only the turns that ended.
+no FTS5 syntax gets in) and matches any of them, as a whole word or a word start, never as text inside a
+word. It ranks each table: the exact phrase first, then bm25 for a request from the owner (their token, the
+web UI, Ask, stdio: `_PRINCIPAL` is the owner). bm25 counts every row of the index, so any other caller,
+Ken's own code included, gets the newest 200 hits of each table, which `find` ranks by how many of the words
+each holds. The caller's rights are in the SQL: tasks and events by their kind, records by their namespace,
+events live at `now`, and Ask turns only for the owner's request, only the turns that ended by `now` (with
+`as_of`, then).
 
 The index is contentless: it holds no copy of the text. `search_rows` maps each row of the index to its table
 and id. Triggers on the four tables add, change and remove a row's words in the write's own transaction; a
 change removes the old words with FTS5's `delete` command and the row's old values. The index is in
 secure-delete mode, and every connection sets `PRAGMA secure_delete`: a forget leaves none of the record's
-words in the index or in the file. The first start fills the index once (`db._fill_search`, kv
-`search_filled`), in one transaction.
+words in the index or in the file, and a checkpoint (`db.checkpoint`) right after it empties `-wal`. A
+forget also sets `unsearched` on each Ask turn that names the record (`store._unchat`): a trigger takes its
+words out, and it has no `search_rows` row, so no edit and no fill adds it back. The turn's stored text stays.
+The first start fills the index once (`db._fill_search`, kv `search_filled`), in one transaction.
 
 A SQLite with no FTS5, or older than 3.42 (no secure-delete): `db.fts5()` logs one error, the start removes
-the triggers (a write would fail on them) and clears the flag, and `find` uses the old word match
-(`_find_words`), which reads every record. A start with FTS5 fills the index again.
+the triggers (a write would fail on them) and the index (`db._drop_search`; an SQLite with no FTS5 empties
+the index's tables), so a forget in that time leaves no word in it. It clears the flag, and `find` uses the
+old word match (`_find_words`), which reads every record. A start with FTS5 fills the index again.
 
 ## Commitments
 

@@ -143,6 +143,15 @@ h2 { margin: 32px 0 12px; font: 600 14px/20px var(--font); }
 .fc.jd .fi { border-radius: 28%; background: var(--accent-soft); color: var(--accent); }
 .fc.jd .fi svg { width: 62%; height: 62%; }
 .fc.un .fi { background: var(--soft); color: var(--muted); }
+/* Ken's character on an empty page: one slow breath, still with reduced motion */
+.kch { flex: none; display: block; width: var(--s); height: var(--s); }
+.kch img { display: block; width: 100%; height: 100%; transform-origin: 50% 100%; animation: breathe 5s ease-in-out infinite; }
+@keyframes breathe { 50% { transform: scale(1.03, 0.97); } }
+/* questions to start with, on an empty page: quiet pills, a long name cut short */
+.hints { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.hints .btn { max-width: 100%; color: var(--ink); }
+.hints .btn > span { overflow: hidden; text-overflow: ellipsis; }
+.hints .btn .si { color: var(--muted); }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 16px;

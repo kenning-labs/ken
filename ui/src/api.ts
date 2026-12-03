@@ -170,8 +170,10 @@ export async function login(token: string): Promise<void> {
   }
 }
 
+/** POST /logout. Rejects when the engine did not answer 200 or did not answer. */
 export async function logout(): Promise<void> {
-  await fetch("/logout", { method: "POST", credentials: "same-origin", headers: UI_HEADER });
+  const res = await fetch("/logout", { method: "POST", credentials: "same-origin", headers: UI_HEADER });
+  if (!res.ok) throw new Error(`the engine answered ${res.status}`);
 }
 
 // ── the owner-only HTTP routes for the agents and their tokens. Not MCP tools: every OAuth app acts as

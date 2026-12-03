@@ -7,7 +7,8 @@
   fields that changed (`{field: [was, now]}`), who, the card, the write's provenance and evidence,
   and a note. The current state is the projection of the table. On the first start after the
   upgrade, Ken fills it once from the old logs (each record's changelog, the audit trail, the links
-  as they are now). Who is unknown where Ken did not keep it, for example the links.
+  as they are now). Who is unknown where Ken did not keep it, for example the links. Restart every
+  engine process right after the upgrade: a write from an old process after that first start makes no row.
   - `changes`, `who_is` history, and `who` / `by` in `tasks(status="all")` and `world()` read the
     table. The fields are the same. What changes in the rows:
     - A link saved with a record is its own `linked` row (one per link). Before, only a card for links
@@ -23,6 +24,16 @@
     stay.
   - The structured `changelog` column is no longer written. The column stays: the upgrade reads it.
     `contracts.Change` and `StructuredEntry.changelog` are gone.
+- The web UI shell, from the v10 design. Each page in the sidebar has its icon. Settings sits apart, at
+  the foot of the sidebar. The top of the sidebar is the account: the Ken mark and "Your ledger". A click
+  opens its menu, which holds Log out only. The theme is in Settings only. At 720 px and less, a top bar
+  holds the account, Analytics and Settings, and a bottom tab bar holds Home, Ask, Ledger and Agents.
+  The top bar stays on screen when the page scrolls; Ask's pinned card sits under it. An agent's face
+  shows its platform badge on every page (one cached query of the token list). A name with no token
+  gets no badge.
+- Security: a call with an Authorization header is judged on that header only. Before, a bad token next to
+  a live web UI session cookie (and the `X-Ken-UI` header) counted as the owner. A proxy that kept the
+  cookie could turn a stranger's junk token into the owner.
 - Ask: a poll no longer shows a turn as failed when the turn ends during the read. The check for a lost
   turn now uses the turns that ran before the read.
 - The Agents, Analytics and Settings screens of the web UI, from the v10 design.

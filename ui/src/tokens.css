@@ -1,0 +1,27 @@
+/* Ken's design tokens. Each color holds its light and its dark value: the page follows the system,
+   and <html data-theme="light|dark"> pins one. Type is Inter, upright only: no italic, no serif. */
+:root {
+  color-scheme: light dark;
+
+  --paper: light-dark(#F5F5F2, #18191A);
+  --card: light-dark(#FFFFFF, #202123);
+  --soft: light-dark(#EEEEEA, #28292B);
+  --line: light-dark(#E2E2DC, #323335);
+  --ink: light-dark(#1F1F1C, #ECECEA);
+  --muted: light-dark(#5C5C56, #A6A6A2);
+  --accent: light-dark(#2751B8, #7D9BEB);       /* iron-gall */
+  --accent-deep: light-dark(#21459D, #A9BDF3);  /* accent text and hover */
+  --accent-soft: light-dark(#E3E8F4, #1E2840);
+  --on-accent: light-dark(#FFFFFF, #18191A);
+  --alarm: light-dark(#B9472F, #E3806A);
+  --shadow: 0 8px 28px rgb(20 20 18 / 0.14), 0 1px 3px rgb(20 20 18 / 0.08);
+
+  --font: "Inter Variable", system-ui, -apple-system, sans-serif;
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }

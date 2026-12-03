@@ -118,6 +118,12 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
   cards). The owner's token alone also reaches `GET|POST /tokens`, `DELETE /tokens/<name>` (the
   callers and their tokens, as `ken token`, with each token's `last_used_at`) and `POST /secret-check`
   (the secret filter, for a chat outside the engine). They are not MCP tools: every OAuth app acts as the owner.
+- **The web UI** (`ui/`, React, built into `ken/web/` and shipped in the wheel): `ken-mcp --http`
+  serves its files at `/` and at every GET path that no route has (the router's default), to anyone,
+  as they hold no data. The UI calls the MCP tools over `POST /mcp`. With a token set, the owner
+  logs in once with `http.token` (`POST /login`) and gets a session cookie. The gate takes that
+  cookie as the owner only with the header `X-Ken-UI: 1`, which a page on another site cannot send.
+  With no token at all, the gate answers only loopback Host names and no cross-site page.
 - **Terminal:** `ken cards`, `ken decide`, `ken push` (the open cards to `push.url`),
   `ken status`, `ken activity`.
 
@@ -126,6 +132,7 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
 | Module | Role |
 |---|---|
 | `mcp_server.py` | The MCP tools and the HTTP routes. Reads hit the store; writes go to the inbox and wait for the reply. Computes the deadline lanes. |
+| `webui.py` | The web UI's built files: a file, else `index.html` for an app route, else 404; a page with the build command when there is no build. |
 | `engine.py` | The tick loop: a heartbeat, the inbox pump (a message is one `reconcile()` turn, a typed write one capture, a tap answers a card), then the maintainer and the Dreamer once a minute. |
 | `agents/assistant.py` | `reconcile()` (kip): the reader of free text, its prompt and its tools. |
 | `agents/base.py` | The `Context` a turn reads and the `Advice` it returns. |

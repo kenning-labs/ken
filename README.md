@@ -260,6 +260,26 @@ lanes, and `GET /pending` returns the open cards.
 </details>
 
 <details>
+<summary><b>Web UI:</b> Ken in your browser (early)</summary>
+
+`ken-mcp --http` also serves Ken's web UI. Open `http://127.0.0.1:8765` (or your tunnel's URL).
+Today it has the app shell and a Home page with your open cards and today's commitments. More
+screens come in the next releases.
+
+- **No token set** (Ken on localhost only): the UI opens with no login, as every local caller is you.
+- **A token set:** the UI asks for the owner's token (`http.token`) once. Ken then sets a session
+  cookie (HttpOnly, SameSite=Strict, Secure on HTTPS) for 7 days. Ken keeps sessions in memory, so a
+  restart logs you out. An agent token cannot log in. With only tokens from `ken token add`, set
+  `http.token` to use the UI. Use a long random token, as you may type it:
+  `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+
+The UI reads and writes through the same MCP tools as your agents. A release package holds the
+built UI, so you do not need Node. In a git checkout, build it once:
+`npm --prefix ui ci && npm --prefix ui run build`.
+
+</details>
+
+<details>
 <summary><b>Models:</b> OpenAI, any OpenAI-compatible API, a local model, or your Claude Code login</summary>
 
 All settings sit under `llm:` in `~/.ken/config.yaml`.

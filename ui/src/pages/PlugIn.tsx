@@ -5,7 +5,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
-import { tokens } from "../api";
+import { hosted, tokens } from "../api";
 import { RightsGrid, rightsLine, toggle } from "../agents/rights";
 import { Icon, Peek, toast } from "../parts";
 import { hm } from "../time";
@@ -87,7 +87,7 @@ export function PlugIn() {
   const [show, setShow] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const url = `${location.origin}/mcp`;
+  const url = hosted("ken-mcp-url") ?? `${location.origin}/mcp`;   // a host (Ken Cloud) gives its own address
   const label = PLATFORMS.find((p) => p[0] === plat)![1];
   const ok = NAME.test(name);
   const preset = PRESETS.findIndex((p) => same(p.rights, rights));   // -1: customized

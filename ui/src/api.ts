@@ -122,6 +122,11 @@ interface RpcReply {
 }
 
 export const UI_HEADER = { "x-ken-ui": "1" };
+
+/** An address a host gave the page in a <meta> tag (the engine's `ui.mcp_url`, `ui.account_url`), or undefined. */
+export const hosted = (name: "ken-mcp-url" | "ken-account-url") =>
+  document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content || undefined;
+
 let lastId = 0;
 
 export async function callTool<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {

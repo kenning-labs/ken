@@ -188,6 +188,17 @@ async def test_the_cookie_is_the_owner_only_with_the_ui_header(world):
         assert (await c.get("/pending", headers=UI)).status_code == 401
 
 
+async def test_a_bad_bearer_beside_a_live_session_is_refused(world):
+    async with _client(_app()) as c:
+        sid = await _login(c)
+        # a proxy that kept the session cookie must not turn a stranger's junk token into the owner
+        for bad in ("Bearer junk", "Basic eA==", "junk"):
+            r = await c.get("/pending", headers={**_session(sid), **UI, "authorization": bad})
+            assert r.status_code == 401, bad
+        ok = await c.get("/pending", headers={**_session(sid), **UI, "authorization": f"Bearer {OWNER_TOKEN}"})
+        assert ok.status_code == 200
+
+
 async def test_the_ui_calls_an_mcp_tool_with_its_session(world):
     app = _app()
     call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "pending", "arguments": {}}}

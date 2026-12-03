@@ -2217,8 +2217,9 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
                 if p is None and header.startswith(b"Bearer "):
                     p = await principals.by_token(token := header[7:].decode(errors="replace"))
                     stored = token if p is not None else ""
-                if p is None and ui_owner(headers):
-                    p = principals.OWNER         # the web UI with a live session
+                if p is None and not header and ui_owner(headers):
+                    p = principals.OWNER         # the web UI with a live session; a call that names a token
+                                                 # stands or falls on that token, never on a cookie beside it
                 if p is None and public(scope["method"], path):
                     p, anyone = principals.NOBODY, True    # no right at all: only the UI's files and login
                 if p is None:

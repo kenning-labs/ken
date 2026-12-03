@@ -457,32 +457,66 @@ async def init_db() -> None:
         for t in ("raw_events", "metrics", "notes", "conversations", "channel_cursors", "agent_log", "views"):
             await conn.execute(f"DROP TABLE IF EXISTS {t}")
         await conn.commit()
-        await _backfill_changes(conn)
+        await _once(conn, "changes_backfilled", _backfill_changes)
+        await _once(conn, "changes_unnamed", _unname_forgotten)
 
 
 _TASK_EDITS = ("task_added", "completed", "discarded", "rescheduled", "assigned", "linked", "unlinked",
                "event_logged", "consent_approve_forget", "forget_fast_track")
 
 
-async def _backfill_changes(conn) -> None:
-    """Once per database (kv `changes_backfilled`): the change rows that the old logs allow, oldest first.
-    A record's changelog gives each save (content, provenance, who, card, note). The audit trail gives the
-    commitment edits, the events, the dependencies and the forgets. The links, and the fields Ken kept no
-    history of, come from their rows as they are now. Who is NULL where Ken did not keep it (before #55).
-    An immediate transaction, so two processes that start together write it once."""
+async def _once(conn, key: str, step) -> None:
+    """Run `step(conn)` once per database (kv `key`, set to what it returns), in an immediate transaction, so
+    two processes that start together run it once."""
     await conn.execute("BEGIN IMMEDIATE")
     try:
-        if not await (await conn.execute("SELECT 1 FROM kv WHERE key='changes_backfilled'")).fetchone():
-            rows = await _old_changes(conn)
-            rows.sort(key=lambda r: r[-1])                 # by when; a record's own rows keep their order
-            await conn.executemany("INSERT INTO changes (tbl, record, op, diff, principal, card, provenance, note, at) "
-                                   "VALUES (?,?,?,?,?,?,?,?,?)", rows)
-            await conn.execute("INSERT INTO kv (key, value, updated_at) VALUES ('changes_backfilled', ?, ?)",
-                               (str(len(rows)), now_ms()))
+        if not await (await conn.execute("SELECT 1 FROM kv WHERE key=?", (key,))).fetchone():
+            n = await step(conn)
+            await conn.execute("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)", (key, str(n), now_ms()))
         await conn.commit()
     except BaseException:
         await conn.rollback()
         raise
+
+
+async def _backfill_changes(conn) -> int:
+    """The change rows that the old logs allow, oldest first. A record's changelog gives each save (content,
+    provenance, who, card, note). The audit trail gives the commitment edits, the events, the dependencies
+    and the forgets. The links, and the fields Ken kept no history of, come from their rows as they are now.
+    Who is NULL where Ken did not keep it (before #55)."""
+    rows = await _old_changes(conn)
+    rows.sort(key=lambda r: r[-1])                         # by when; a record's own rows keep their order
+    await conn.executemany("INSERT INTO changes (tbl, record, op, diff, principal, card, provenance, note, at) "
+                           "VALUES (?,?,?,?,?,?,?,?,?)", rows)
+    return len(rows)
+
+
+async def _unname_forgotten(conn) -> int:
+    """unname() each record forgotten before a forget did it itself."""
+    kinds = await (await conn.execute("SELECT DISTINCT record FROM changes WHERE tbl='structured' AND op='deleted'")).fetchall()
+    for (kind,) in kinds:
+        await unname(conn, kind)
+    return len(kinds)
+
+
+async def unname(c, kind: str) -> None:
+    """A forgotten record leaves the changes table, up to its last forget: its own rows and its links' rows
+    lose their values (diff, evidence), and a commitment's row that holds its key (a project, an owner) holds
+    in its place what the commitment holds now (no project; the owner's name as given, store._unown). Who,
+    when and what stay. The one exception to append-only: a forget must forget."""
+    (last,) = await (await c.execute("SELECT max(seq) FROM changes WHERE tbl='structured' AND record=? AND op='deleted'",
+                                     (kind,))).fetchone()
+    if last is None:
+        return
+    await c.execute("UPDATE changes SET diff='{}', evidence=NULL WHERE seq <= ?2 AND ((tbl='structured' AND record=?1) OR "
+                    "(tbl='links' AND (json_extract(record, '$[0]')=?1 OR json_extract(record, '$[2]')=?1)))", (kind, last))
+    for r in await (await c.execute("SELECT ch.seq, ch.diff, t.project, t.owner FROM changes ch JOIN tasks t ON t.id=ch.record "
+                                    "WHERE ch.tbl='tasks' AND ch.seq <= ? AND instr(ch.diff, ?)",
+                                    (last, json.dumps(kind)))).fetchall():
+        held = {"project": r["project"], "owner": r["owner"]}
+        diff = {f: [held.get(f) if v == kind else v for v in pair] for f, pair in json.loads(r["diff"]).items()}
+        await c.execute("UPDATE changes SET diff=? WHERE seq=?",
+                        (json.dumps({f: pair for f, pair in diff.items() if pair[0] != pair[1]}), r["seq"]))
 
 
 async def _old_changes(conn) -> list[tuple]:

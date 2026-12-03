@@ -105,6 +105,9 @@ async def test_every_write_lands_a_row_and_the_ledger_is_their_projection(tmp_pa
     assert await _projection() == ledger
     (ship,) = [r for (t, _), r in ledger.items() if t == "tasks" and r["text"] == "ship the docs"]
     assert ship["owner"] != "people.nora_quist" and "project" not in ship        # the cascade landed, and so did its rows
+    async with db.get_db() as c:
+        diffs = [r[0] for r in await (await c.execute("SELECT diff FROM changes")).fetchall()]
+    assert not [d for d in diffs if "nora_quist" in d or "docs_site" in d]       # a forgotten key leaves every row
     (omar,) = await _rows("structured", "people.omar_haddad")
     assert (omar["principal"], omar["provenance"], omar["evidence"]) == ("owner", "user_stated", "[]")
     async with db.get_db() as c:
@@ -301,13 +304,21 @@ async def test_as_of_needs_decide_and_never_brings_back_a_forgotten_record(tmp_p
     monkeypatch.setattr(store, "now_ms", lambda: clock[0])
     await _send(OWNER, "remember", kind="person", name="Ruth Lin", note="Ruth runs ops.")
     await _yes()
-    clock[0] = local_ms("2020-01-10T09:00")
-    await _send(OWNER, "forget", kind="person", name="Ruth Lin")
+    await _send(OWNER, "remember", kind="project", name="Secret Merger", note="Buy the rival.")
     await _yes()
+    await _send(OWNER, "add_task", text="draft the memo", project="Secret Merger", owner="Ruth Lin")
+    clock[0] = local_ms("2020-01-10T09:00")
+    for kind, name in (("person", "Ruth Lin"), ("project", "Secret Merger")):
+        await _send(OWNER, "forget", kind=kind, name=name)
+        await _yes()
     then = {"as_of": "2020-01-05"}
     assert (await _call(OWNER, "who_is", name="Ruth Lin", **then))["known"] is False
     assert (await _call(OWNER, "world", **then))["people"] == []
     assert "runs ops" not in json.dumps(await _call(OWNER, "find", query="Ruth ops", **then))
+    # the commitment holds then what it holds now: no project, its owner's name as given, never the record
+    (now,) = (await _call(OWNER, "tasks"))["tasks"]
+    (was,) = (await _call(OWNER, "tasks", filter="secret merger", **then))["tasks"]
+    assert (was["project"], was["owner"]) == (None, now["owner"]) and "ruth_lin" not in json.dumps(was)
     for tool, args in (("who_is", {"name": "Ruth Lin"}), ("world", {}), ("tasks", {}), ("find", {"query": "ops"})):
         assert (await _call(CODER, tool, **args, **then))["outcome"] == "forbidden"     # read only: no past values
     assert "outcome" not in await _call(CODER, "world")
@@ -328,3 +339,4 @@ async def test_a_dated_write_happens_at_its_at(tmp_path, monkeypatch):
     for as_of, status in (("2020-01-03T09:00", "open"), ("2020-01-03T11:00", "done")):
         (r,) = (await _call(OWNER, "tasks", status="all", as_of=as_of))["tasks"]
         assert r["status"] == status
+

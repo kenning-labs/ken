@@ -725,9 +725,7 @@ async def _forget(c, kind: str) -> bool:
     if before is not None:
         await c.execute("DELETE FROM structured WHERE id=?", (kind,))
         await _changed(c, "structured", kind, before, None)
-    # a forget forgets: the record's values leave its change rows and its links' rows; who, when and what stay
-    await c.execute("UPDATE changes SET diff='{}', evidence=NULL WHERE (tbl='structured' AND record=?1) OR "
-                    "(tbl='links' AND (json_extract(record, '$[0]')=?1 OR json_extract(record, '$[2]')=?1))", (kind,))
+    await _db.unname(c, kind)                                   # a forget forgets: the values leave the changes table
     return before is not None
 
 

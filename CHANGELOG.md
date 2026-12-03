@@ -4,13 +4,19 @@
 
 - Card API (Phase 2, step 3): three new MCP tools, for the web UI, agents and the Paperclip panel.
   `pending` and `decide` stay as they are.
-  - `cards(status, since)`: the open cards (as `pending`), the cards answered since `since` (default:
-    the last 30 days, as `events(answers=true)`), or all. Each card has `status`: open | answered.
-  - `card(card_id)`: one card. An answered card has its `answer`, `when` and `changes`: what the answer
-    changed in the ledger, as `changes()` lists it (from the `changes` table, by card).
-  - `answer(card_id, approved, edited)`: `decide`, then the card as it stands (`status: answered`).
+  - `cards(status, since, until)`: the open cards (as `pending`), the cards answered between `since`
+    and `until` (default: the last 30 days up to now), newest first, or all. Each card has `status`:
+    open | answered. `next`: older answers were cut; ask again with `until=next`.
+  - `card(card_id)`: one card. An answered card has its `answer`, `when`, `title`, `evidence` and
+    `changes`: what the answer changed in the ledger, as `changes()` lists it (the first 50; `more`
+    when cut). An id that is not a card's id is an error. `raised_by` (the author) and `who` (the
+    principal) mean the same on an open and an answered card. An answered card keeps no question: a
+    forget must be able to take a record's words away.
+  - `answer(card_id, approved, edited)`: `decide`, then `card`: the card as it stands, only when the
+    caller may read it. A restaled answer has no `card`: its fresh card's id is in `cards`.
   - Rights: `cards` and `card` need `read:any`, `answer` needs `decide`. An agent token sees only the
-    cards its own writes raised.
+    cards its own writes raised. Each caller sees only the cards about the kinds it may read.
+  - Each `card_outcome` row now keeps the card's title.
 - Web UI: empty states with Ken's character (a calm face) and next steps from your own ledger, with no
   model call. An empty Ask shows Ken, the box and up to 4 questions in the middle of the page (what is
   overdue, the busiest person and project, what changed today; plain questions on an empty ledger); a

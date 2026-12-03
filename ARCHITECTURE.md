@@ -59,7 +59,8 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
    tap in an app. Only the owner's token can answer. The card API reads the same storage: `cards`
    lists the open cards (from `pending`) and the answered ones (the `card_outcome` rows), `card`
    shows one, with the change rows its answer made (`changes.card`), and `answer` is `decide`
-   followed by the card as it stands. Yes applies the write. A card for a commitment edit (done,
+   followed by the card as it stands, when the caller may read it. Each caller sees only the kinds
+   it may read. Yes applies the write. A card for a commitment edit (done,
    drop, move, assign, link) is applied by the gate itself; any other action closes as failed,
    because nothing in Ken performs it. A `hydrate` batch skips the judge and raises one card for
    all its items. Every answer is kept as a `card_outcome` audit row; `events(answers=true)`

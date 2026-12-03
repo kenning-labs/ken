@@ -282,6 +282,27 @@ async def test_a_forget_takes_the_ask_turns_that_name_the_record_out_for_good(tm
     assert flags == {said: 1, shown: 1, by_subject: 1, other: None}
 
 
+async def test_kens_own_callers_never_get_ask_turns(tmp_path):
+    from ken import dream
+    await _setup(tmp_path)
+    await _turn("what did Ilse say about the orchard?", "She wants pears.")
+    find = {t.name: t for t in dream._tools()}["find"]
+    assert "asked" not in json.loads(await find.fn(query="orchard"))          # the Dreamer: another model
+    assert "asked" not in await _find("orchard", None)                        # any call from Ken's own code
+    assert (await _find("orchard"))["asked"]                                  # the owner's request
+
+
+async def test_rows_a_caller_cannot_see_do_not_change_its_order(tmp_path):
+    await _setup(tmp_path)
+    await _task("alpha one")
+    await _task("beta two")
+    await _task("beta three")
+    before = _texts(await _find("alpha beta", CODER))
+    for i in range(60):                                                       # the owner's chat: hidden from coder
+        await _turn(f"alpha question {i}", "alpha answer")
+    assert _texts(await _find("alpha beta", CODER)) == before
+
+
 async def test_without_fts5_the_index_leaves_the_file(tmp_path, monkeypatch):
     await _setup(tmp_path)
     await _record("people.vorpal", "Vorpal keeps the snorgleblat key")
@@ -320,3 +341,14 @@ async def test_an_sqlite_with_no_fts5_empties_the_index_it_cannot_drop(tmp_path)
     assert b"gleblat" not in b"".join(p.read_bytes() for p in tmp_path.glob("ken.db*"))
     await db.init_db()                                 # FTS5 again: the fill drops the emptied index, fills anew
     assert [b["kind"] for b in (await _find("key"))["beliefs"]] == ["people.nim"]
+
+
+async def test_as_of_lists_only_the_ask_turns_from_then(tmp_path):
+    from datetime import datetime, timedelta
+    await _setup(tmp_path)
+    day = 86_400_000
+    await _turn("is the kiln fixed?", "Not yet.", at=now_ms() - 10 * day)
+    await _turn("and the kiln now?", "Fixed on Monday.", at=now_ms() - day)
+    then = (datetime.now() - timedelta(days=5)).strftime("%Y-%m-%d")
+    assert [a["question"] for a in (await _find("kiln", as_of=then))["asked"]] == ["is the kiln fixed?"]
+    assert len((await _find("kiln"))["asked"]) == 2

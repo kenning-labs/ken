@@ -1242,13 +1242,16 @@ FIND_ASKED = "asked: earlier Ask chats, what was said then; the beliefs and task
 FIND_TURNS = 10                  # find: the earlier Ask turns it lists
 
 
+def _score(q: str, words: list[str], *texts: str) -> int:
+    """How many of the words the texts hold, and all of them again when they hold the exact phrase `q`."""
+    t = " ".join(norm(x or "") for x in texts)
+    return sum(w in t for w in words) + (len(words) if q in t else 0)
+
+
 async def _find_words(q: str, words: list[str]) -> tuple[list, list, list]:
     """find without the search index (an SQLite with no FTS5): each row that holds at least one of the words, ranked
     by how many it holds, the exact phrase first. Reads every record."""
-    def score(*texts: str) -> int:
-        t = " ".join(norm(x or "") for x in texts)
-        return sum(w in t for w in words) + (len(words) if q in t else 0)
-
+    score = functools.partial(_score, q, words)
     tasks, events = {}, {}
     for w in words:                                    # the store matches one substring at a time
         for t in await store.find_tasks(w, include_done=True, limit=200) if _can("tasks") else []:
@@ -1262,22 +1265,29 @@ async def _find_words(q: str, words: list[str]) -> tuple[list, list, list]:
 
 
 @_dated
-async def find(query: str) -> str:
+async def find(query: str, now: int | None = None) -> str:
     """Search across tasks (open and done), events, people, projects, preferences by WORDS, with the
     search index (db.SEARCHED): a hit holds at least one of the query's words (stemmed, or a word it
     starts); the exact phrase ranks first, then bm25, where a rare word weighs more. 'kitchen budget'
-    finds the project whose note states the budget. The owner also gets `asked`: earlier Ask turns."""
+    finds the project whose note states the budget. A request from the owner (their token, the web UI,
+    Ask, stdio) also gets `asked`: earlier Ask turns, up to `now`."""
     q = norm(str(query))
     words = find_words(query)
     if not q or not words:
         return json.dumps({"tasks": [], "events": [], "beliefs": [], "hint": FIND_HINT})
     turns = []
     if db.fts5():
-        p = await _principal()
+        # the owner's request, never Ken's own callers (the Dreamer, whose model may be another provider's)
+        owner = (p := _PRINCIPAL.get()) is not None and p.id == principals.OWNER_ID
         hits = await store.search(query, tasks=_can("tasks"), events=_can("events"), kinds=_READABLE.get(),
-                                  turns=p is not None and p.id == principals.OWNER_ID)    # the owner's chat
+                                  turns=owner, bm25=owner, limit=20 if owner else 200, now=now)
         ranked_t, ranked_e, ranked_b = hits["tasks"], hits["events"], hits["structured"]
         turns = hits["chat_turns"][:FIND_TURNS]
+        if not owner:              # bm25 counts rows this caller cannot see: rank by the words each hit holds
+            score = functools.partial(_score, q, words)
+            ranked_t = sorted(ranked_t, key=lambda t: -score(t.text, t.project or ""))[:20]
+            ranked_e = sorted(ranked_e, key=lambda e: -score(e.summary))[:20]
+            ranked_b = sorted(ranked_b, key=lambda e: -score(_title(e), e.content))[:20]
     else:
         ranked_t, ranked_e, ranked_b = await _find_words(q, words)
     deps = await store.deps_map()
@@ -2473,6 +2483,7 @@ def main() -> None:
     db.configure()                       # the shared ~/.ken/ken.db, once per process
     asyncio.run(db.init_db())
     if not args.http:
+        _PRINCIPAL.set(principals.OWNER)  # stdio on the user's own machine: the owner's own request
         build_server().run("stdio")      # stdio on the user's own machine: the user ceiling
         return
     import uvicorn

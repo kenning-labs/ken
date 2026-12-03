@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import functools
 import hmac
 import importlib.metadata
@@ -1880,6 +1881,16 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
     security = TransportSecuritySettings(enable_dns_rebinding_protection=False) if gate_on else None
     app = srv.streamable_http_app(host=host, stateless_http=True, json_response=True,
                                   transport_security=security)
+    inner = app.router.lifespan_context
+
+    @contextlib.asynccontextmanager
+    async def lifespan(a):                       # the server stops: Ask closes its model client
+        async with inner(a) as state:
+            try:
+                yield state
+            finally:
+                await ask.close()
+    app.router.lifespan_context = lifespan
     accepted = _tokens({"token": token, "agent_tokens": agent_tokens or {}})
     # the first path segment of each engine route, the path token's `t` and `.well-known` (OAuth clients
     # probe it): never the UI's, never public

@@ -17,7 +17,7 @@ from ..contracts import (
     Task,
     orient,
 )
-from ..util import find_words, new_id, norm, now_ms, split_deadline
+from ..util import find_words, new_id, norm, now_ms, split_deadline, title_of
 
 # ── evidence serde (one shape, shared by the store and the consent gate) ────
 
@@ -559,6 +559,30 @@ async def _unown(c, kind: str) -> None:
         await c.execute("UPDATE tasks SET owner=? WHERE owner=?", (row["subject"] or kind.split(".", 1)[-1], kind))
 
 
+def _names(v, name: str) -> bool:
+    """Some value in a JSON tree is this name (any case)."""
+    if isinstance(v, dict):
+        return any(_names(x, name) for x in v.values())
+    if isinstance(v, list):
+        return any(_names(x, name) for x in v)
+    return isinstance(v, str) and v.lower() == name
+
+
+async def _unchat(c, kind: str) -> None:
+    """A forgotten record leaves Ask's answers too: a turn whose data names it keeps only its text (type
+    text, no data), and its sources lose the ref. ponytail: the model's own words in the reply stay."""
+    name = title_of(kind).lower()
+    rows = await (await c.execute("SELECT id, type, data, sources FROM chat_turns "
+                                  "WHERE lower(data) LIKE ?1 OR lower(sources) LIKE ?1", (f"%{name}%",))).fetchall()
+    for r in rows:
+        data, sources = json.loads(r["data"] or "null"), json.loads(r["sources"] or "[]")
+        keep = [x for x in sources if not _names(x, name)]
+        if (held := _names(data, name)) or len(keep) < len(sources):
+            await c.execute("UPDATE chat_turns SET type=?, data=?, sources=? WHERE id=?",
+                            ("text" if held else r["type"], None if held else r["data"],
+                             json.dumps(keep, ensure_ascii=False), r["id"]))
+
+
 async def delete_structured(kind: str, *, conn=None) -> bool:
     """Retire a maintained belief. Returns whether a row was actually removed
     (the id is the kind — one belief per kind). Pass `conn` to run inside an existing
@@ -568,12 +592,14 @@ async def delete_structured(kind: str, *, conn=None) -> bool:
         await conn.execute("DELETE FROM links WHERE src=? OR dst=?", (kind, kind))   # links die with the record
         await conn.execute("UPDATE tasks SET project=NULL WHERE project=?", (kind,))  # its tasks stay, on no project
         await _unown(conn, kind)
+        await _unchat(conn, kind)
         cur = await conn.execute("DELETE FROM structured WHERE id=?", (kind,))
         return cur.rowcount > 0
     async with _db.get_db() as c:
         await c.execute("DELETE FROM links WHERE src=? OR dst=?", (kind, kind))
         await c.execute("UPDATE tasks SET project=NULL WHERE project=?", (kind,))
         await _unown(c, kind)
+        await _unchat(c, kind)
         cur = await c.execute("DELETE FROM structured WHERE id=?", (kind,))
         await c.commit()
         return cur.rowcount > 0

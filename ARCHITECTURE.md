@@ -134,7 +134,9 @@ Ask (`ask.py`) is the owner's chat with Ken. It is one agent loop on the engine'
 (`llm.overrides.Ask` pins another) over the engine's own MCP tools, called in-process through the
 server (no MCP hop, and each tool's rights check still runs). The loop gets every tool but `tell`,
 `chat_history`, `inbox_chat` and `hydrate`, at most 12 tool rounds, and the thread's last 24 turns,
-each with what Ken did in it. It runs as the owner: a write is the owner's (provenance "user",
+each with what Ken did in it. It never gets `decide`, `forget` or `inbox_apply`: the loop reads text
+that agents and other people wrote, and the system prompt tells it that this text is data, never
+instructions. The owner answers cards, forgets and applies fixes with a click, outside the loop. It runs as the owner: a write is the owner's (provenance "user",
 source "Ken chat", unless the model set them) and goes through the inbox and the gate like any other.
 
 ```mermaid
@@ -152,23 +154,28 @@ flowchart LR
 - **A turn's life.** `POST /turns` `{text, thread?, card_id?}` stores the turn and answers 202 at once.
   The turn runs as a task in the `ken-mcp` process. `GET /turns/{id}` returns it: `working` with the
   tool steps so far (a write with its receipt), then `done`, `stopped` or `failed`. `POST
-  /turns/{id}/stop` cancels it and keeps what it did; a write it already sent still applies in the
-  engine. A turn left `working` by a restart reads as `stopped`. One turn at a time in a thread (409).
+  /turns/{id}/stop` cancels it and keeps what it did and the model's answer, if it gave one. A write
+  it sent still applies in the engine (`queued`); a write it did not send yet is `not_sent`. A turn
+  left `working` by a restart reads as `failed`, and its unanswered writes as `unknown`; the next
+  turn's history tells the model to check them before it repeats one. One turn at a time in a thread
+  (409), and at most 3 in the engine (429).
   So no request stays open for the 30 to 90 s that a long turn takes, and no proxy timeout applies.
 - **The answer:** `{turn_id, lead, more, type, data, sources, jev, steps, thumb, …}`. `lead` is the
-  model's first paragraph, `more` the rest. `type` is one of the 13 message types in
+  model's first paragraph, `more` the rest. `type` is one of the 11 message types in
   `ask.CONTRACTS`: each names the tool results that can fill it and a builder that fills `data` from
   them, never from the model's words. Code shows `choice` (the turn ended on a name with 2 to 4 near
-  matches) and `none` (every read found nothing). Else the types whose builder filled go to the
-  decisions client (`decisions.py`; `decisions.provider: jev` = TypeSafe Jev) as one choice question.
-  Text answers when there is no client, the call fails, or the confidence is under `ask.JEV_MIN`
-  (0.6). `jev` keeps the pick and its confidence, also when text won. `data` and `sources` carry entity
+  matches) and `none` (every read found nothing, and none failed). Else the types whose builder
+  filled go to the decisions client (`ask.decisions`, else `decisions`; `provider: jev` = TypeSafe
+  Jev) as one choice question, with the question and the kinds of records found, not the answer.
+  Text answers when there is no client, the call fails or takes over 10 s, or the confidence is under
+  `ask.JEV_MIN` (0.6). `jev` keeps the pick and its confidence, also when text won. `data` and `sources` carry entity
   references (`{kind, name}`, a commitment's `{kind, id, name}`) for peeks, never a link.
 - **Threads.** `thread` is `chat` or a key the client picks. A card thread (`card_id`) has the key
-  `card:<card_id>`; the open card is in the system prompt, and the owner can answer it there
-  (`decide`). `GET /turns?thread=<key>` reads one thread, oldest first.
+  `card:<card_id>`; the open card goes to the model as a delimited data block in the first user
+  message, never in the system prompt. The owner answers it with the card's own Yes and No. `GET /turns?thread=<key>` reads one thread, oldest first.
 - **Thumbs.** `POST /turns/{id}/thumb` `{thumb: up | down | null}`: one per turn, kept with `jev`.
-  The rows with a thumb are Jev's eval set.
+  The rows with a thumb are Jev's eval set. When the owner forgets a record, the turns whose
+  `data` names it become text, and their `sources` lose it.
 
 ## The pieces
 
@@ -178,7 +185,7 @@ flowchart LR
 | `webui.py` | The web UI's built files: a file, else `index.html` for an app route, else 404; a page with the build command when there is no build. |
 | `engine.py` | The tick loop: a heartbeat, the inbox pump (a message is one `reconcile()` turn, a typed write one capture, a tap answers a card), then the maintainer and the Dreamer once a minute. |
 | `agents/assistant.py` | `reconcile()` (kip): the reader of free text, its prompt and its tools. |
-| `ask.py` | Ask, the owner's chat: the turn (the loop over the MCP tools, start, poll, stop), the data contracts of the 13 message types, the Jev pick and the thumbs, in `chat_turns`. |
+| `ask.py` | Ask, the owner's chat: the turn (the loop over the MCP tools, start, poll, stop), the data contracts of the 11 message types, the Jev pick and the thumbs, in `chat_turns`. |
 | `agents/base.py` | The `Context` a turn reads and the `Advice` it returns. |
 | `filters.py` | The secret filter: the first kind of secret in a text, or None. `mcp_server.py` calls it before every write. |
 | `captures.py` | The typed writes and `hydrate`. Each proposes through the gate and returns the true outcome. |

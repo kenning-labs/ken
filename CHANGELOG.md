@@ -3,12 +3,16 @@
 ## Unreleased
 
 - Ledger: `as_of` reads and valid time (Phase 2, step 2). `tasks`, `get_context`, `who_is`, `find` and
-  `world` take an optional `as_of` (a local ISO date or datetime; a date alone is the end of that day):
+  `world` take an optional `as_of` (a local ISO date or datetime; a date alone is its whole local day):
   the answer as the ledger stood then, from the `changes` table, with times relative to then. A forgotten
   record never comes back. Only a token that may decide can use `as_of`; any other caller gets
-  `forbidden`.
+  `forbidden`. The cards in the answer are the ones open now.
   - Each change row has `valid_from`: when the change became true. A write with `at` gives that time,
-    else the commit time. Rows from before have none and read as their commit time.
+    an event its own time (never later than now), else the commit time. Rows from before have none and
+    read as their commit time.
+  - A forget now also removes the forgotten record's key from every commitment row in `changes`: the
+    row holds what the commitment holds now (no project; the owner's name as given). The first start
+    does this once for the earlier forgets.
   - A dated write sets the commitment's `changed_at` and `completed_at`, or the record's `updated_at`, in
     its own transaction (`db.at`). `store.stamp_task` and `store.stamp_structured` are gone.
 - Ledger history: a new `changes` table (Phase 2, step 1). Each committed write to commitments,

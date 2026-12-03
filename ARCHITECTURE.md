@@ -73,7 +73,8 @@ Each committed write to `tasks`, `events`, `structured`, `links` or `task_deps` 
 a link or a dependency: its key as JSON), `op` (created, updated, deleted), `diff` (`{field: [was,
 now]}`, only the fields that changed, as stored), `principal`, `card`, the write's `provenance` and
 `evidence` (the gate sets them in `db.WHY`), a `note` for a record's save, `at` (when it was
-committed) and `valid_from` (when it became true: a dated write's `at`, else `at`). The fields of
+committed) and `valid_from` (when it became true: a dated write's `at`, an event's own time, else
+`at`). The fields of
 each table are `db.FIELDS`; the times Ken keeps for itself are not in them, and a write that
 changes none of them leaves no row.
 
@@ -81,19 +82,25 @@ A dated write runs inside `db.at(ms)`: its change rows get that `valid_from`, an
 `changed_at` and `completed_at` or the record's `updated_at` get that time, in the same transaction.
 
 The current state is the projection of the table: fold each record's rows in order. A test checks
-this after every kind of write. The table is append-only with one exception: a forget blanks the
-forgotten record's `diff` and `evidence` (and those of its links). Who, when and what stay. A
-record's history starts after its last forget.
+this after every kind of write. The table is append-only with one exception: a forget (`db.unname`)
+blanks the forgotten record's `diff` and `evidence` (and those of its links), and a commitment's row
+that holds its key (a project, an owner) holds in its place what the commitment holds now (no
+project; the owner's name as given). Who, when and what stay. A record's history starts after its
+last forget. The forgets from before `db.unname` get it once at the first start (kv
+`changes_unnamed`).
 
 **`as_of`.** `tasks`, `get_context`, `who_is`, `find` and `world` take `as_of`: the same read on the
 ledger as it was then, with `now` = then. `store.as_of` copies the database to an owner-only file
-next to it, undoes there each row with a later `valid_from` (newest first: a created row goes, an
-updated row gets its `was` values back, a removed dependency comes back), drops those rows, and
-points `get_db()` at the copy for the read (`db.SNAPSHOT`). The copy is removed after the read.
-`valid_to` is not stored: it is the next row's `valid_from`. A forgotten record never comes back: a
-forget blanks its rows. Only a caller that may decide can use `as_of`, because a past state shows
-the values that later changes replaced (`was` in `changes()`). The cards and Ask turns in the copy
-are today's: they are not ledger records.
+next to it, and sets there each record that changed after `as_of` as it stood then
+(`store._rewind`): each field holds the `now` of its newest row with `valid_from` at or before
+`as_of`, else the `was` of its first write. Valid time, not write order, decides: a dated write can
+come after a write that happened later. A NOT NULL field that no row knows an older value of keeps
+its value. The later rows go, and `get_db()` reads the copy (`db.SNAPSHOT`). The copy is removed
+after the read; the start removes a copy older than an hour. `valid_to` is not stored: it is the
+next row's `valid_from`. A forgotten record never comes back: its rows hold no values. Only a caller
+that may decide can use `as_of`, because a past state shows the values that later changes replaced
+(`was` in `changes()`). The cards and Ask turns in the copy are today's: they are not ledger
+records.
 
 A database from before the table gets its rows once, at the first start (`db._backfill_changes`,
 kv `changes_backfilled`): each record's old changelog, the audit rows of commitments, events,

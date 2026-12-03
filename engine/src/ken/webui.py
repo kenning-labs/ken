@@ -25,11 +25,10 @@ To build the UI (Node 22.22 or newer), run this in the repository root, then rel
 <p>A release package already holds the built UI.</p></body>"""
 
 
-def serve(path: str, engine_paths: frozenset) -> Response:
-    """The response to GET /<path>: a built file, else index.html for an app route (the app routes
-    itself). A path under one of the engine's own routes (`engine_paths`, their first segments) and a
-    missing file are 404, never the app."""
-    if path.split("/", 1)[0] in engine_paths or "\x00" in path:
+def serve(path: str) -> Response:
+    """The response to GET /<path>, a path under no engine route: a built file, else index.html for
+    an app route (the app routes itself). A missing file is 404, never the app."""
+    if "\x00" in path:
         return PlainTextResponse("not found", 404)
     index = DIST / "index.html"
     if not index.is_file():

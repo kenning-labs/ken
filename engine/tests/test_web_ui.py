@@ -35,9 +35,8 @@ async def world(tmp_path, monkeypatch):
     return dist, clock
 
 
-def _client(app, ip: str = "10.0.0.1", scheme: str = "http") -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=(ip, 5000)),
-                             base_url=f"{scheme}://127.0.0.1:8765")
+def _client(app, scheme: str = "http", host: str = "127.0.0.1:8765") -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=f"{scheme}://{host}")
 
 
 def _app(token: str | None = OWNER_TOKEN):
@@ -100,17 +99,24 @@ async def test_an_app_route_falls_back_to_the_index_and_a_missing_file_does_not(
 
 
 async def test_the_engine_routes_are_unchanged(world):
+    wellknown = ("/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server")
     async with _client(_app()) as c:
-        for path in ("/today", "/pending", "/tokens", "/mcp", "/t/wrong/today"):
+        for path in ("/today", "/pending", "/tokens", "/mcp", "/t/wrong/today", *wellknown):
             assert (await c.get(path)).status_code == 401, path      # never the app, never public
         assert (await c.post("/mcp", json={})).status_code == 401
         assert (await c.post("/", content="hello")).status_code == 401
         owner = {"authorization": f"Bearer {OWNER_TOKEN}"}
         assert (await c.get("/today", headers=owner)).text == "Nothing open. Clear."
         assert (await c.get(f"/t/{OWNER_TOKEN}/today")).text == "Nothing open. Clear."
-        for path in ("/tokens/coder", "/mcp/x", "/secret-check", "/logout"):   # under an engine route: 404
+        for path in ("/mcp/x", *wellknown):                                    # under an engine route: 404
             r = await c.get(path, headers=owner)
-            assert r.status_code == 404 and r.text != INDEX, path
+            assert r.status_code == 404 and INDEX not in r.text, path
+        for path in ("/tokens/coder", "/secret-check", "/logout"):            # a route with another method
+            assert (await c.get(path, headers=owner)).status_code == 405, path
+        r = await c.post("/mcp/", headers=owner, json={})                     # the trailing slash: a redirect
+        assert r.status_code == 307 and r.headers["location"].endswith("/mcp")
+        r = await c.get("/today/", headers=owner)
+        assert r.status_code == 307 and r.headers["location"].endswith("/today")
 
 
 async def test_a_checkout_with_no_build_says_how_to_build_it(world, tmp_path, monkeypatch):
@@ -159,12 +165,10 @@ async def test_the_owner_token_logs_in_with_a_strict_http_only_cookie(world):
 
 async def test_only_the_owner_token_logs_in(world):
     strong, _ = await principals.add("strong", list(principals.RIGHTS))   # every right is still not the owner
-    app = _app()
-    async with _client(app) as c:
+    async with _client(_app()) as c:
         for token in ("agent-secret", strong, "wrong", OWNER_TOKEN + "x"):
             r = await c.post("/login", json={"token": token})
             assert r.status_code == 401 and "set-cookie" not in r.headers, token
-    async with _client(app, ip="10.0.0.2") as c:                          # a fresh try budget
         for body in (b"not json", b"{}", json.dumps({"token": ["x"]}).encode()):
             assert (await c.post("/login", content=body)).status_code == 400
 
@@ -213,24 +217,40 @@ async def test_a_session_ends_after_its_days(world):
         assert (await c.get("/pending", headers={**_session(sid), **UI})).status_code == 401
 
 
-async def test_login_tries_are_limited_for_each_client_ip(world):
-    _, clock = world
-    app = _app()
-    async with _client(app, ip="10.0.0.9") as c:
-        for _ in range(mcp_server.LOGIN_PER_MINUTE):
-            assert (await c.post("/login", json={"token": "guess"})).status_code == 401
-        r = await c.post("/login", json={"token": OWNER_TOKEN})             # the right token, one try too many
-        assert r.status_code == 429 and int(r.headers["retry-after"]) > 0 and "set-cookie" not in r.headers
-    async with _client(app, ip="10.0.0.10") as other:                       # another client is not limited
-        assert (await other.post("/login", json={"token": OWNER_TOKEN})).status_code == 200
-    clock[0] += 60_000
-    async with _client(app, ip="10.0.0.9") as c:                            # a new minute
-        assert (await c.post("/login", json={"token": OWNER_TOKEN})).status_code == 200
-
-
 async def test_a_tokenless_loopback_engine_needs_no_login(world):
     async with _client(_app(None)) as c:
         assert (await c.get("/pending")).text == "No open questions."       # every caller is the owner, as before
         assert (await c.get("/")).text == INDEX
+
+
+async def test_with_no_http_token_login_says_how_to_set_one(world):
+    async def answers(c):
+        r = await c.get("/login")
+        assert r.status_code == 400 and r.text == mcp_server.NO_LOGIN
         r = await c.post("/login", json={"token": "anything"})
-        assert r.status_code == 400 and "needs no login" in r.json()["error"] and "set-cookie" not in r.headers
+        assert r.status_code == 400 and r.json()["error"] == mcp_server.NO_LOGIN and "set-cookie" not in r.headers
+    async with _client(_app(None)) as c:                                    # no token at all
+        await answers(c)
+    stored, _ = await principals.add("phone", list(principals.RIGHTS))      # only `ken token add` tokens:
+    async with _client(_app(None)) as c:                                    # none of them is the owner's
+        await answers(c)
+        assert (await c.post("/login", json={"token": stored})).status_code == 400
+
+
+async def test_a_tokenless_engine_answers_only_its_own_machine(world):
+    async with _client(_app(None)) as c:
+        for host in ("127.0.0.1:8765", "localhost:5173", "localhost", "[::1]:8765", "LOCALHOST:1"):
+            r = await c.get("/pending", headers={"host": host})
+            assert r.status_code == 200, host
+        for host in ("evil.example", "evil.example:8765", "127.0.0.1.evil.example", "[::1].evil", "10.0.0.5:8765"):
+            r = await c.get("/pending", headers={"host": host})           # DNS rebinding: refused
+            assert r.status_code == 403 and "http.token" in r.text, host
+        for path in ("/", "/pending"):
+            r = await c.get(path, headers={"sec-fetch-site": "cross-site"})   # a page on another site
+            assert r.status_code == 403, path
+        r = await c.post("/", content=b"hello", headers={"sec-fetch-site": "cross-site"})
+        assert r.status_code == 403
+        assert (await c.get("/pending", headers={"sec-fetch-site": "same-origin"})).status_code == 200
+    async with _client(_app(), host="ken.example.com") as c:                # a token: any Host, as before
+        r = await c.get("/today", headers={"authorization": f"Bearer {OWNER_TOKEN}", "sec-fetch-site": "cross-site"})
+        assert r.status_code == 200

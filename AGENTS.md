@@ -55,7 +55,7 @@ push for secrets.
    `engine/config.example.yaml` is tracked, with placeholders.
 4. **One concern for each pull request.** Add or change the tests for the behavior you change.
 5. **A change to an MCP tool** also changes `TOOL_LABELS` in `mcp_server.py` and the tools table
-   in the README.
+   in `docs/reference.md`.
 6. **A change to the `tell` prompt** in `agents/assistant.py` needs a new run of
    `ken eval reconcile`. Give the result in the pull request.
 7. **No agents inside the engine.** The engine runs `reconcile()`, the judge, the maintainer,

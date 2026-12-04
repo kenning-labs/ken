@@ -94,7 +94,7 @@ llm:
 
 # Push at 09:00 (`ken push`, run by launchd/cron): the open cards as one short message to
 # any endpoint that takes a text body — an ntfy topic, a webhook, an iOS Shortcut URL.
-# Nothing waits → nothing is sent. See the README section "Cards in the terminal and a morning push".
+# Nothing waits → nothing is sent. See "Cards in the terminal and a morning push" in docs/reference.md.
 # push:
 #   url: https://ntfy.sh/<your-private-topic>
 #   headers: {Title: Ken}

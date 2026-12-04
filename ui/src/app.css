@@ -150,6 +150,7 @@ h2 { margin: 32px 0 12px; font: 600 14px/20px var(--font); }
 }
 .rb .si { width: 66%; height: 66%; stroke-width: 2; }
 .fc.zz .fi { filter: grayscale(1); opacity: 0.7; }
+.fc .md { opacity: 0; }   /* an agent's other look (mood): hidden until a picture fades it in */
 .fc.zz .rb { background: var(--faint); }
 .fc.jd .fi { border-radius: 28%; background: var(--accent-soft); color: var(--accent); }
 .fc.jd .fi svg { width: 62%; height: 62%; }
@@ -252,34 +253,201 @@ a.chip:hover { text-decoration: underline; }
 .pkl small { font-size: 12px; line-height: 16px; color: var(--muted); }
 .pkl time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-/* next steps: a small carousel in the middle of the window, over the scrim. All slides share one cell. */
+/* next steps: a carousel in the middle of the window, over the scrim. All slides share one cell, so the
+   overlay keeps one size. A slide: a title, one line (kept one line tall, two on a phone), then its picture
+   in a frame of one fixed height. */
 .nsteps {
   position: fixed; z-index: 41; inset: 0; margin: auto; height: fit-content;
-  width: min(400px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; outline: none;
-  padding: 12px 20px 16px; border: 1px solid var(--line); border-radius: var(--r-lg);
+  width: min(720px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; outline: none;
+  padding: 12px 24px 16px; border: 1px solid var(--line); border-radius: var(--r-lg);
   background: var(--card); color: var(--ink); box-shadow: var(--shadow); animation: popin 0.14s ease-out;
 }
-.nsh { display: flex; align-items: center; justify-content: space-between; margin-right: -6px; }
+.nsh { display: flex; align-items: center; justify-content: space-between; margin: 0 -6px 4px 0; }
 .nsh h2 { margin: 0; font: 500 12px/16px var(--font); color: var(--muted); }
-.nss { display: flex; flex-direction: column; align-items: center; padding: 8px 0 4px; text-align: center; }
-.nsa { display: grid; place-items: center; height: 72px; margin-bottom: 12px; }
-.nss h3 { margin: 0; font: 600 18px/24px var(--font); }
-.nss p { margin: 4px 0 16px; color: var(--muted); }
-.nss .tok { justify-content: center; margin: -4px 0 16px; }
-.nss > .btn { margin-top: auto; }   /* the action sits at the foot, in the same place on every slide */
-.nsf { display: flex; gap: 12px; }
-.nst {
-  position: relative; display: grid; place-items: center; width: 64px; height: 64px; border-radius: 18px;
-  background: var(--accent-soft); color: var(--accent);
-}
-.nst .si { width: 28px; height: 28px; }
-.nst .badge { position: absolute; top: -6px; right: -8px; margin: 0; box-shadow: 0 0 0 2px var(--card); }
-.nsft { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; }
+.nss { display: flex; flex-direction: column; }
+.nss h3 { margin: 0; font: 600 20px/28px var(--font); letter-spacing: -0.01em; }
+.nss > p { min-height: 20px; margin: 4px 0 16px; color: var(--muted); }
+.nsa { height: 272px; }
+.nsft { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.nsft .dots { margin-right: auto; }
 .nsft .btn { min-width: 76px; }
 .dots { display: flex; }
 .dots button { display: grid; place-items: center; width: 24px; height: 36px; padding: 0; border: 0; background: none; cursor: pointer; }
-.dots button::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+.dots button::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
 .dots button[aria-current]::after { background: var(--accent); }
+
+/* slide 1: three steps, then the prompt: its sentences as text, its commands as code; a long one scrolls */
+.nsp { display: flex; flex-direction: column; gap: 16px; height: 100%; }
+.nsst { flex: none; display: flex; justify-content: space-between; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.nsst li { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.nsst b { display: flex; align-items: center; gap: 8px; font: 600 13px/20px var(--font); white-space: nowrap; }
+.nsst .nb {
+  flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent-deep); font: 600 12px/1 var(--font);
+}
+.nsst .cp { min-width: 132px; }   /* "Copy prompt" and "Copied": one width */
+.apps { display: flex; gap: 8px; }
+.apps > span { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.apps small { color: var(--muted); font: 400 12px/16px var(--font); white-space: nowrap; }
+.nsst.ok .apps .fc { animation: ns-lean 0.6s ease-in-out both; animation-delay: calc(var(--n) * 60ms); }
+.nsst.ok .apps .md { animation: ns-blink 0.5s ease-in-out both; animation-delay: calc(var(--n) * 60ms + 0.1s); }
+@keyframes ns-lean { 40% { transform: translateY(-3px) rotate(-6deg); } }
+@keyframes ns-blink { 0%, 100% { opacity: 0; } 30%, 70% { opacity: 1; } }
+.pbox { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--paper); }
+.pscroll { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; overflow-y: auto; outline-offset: -2px; }
+.pscroll p { margin: 0; font: 400 13px/20px var(--font); }
+.pscroll code { display: block; color: var(--muted); font: 12px/18px ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pfoot { flex: none; padding: 6px 16px; border-top: 1px solid var(--line); color: var(--muted); font: 400 12px/16px var(--font); }
+
+/* slides 2 to 4: a picture of the faces. On the slide that shows it plays twice (6 s), fading to its start
+   between the two, then rests on its last frame. Each one is drawn still as that frame: reduced motion shows
+   it (the rule at the end of this file). */
+.nsm { --t: 6s; display: flex; align-items: center; justify-content: center; gap: 16px; height: 100%; padding: 8px 16px; }
+.nss:not(.off) .nsm { animation: ns-in var(--t) ease-out 2 forwards, ns-out var(--t) ease-in-out 1; }
+@keyframes ns-in { 0% { opacity: 0; } 5%, 100% { opacity: 1; } }
+@keyframes ns-out { 0% { opacity: 0; } 5%, 95% { opacity: 1; } 100% { opacity: 0; } }
+/* Ken receives: its face beside the ledger, a list with hairlines */
+.rcv { flex: none; display: flex; align-items: center; gap: 16px; }
+.nsl { display: flex; flex-direction: column; width: 232px; }
+.nsl > b { padding-bottom: 6px; border-bottom: 1px solid var(--line); color: var(--muted); font: 500 12px/16px var(--font); }
+.nsr {
+  position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 4px;
+  border-bottom: 1px solid var(--line); font-size: 13px; white-space: nowrap;
+}
+.nsr .si { width: 14px; height: 14px; color: var(--muted); }
+
+/* 2: the agent reads what it can reach (its eyes down, the sources light in turn), then sends one batch. It
+   arrives in the empty ledger as one dashed card that waits for you; a check, then it lands as plain rows */
+.m2 .who { position: relative; }
+.m2 .src { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
+.m2 .src .si { width: 14px; height: 14px; color: var(--faint); }
+.m2 .way { position: relative; flex: 0 1 160px; height: 56px; }
+.m2 .way::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1.5px dashed var(--faint); }
+.m2 .way i { position: absolute; top: calc(50% - 3px); left: calc(100% - 6px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); opacity: 0; }
+.m2 .nsrw { position: relative; padding-top: 6px; }
+.m2 .none { position: absolute; top: 14px; left: 4px; color: var(--muted); font-size: 13px; opacity: 0; }
+.m2 .bt { position: relative; display: flex; flex-direction: column; border: 1px dashed transparent; border-radius: var(--r-md); }
+.m2 .bt .ok { position: absolute; top: calc(50% - 10px); right: 8px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: var(--on-accent); opacity: 0; }
+.m2 .bt .ok .si { width: 12px; height: 12px; color: inherit; }
+.nss:not(.off) .m2 .who .md { animation: ns2-think var(--t) ease-in-out 2 forwards; }
+.nss:not(.off) .m2 .src > span { animation: ns2-src var(--t) ease-in-out 2 forwards; animation-delay: calc(var(--n) * 0.4s); }
+.nss:not(.off) .m2 .who .fc { animation: ns2-send var(--t) ease-in-out 2 forwards; }
+.nss:not(.off) .m2 .way i { animation: ns2-dot var(--t) linear 2 forwards; }
+.nss:not(.off) .m2 .none { animation: ns2-none var(--t) ease 2 forwards; }
+.nss:not(.off) .m2 .bt { animation: ns2-card var(--t) ease-out 2 forwards; }
+.nss:not(.off) .m2 .bt .nsr { animation: ns2-row var(--t) ease-out 2 forwards; }
+.nss:not(.off) .m2 .bt .nsr .si { animation: ns2-icon var(--t) ease-out 2 forwards; }
+.nss:not(.off) .m2 .bt .ok { animation: ns2-ok var(--t) ease-out 2 forwards; }
+.nss:not(.off) .m2 .kn { animation: ns2-take var(--t) ease-out 2 forwards; }
+@keyframes ns2-think { 0%, 4% { opacity: 0; } 9%, 28% { opacity: 1; } 33%, 100% { opacity: 0; } }
+@keyframes ns2-src { 0%, 6% { color: var(--faint); } 10%, 14% { color: var(--accent); } 20%, 100% { color: var(--faint); } }
+@keyframes ns2-send { 0%, 30% { transform: none; } 33% { transform: translateX(4px) rotate(5deg); } 38%, 100% { transform: none; } }
+@keyframes ns2-dot {
+  0%, 31% { left: 0; opacity: 0; } 32% { left: 0; opacity: 1; } 39% { left: calc(100% - 6px); opacity: 1; }
+  40%, 100% { left: calc(100% - 6px); opacity: 0; }
+}
+@keyframes ns2-none { 0%, 34% { opacity: 1; } 39%, 100% { opacity: 0; } }
+@keyframes ns2-card {
+  0%, 39% { opacity: 0; transform: translateY(-4px); border-color: var(--accent); }
+  45%, 68% { opacity: 1; transform: none; border-color: var(--accent); }
+  76%, 100% { opacity: 1; transform: none; border-color: transparent; }
+}
+@keyframes ns2-row {
+  0%, 68% { color: var(--accent-deep); border-bottom-color: transparent; }
+  76%, 100% { color: var(--ink); border-bottom-color: var(--line); }
+}
+@keyframes ns2-icon { 0%, 68% { color: var(--accent-deep); } 76%, 100% { color: var(--muted); } }
+@keyframes ns2-ok { 0%, 58% { opacity: 0; transform: scale(0.6); } 62%, 68% { opacity: 1; transform: none; } 74%, 100% { opacity: 0; transform: none; } }
+@keyframes ns2-take {
+  0%, 40% { transform: none; } 43% { transform: scale(1.05); } 47%, 70% { transform: none; } 73% { transform: scale(1.05); }
+  77%, 100% { transform: none; }
+}
+
+/* 3: a card waits; Yes is pressed, the agent smiles, the ledger row takes the new value. The card is drawn
+   small, with a muted line, so it reads as a picture and not as a button */
+.nsc { flex: none; display: flex; align-items: flex-start; gap: 10px; width: 252px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); }
+.nsc .x { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.nsc small { color: var(--muted); font: 400 12px/16px var(--font); }
+.nsc .q { font: 600 13px/18px var(--font); }
+.nsc .yes { display: grid; margin-top: 6px; justify-items: start; font: 500 12px/16px var(--font); }
+.nsc .yes > * { grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 4px; height: 24px; }
+.nsc .pill { padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-pill); color: var(--muted); opacity: 0; }
+.nsc .done { color: var(--accent-deep); }
+.nsc .done .si { width: 12px; height: 12px; stroke-width: 2; }
+.m3 .arr { flex: none; color: var(--faint); }
+.m3 .v { display: grid; margin-left: auto; font-variant-numeric: tabular-nums; }
+.m3 .v > * { grid-area: 1 / 1; text-align: right; }
+.m3 .v .o { opacity: 0; }
+.m3 .v .w { color: var(--accent-deep); font-weight: 600; }
+.m3 .up::before { content: ""; position: absolute; z-index: -1; inset: 2px -2px; border-radius: 6px; background: var(--accent-soft); opacity: 0; }
+.m3 .nsc .md { opacity: 1; }   /* the last frame: the agent glad */
+.nss:not(.off) .m3 .nsc { animation: ns3-card var(--t) ease-out 2 forwards; }
+.nss:not(.off) .m3 .pill { animation: ns3-press var(--t) ease-out 2 forwards; }
+.nss:not(.off) .m3 .done { animation: ns3-done var(--t) ease-out 2 forwards; }
+.nss:not(.off) .m3 .nsc .md { animation: ns3-glad var(--t) ease-in-out 2 forwards; }
+.nss:not(.off) .m3 .arr { animation: ns3-go var(--t) ease-in-out 2 forwards; }
+.nss:not(.off) .m3 .v .o { animation: ns3-old var(--t) ease-in-out 2 forwards; }
+.nss:not(.off) .m3 .v .w { animation: ns3-new var(--t) ease-in-out 2 forwards; }
+.nss:not(.off) .m3 .up::before { animation: ns3-flash var(--t) ease-out 2 forwards; }
+.nss:not(.off) .m3 .kn { animation: ns3-take var(--t) ease-out 2 forwards; }
+@keyframes ns3-card { 0% { opacity: 0; transform: translateX(-8px); } 7%, 100% { opacity: 1; transform: none; } }
+@keyframes ns3-press {
+  0%, 17% { opacity: 1; transform: none; } 19% { opacity: 1; transform: scale(0.96); }
+  21% { opacity: 1; transform: none; border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+  24% { opacity: 1; border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+  28%, 100% { opacity: 0; border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+}
+@keyframes ns3-done { 0%, 24% { opacity: 0; } 28%, 100% { opacity: 1; } }
+@keyframes ns3-glad { 0%, 21% { opacity: 0; } 26%, 100% { opacity: 1; } }
+@keyframes ns3-go { 0%, 25% { transform: none; color: var(--faint); } 29% { transform: translateX(4px); color: var(--accent); } 34%, 100% { transform: none; color: var(--faint); } }
+@keyframes ns3-old { 0%, 30% { opacity: 1; transform: none; } 35%, 100% { opacity: 0; transform: translateY(-6px); } }
+@keyframes ns3-new { 0%, 31% { opacity: 0; transform: translateY(6px); } 36%, 100% { opacity: 1; transform: none; } }
+@keyframes ns3-flash { 0%, 31% { opacity: 0; } 36% { opacity: 1; } 56%, 100% { opacity: 0; } }
+@keyframes ns3-take { 0%, 31% { transform: none; } 35% { transform: scale(1.05); } 40%, 100% { transform: none; } }
+
+/* 4: several agents, one ledger: each in turn smiles, leans in and sends to Ken; three hints beside */
+.m4 { gap: 32px; }
+.hub { flex: none; position: relative; width: 216px; height: 216px; }
+.hub .mid, .hub .orb, .hub .spk { position: absolute; left: 50%; top: 50%; }
+.hub .mid { z-index: 2; transform: translate(-50%, -50%); }
+.hub .orb { z-index: 2; transform: translate(-50%, -50%) rotate(var(--a)) translateX(80px) rotate(calc(-1 * var(--a))); }
+.hub .orb > span { display: block; }
+.hub .spk { width: 80px; height: 0; border-top: 1.5px dashed var(--faint); transform-origin: 0 0; transform: rotate(var(--a)); }
+.hub .spk i { position: absolute; top: -3.75px; left: 32px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); opacity: 0; }
+.tips { display: flex; flex-direction: column; gap: 16px; width: 360px; max-width: 100%; }
+.tips > span { display: flex; align-items: flex-start; gap: 10px; }
+.tips .si { margin-top: 2px; color: var(--muted); }
+.nss:not(.off) .hub .spk i { animation: ns4-ride var(--t) cubic-bezier(0.4, 0, 0.2, 1) 2 forwards; animation-delay: calc(var(--n) * 2s); }
+.nss:not(.off) .hub .orb > span { animation: ns4-lean var(--t) ease-in-out 2 forwards; animation-delay: calc(var(--n) * 2s); }
+.nss:not(.off) .hub .orb .md { animation: ns4-glad var(--t) ease-in-out 2 forwards; animation-delay: calc(var(--n) * 2s); }
+.nss:not(.off) .tips > span { animation: ns-rise 0.4s ease-out both; animation-delay: calc(0.2s + var(--n) * 0.12s); }
+@keyframes ns4-ride { 0%, 6% { left: 54px; opacity: 0; } 9% { opacity: 1; } 24% { left: 32px; opacity: 1; } 28%, 100% { left: 32px; opacity: 0; } }
+/* the sender leans toward Ken */
+@keyframes ns4-lean {
+  0%, 4% { transform: none; } 10%, 20% { transform: rotate(var(--a)) translateX(-5px) rotate(calc(-1 * var(--a))); }
+  28%, 100% { transform: none; }
+}
+@keyframes ns4-glad { 0%, 2% { opacity: 0; } 7%, 24% { opacity: 1; } 30%, 100% { opacity: 0; } }
+@keyframes ns-rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/* a phone: one frame height still; each picture stacks, at the same text size */
+@media (max-width: 600px) {
+  .nsteps { padding: 8px 16px 12px; }
+  .nss > p { min-height: 40px; }
+  .nsa { height: 400px; }
+  .nsst { flex-direction: column; gap: 12px; }
+  .nsst li { flex-direction: row; align-items: center; justify-content: space-between; }
+  .nsst li:nth-child(2) { flex-direction: column; align-items: flex-start; }
+  .m2, .m3, .m4 { flex-direction: column; align-items: center; gap: 8px; }
+  .m2 .way { flex: none; width: 40px; height: 12px; margin: 36px 0 16px; transform: rotate(90deg); }
+  .m3 .arr { transform: rotate(90deg); }
+  .nss:not(.off) .m3 .arr { animation: none; }
+  .rcv { flex-direction: column; gap: 8px; width: 100%; }
+  .nsl, .nsc { width: 100%; }
+  .m4 { gap: 12px; }
+  .hub { zoom: 0.8; }
+  .tips { width: 100%; gap: 8px; font-size: 13px; line-height: 18px; }
+}
 
 /* toasts: over the sidebar's empty space on a desktop, where no control is; they take no clicks */
 .toasts {

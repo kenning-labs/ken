@@ -78,20 +78,36 @@ const CALM: import("@dicebear/thumbs").Options = {
   faceRotation: [0], faceOffsetX: [0], faceOffsetY: [0],
 };
 
+/** An agent's other look, for a picture that moves (Next steps): the same face with other eyes or mouth.
+ *  read: eyes down; glad: eyes closed, a wide smile; shut: eyes closed (a blink). */
+export type Mood = "read" | "glad" | "shut";
+type Thumbs = import("@dicebear/thumbs").Options;
+type Eyes = NonNullable<Thumbs["eyes"]>[number];
+const MOODS: Record<Mood, { eyes: string; mouth?: NonNullable<Thumbs["mouth"]>[number] }> = {
+  read: { eyes: "variant7" }, glad: { eyes: "variant2", mouth: "variant2" }, shut: { eyes: "variant2" },
+};
+
 /** A face as a data URI, or null while the styles load. */
-export function faceUri(kind: "agent" | "person" | "ken", seed: string): string | null {
+export function faceUri(kind: "agent" | "person" | "ken", seed: string, mood?: Mood): string | null {
   if (!lib || !on) return null;
   const tone = dark() ? "dark" : "light";
-  const key = `${kind}:${seed}:${kind === "person" ? "" : tone}`;
+  const key = `${kind}:${seed}:${kind === "person" ? "" : tone}:${mood ?? ""}`;
   let uri = cache.get(key);
   if (uri === undefined) {
     let svg: string;
     if (kind !== "person") {
       const [shape, eyes] = TONES[tone][kind === "ken" ? 1 : hash(seed) % TONES[tone].length]!;
-      svg = lib.createAvatar(lib.thumbs, {     // the face that sits inside its seal (parts.tsx Face)
+      const opts: Thumbs & import("@dicebear/core").Options = {   // the face inside its seal (parts.tsx Face)
         seed, shapeColor: [shape!], eyesColor: [eyes!], mouthColor: [eyes!], backgroundColor: ["transparent"], scale: 100,
         ...(kind === "ken" ? CALM : {}),
-      }).toString();
+      };
+      let made = lib.createAvatar(lib.thumbs, opts);
+      if (mood) {   // the same picks (the seed draws them in the same order), other eyes of the same width
+        const width = String(made.toJson().extra.eyes ?? "W12").replace(/^variant\d+/, "");
+        const m = MOODS[mood];
+        made = lib.createAvatar(lib.thumbs, { ...opts, eyes: [`${m.eyes}${width}` as Eyes], ...(m.mouth ? { mouth: [m.mouth] } : {}) });
+      }
+      svg = made.toString();
     } else {
       // head and shoulders, no hands, no badge
       svg = lib.createAvatar(lib.notionists, {

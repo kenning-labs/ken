@@ -1,11 +1,12 @@
 // Next steps: a short carousel over the page, on the first open in this browser, and again from the account
 // menu. It never blocks: Skip, Esc and a click outside close it. The first slide gives a prompt to paste into an
-// agent; the other three only tell what happens next, each with a small picture that moves. Every slide sits in
-// one grid cell, so the overlay keeps its size from slide to slide.
+// agent; the other three only tell what happens next, each with a small picture of the faces that plays twice,
+// then rests. Every slide sits in one grid cell, so the overlay keeps its size from slide to slide.
 import * as Dialog from "@radix-ui/react-dialog";
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { hosted } from "./api";
-import { Face, Icon, type IconName, copy } from "./parts";
+import type { Mood } from "./faces";
+import { Face, Icon, type IconName, KenCharacter, copy } from "./parts";
 import { VISIT } from "./time";
 import "./screens.css";
 
@@ -16,8 +17,9 @@ const SEEN = "ken-next-steps";
  *  before Next steps has one). */
 export const firstOpen = () => !localStorage.getItem(SEEN) && !localStorage.getItem(VISIT);
 
-/** What the person pastes into their agent. On a host (`cloud`) the address signs in by OAuth; a self-hosted
- *  engine already has the agent that installed it, so this connects another one, with its own token. */
+/** What the person pastes into their agent. On a host (`cloud`) the address signs in by OAuth. A self-hosted
+ *  engine already has the agent that installed it, so this connects another one, with its own token: the
+ *  config reads it from KEN_TOKEN, so it never goes through the chat. */
 export function prompt(url: string, cloud: boolean): string {
   const how = cloud ? [
     `Connect yourself to Ken, my shared ledger for AI agents. It is a remote MCP server at ${url}, with OAuth sign-in (no token).`,
@@ -26,12 +28,12 @@ export function prompt(url: string, cloud: boolean): string {
     `- Cursor: add "ken": { "url": "${url}" } under mcpServers in ~/.cursor/mcp.json, then ask me to sign in.`,
     "- A chat app that cannot add servers itself (Claude, ChatGPT): tell me step by step how to add a custom connector with this address, and how to sign in.",
   ] : [
-    `Connect yourself to Ken, my shared ledger for AI agents. It is an MCP server at ${url}.`,
-    `You need your own token: ask me to make one in Ken's web UI (Agents, then "Plug in an agent"). Never print or repeat it.`,
-    `- Claude Code: run \`claude mcp add --transport http ken ${url} --header "Authorization: Bearer <token>"\`.`,
-    `- Codex: add [mcp_servers.ken] to ~/.codex/config.toml, with url = "${url}" and http_headers = { Authorization = "Bearer <token>" }.`,
-    `- Cursor: add "ken": { "url": "${url}", "headers": { "Authorization": "Bearer <token>" } } under mcpServers in ~/.cursor/mcp.json.`,
+    `Connect yourself to Ken, my shared ledger for AI agents. It is an MCP server at ${url}. Its token comes from the environment variable KEN_TOKEN: never ask me for the token, never print it.`,
+    `- Claude Code: run \`claude mcp add --transport http ken ${url} --header 'Authorization: Bearer \${KEN_TOKEN}'\` (single quotes).`,
+    `- Codex: add [mcp_servers.ken] to ~/.codex/config.toml, with url = "${url}" and bearer_token_env_var = "KEN_TOKEN".`,
+    `- Cursor: add "ken": { "url": "${url}", "headers": { "Authorization": "Bearer \${env:KEN_TOKEN}" } } under mcpServers in ~/.cursor/mcp.json.`,
     "- A chat app (Claude, ChatGPT) cannot reach this address: tell me it needs a public HTTPS address first.",
+    `If KEN_TOKEN is not set, ask me to make a token in Ken's web UI (Agents, then "Plug in an agent"), set KEN_TOKEN to it in my shell, then restart you and resume this chat.`,
   ];
   return [...how,
     "Once Ken's tools work, call `world` and tell me in three lines what my ledger holds.",
@@ -39,34 +41,42 @@ export function prompt(url: string, cloud: boolean): string {
   ].join("\n");
 }
 
-const agent = (name: string, platform: string, size: number) => <Face actor={{ key: name, kind: "agent", name }} size={size} platform={platform} />;
-const row = (icon: IconName, text: ReactNode) => <span className="nsr"><Icon name={icon} />{text}</span>;
-const ledger = (rows: ReactNode) => <span className="nsl"><b><Icon name="ledger" />Your ledger</b>{rows}</span>;
+const agent = (name: string, platform: string | null, size: number, mood?: Mood) =>
+  <Face actor={{ key: name, kind: "agent", name }} size={size} platform={platform} mood={mood} />;
+const row = (icon: IconName, text: ReactNode, cls = "") => <span className={`nsr${cls}`}><Icon name={icon} />{text}</span>;
+// Ken receives: its face beside the ledger, a list with hairlines (no box)
+const ken = (rows: ReactNode) => (
+  <span className="rcv">
+    <span className="kn"><KenCharacter size={56} /></span>
+    <span className="nsl"><b>Your ledger</b>{rows}</span>
+  </span>
+);
 
-// the pictures: drawn still, as the loop's key frame; the motion (app.css) runs only on the slide that shows
-const READS = (
+// the pictures, drawn still as their last frame: what reduced motion shows, and where the motion (app.css) rests
+const SETUP = (
   <span className="nsm m2">
-    <span className="who">{agent("writer", "Claude Code", 64)}</span>
-    <span className="way">
-      <span className="run rd"><i /><i /><i /></span>
-      <span className="run pr"><span className="chip new"><Icon name="plus" /><span>New</span></span></span>
-    </span>
-    {ledger(<>
-      <span className="hl" />
-      {row("commitment", "Commitments")}{row("person", "People")}{row("decision", "Decisions")}{row("rule", "Rules")}
-    </>)}
+    <span className="who">{agent("writer", "Claude Code", 56, "read")}</span>
+    <span className="way"><i /></span>
+    {ken(<span className="nsrw">
+      <span className="none">Empty</span>
+      {row("person", "Mira, designer", " new")}
+      {row("commitment", "Send the deck by Friday", " new")}
+      {row("rule", "No calls before 10", " new")}
+    </span>)}
   </span>
 );
 const DECIDE = (
   <span className="nsm m3">
     <span className="nsc">
-      <small>Needs you</small>
-      <span className="q">Move the launch to 19 Jan?</span>
-      <span className="by">{agent("writer", "Claude Code", 20)}writer</span>
-      <span className="yn"><span className="y"><Icon name="check" />Yes</span><span className="n">No</span></span>
+      {agent("writer", "Claude Code", 40, "glad")}
+      <span className="x">
+        <small>Needs you</small>
+        <span className="q">Move the launch to 19 Jan?</span>
+        <span className="yes"><span className="pill">Yes</span><span className="done"><Icon name="check" />Yes</span></span>
+      </span>
     </span>
     <span className="arr"><Icon name="arrow" /></span>
-    {ledger(<>
+    {ken(<>
       {row("person", "Mira, designer")}
       <span className="nsr up"><Icon name="commitment" />Launch<span className="v"><span className="o">12 Jan</span><span className="w">19 Jan</span></span></span>
       {row("rule", "No calls before 10")}
@@ -75,7 +85,7 @@ const DECIDE = (
 );
 const HUB = [["writer", "Claude Code", -150], ["coder", "Codex", -30], ["scout", "Cursor", 90]] as const;
 const TIPS: [IconName, string][] = [
-  ["chat", "Say “set up my world” to your agent."],
+  ["chat", "Tell your agent what you promised this week."],
   ["plug", "Plug in a second agent. Both read one ledger."],
   ["inbox", "Answer your cards on Home, once a day."],
 ];
@@ -85,9 +95,9 @@ const DAY = (
       {HUB.map(([name, , a], n) => (
         <span key={name} className="spk" style={{ "--a": `${a}deg`, "--n": n } as CSSProperties}><i /></span>
       ))}
-      <span className="mid"><Face actor={{ key: "ken", kind: "ken", name: "Ken" }} size={52} /></span>
+      <span className="mid"><KenCharacter size={56} /></span>
       {HUB.map(([name, platform, a], n) => (
-        <span key={name} className="orb" style={{ "--a": `${a}deg`, "--n": n } as CSSProperties}><span>{agent(name, platform, 44)}</span></span>
+        <span key={name} className="orb" style={{ "--a": `${a}deg`, "--n": n } as CSSProperties}><span>{agent(name, platform, 44, "glad")}</span></span>
       ))}
     </span>
     <span className="tips">
@@ -98,33 +108,78 @@ const DAY = (
   </span>
 );
 
+/** Slide 1: copy, paste, sign in; then the prompt, its sentences as text and its commands as code. */
+function Paste({ cloud, text }: { cloud: boolean; text: string }) {
+  const [copied, setCopied] = useState(false);
+  const [over, setOver] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {   // "Scrolls" shows only when the prompt is taller than its box
+    const el = box.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setOver(el.scrollHeight > el.clientHeight + 1));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const lines = text.split("\n");
+  const apps = cloud ? ["Claude Code", "Codex", "Cursor", "Claude", "ChatGPT"] : ["Claude Code", "Codex", "Cursor"];
+  return (
+    <div className="nsp">
+      {/* a copy makes the faces blink and lean: that, and "Copied", is the answer */}
+      <ol className={copied ? "nsst ok" : "nsst"}>
+        <li>
+          <b><span className="nb">1</span>Copy</b>
+          <button type="button" className="btn sm pri cp" onClick={() => void copy(text, "prompt").then((ok) => {
+            if (!ok) return;
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+          })}>{copied ? <><Icon name="check" />Copied</> : "Copy prompt"}</button>
+        </li>
+        <li>
+          <b><span className="nb">2</span>Paste as the first message</b>
+          <span className="apps">
+            {apps.map((a, n) => <span key={a} style={{ "--n": n } as CSSProperties}>{agent(a, null, 40, "shut")}<small>{a}</small></span>)}
+          </span>
+        </li>
+        <li>
+          <b><span className="nb">3</span>{cloud ? "Sign in when it asks" : "Set KEN_TOKEN when it asks"}</b>
+          <KenCharacter size={40} />
+        </li>
+      </ol>
+      <div className="pbox">
+        <div className="pscroll" ref={box} tabIndex={0} role="group" aria-label="The prompt">
+          {lines.map((l, n) => (l.startsWith("- ") ? <code key={n}>{l}</code> : <p key={n}>{l}</p>))}
+        </div>
+        <small className="pfoot" style={over ? undefined : { visibility: "hidden" }}>Scrolls · {lines.length} lines</small>
+      </div>
+    </div>
+  );
+}
+
 export function NextSteps({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [at, setAt] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (open) localStorage.setItem(SEEN, "1");
   }, [open]);
+  // a slide that hides takes the focus with it (Copy, then an arrow key): give it back to the overlay, so the
+  // keys keep working
+  useEffect(() => {
+    const now = document.activeElement;
+    if (box.current && (!box.current.contains(now) || now?.closest(".nss.off"))) box.current.focus();
+  }, [at]);
 
   const own = hosted("ken-mcp-url");   // a host (Ken Cloud) gives its shared OAuth address
   const text = prompt(own ?? `${location.origin}/mcp`, own !== undefined);
-  const steps: { title: string; line: string; art: ReactNode }[] = [
+  const steps: { title: string; line?: string; art: ReactNode }[] = [
     {
       title: "Paste this into your agent",
-      line: own ? "Claude Code, Codex, Cursor, Claude or ChatGPT. It connects itself to Ken." : "It connects one more agent to this Ken. It asks you for a token.",
-      art: (
-        <div className="nsp">
-          <div className="top">
-            <span className="nsf">{agent("writer", "Claude Code", 24)}{agent("coder", "Codex", 24)}{agent("scout", "Cursor", 24)}</span>
-            <span>Prompt</span>
-            <button type="button" className="btn sm pri" onClick={() => copy(text, "prompt")}>Copy</button>
-          </div>
-          <pre tabIndex={0} aria-label="The prompt">{text}</pre>
-        </div>
-      ),
+      line: own ? "Paste it as the first message. Your agent sets itself up; you only sign in."
+        : "Connect another agent. It needs a token from Agents, Plug in an agent.",
+      art: <Paste cloud={own !== undefined} text={text} />,
     },
-    { title: "Your agent reads first", line: "Before it works, it reads your ledger. Then it proposes what it learned.", art: READS },
+    { title: "Then it sets up your ledger", line: "It asks you a few questions, then proposes your people, commitments and rules.", art: SETUP },
     { title: "You decide", line: "A change to your ledger waits on Home, under Needs you. Your yes makes the change.", art: DECIDE },
-    { title: "Your first day", line: "Three things to try.", art: DAY },
+    { title: "Your first day", art: DAY },
   ];
   const last = steps.length - 1;
 

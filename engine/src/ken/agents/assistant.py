@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from .. import config
 from ..captures import Captures
 from ..contracts import RELS, Evidence
+from ..llm import capped
 from ..tools.base import Tool
 from ..util import GLUE, family_words, title_of, when_label
 from ..util import parse_when as _parse_when
@@ -302,6 +303,8 @@ def _today_plan(tasks, now: int) -> list:
 _NO_MODEL_TEXT = ("Not processed: no model is configured, so Ken cannot read free text. Run `ken init` to "
                   "choose one (or add an `llm:` section to config.yaml); the typed writes (add_task, "
                   "log_event, remember, ...) work without it.")
+_CAP_TEXT = ("Not processed: today's model limit is reached (llm.daily_cap), so Ken cannot read free text "
+             "until tomorrow. The typed writes (add_task, log_event, remember, ...) still work.")
 
 # the record namespaces the engine preloads into the context before reconcile() runs (with the
 # open tasks and the recent events)
@@ -319,6 +322,8 @@ async def reconcile(ctx, *, llm, judge=None) -> Advice | None:
         return None
     if llm is None:
         return Advice(text=_NO_MODEL_TEXT, body={"outcome": "no_model"})
+    if capped():
+        return Advice(text=_CAP_TEXT, body={"outcome": "no_model"})
     return await _chat(ctx, msg, llm, judge)
 
 

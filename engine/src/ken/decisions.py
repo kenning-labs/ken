@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .llm import is_claude_code
+from .llm import is_claude_code, spend
 
 _log = logging.getLogger("ken.decisions")
 
@@ -45,7 +45,10 @@ class Decisions:
 
     async def decide(self, questions: list[dict], input) -> dict[str, dict] | None:
         """{question name: answer dict} or None on any failure. `input` is the shared
-        evidence: a string, or a dict/list sent as JSON text."""
+        evidence: a string, or a dict/list sent as JSON text. Over `llm.daily_cap`: None, no call."""
+        if not spend():
+            self.last_error = "today's model calls reached llm.daily_cap"
+            return None
         try:
             body = self._body(questions, input)
             async with httpx.AsyncClient(transport=self._transport, timeout=_TIMEOUT) as c:

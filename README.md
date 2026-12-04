@@ -1,5 +1,8 @@
 <p align="center">
-  <img src=".github/assets/ken-mark.svg" alt="The Ken mark: a round grid of blue dots" width="72">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ken-mark-dark.svg">
+    <img src=".github/assets/ken-mark.svg" alt="The Ken mark: a round grid of blue dots" width="72">
+  </picture>
 </p>
 
 <h1 align="center">Ken</h1>
@@ -12,6 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/kenning-labs/ken/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/kenning-labs/ken/ci.yml?branch=main&style=flat-square&label=CI"></a>
+  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-orange?style=flat-square">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-2751B8?style=flat-square"></a>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-5A5650?style=flat-square">
   <img alt="MCP and HTTP" src="https://img.shields.io/badge/MCP%20%2B%20HTTP-any%20agent-5A5650?style=flat-square">
@@ -28,6 +32,8 @@
 </p>
 
 ## Install
+
+Ken is in alpha: expect changes.
 
 Paste this into Claude Code, Codex, Cursor or any coding agent with a terminal. It installs the
 open-source Ken on your Mac or Linux machine, starts it, connects the agent, and tells you what to do
@@ -62,7 +68,10 @@ that my AI agents share over MCP. Work in my terminal. Never print or repeat a k
 <br>
 
 <p align="center">
-  <img src=".github/assets/ui-home.webp" alt="Ken's Home page for an invented design studio. A timeline shows what each agent did since 07:15: the coder proposed that the booking beta shipped, the n8n inbox flow proposed a new launch date, the scout found a new person, the writer proposed a commitment. Below, a card asks: Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed: launch moved to 19 January. Buttons: Yes, update and No, keep it. On the right, what is due this week." width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-home-dark.webp">
+    <img src=".github/assets/ui-home-light.webp" alt="Ken's Home page for an invented design studio. A timeline shows what each agent did since 07:15: the coder proposed that the booking beta shipped, the n8n inbox flow proposed a new launch date, the scout found a new person, the writer proposed a commitment. Below, a card asks: Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed: launch moved to 19 January. Buttons: Yes, update and No, keep it. On the right, what is due this week." width="100%">
+  </picture>
 </p>
 <p align="center"><sub><b>Home.</b> What your agents changed and read since you left, what waits for you, and what is due. The data is an invented studio.</sub></p>
 
@@ -81,28 +90,40 @@ with everything your business knows. Done with one? Unplug it. The ledger stays,
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src=".github/assets/ui-card-2x.webp" alt="A card: Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed by the inbox agent (n8n): launch moved to 19 January. Buttons: Yes, update; No, keep it; Discuss in Ask." width="100%"><br>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-card-dark.webp">
+  <img src=".github/assets/ui-card-light.webp" alt="A card: Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed by the inbox agent (n8n): launch moved to 19 January. Buttons: Yes, update; No, keep it; Discuss in Ask." width="100%">
+</picture><br>
 <b>Agents propose, you decide.</b> A write from an agent waits as a card, next to what the ledger
 holds now. The agent gets <code>pending</code> back and keeps working. Your yes or no is the
 change.
 </td>
 <td width="50%" valign="top">
-<img src=".github/assets/ui-agents-2x.webp" alt="Three agent cards with their rights: coder on Claude Code reads all and proposes all; scout on Grok is write-only, no reads; crm on any MCP or HTTP client proposes people only, no reads." width="100%"><br>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-agents-dark.webp">
+  <img src=".github/assets/ui-agents-light.webp" alt="Three agent cards with their rights: coder on Claude Code reads all and proposes all; scout on Grok is write-only, no reads; crm on any MCP or HTTP client proposes people only, no reads." width="100%">
+</picture><br>
 <b>One token per agent, with its own rights.</b> Read only, read and propose, write-only, or one
 kind of record. A bot that reads the web can hold a token that cannot read your ledger.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src=".github/assets/ui-ledger-2x.webp" alt="Two lanes of commitments. Today: review Mira's booking screens, send Harbor Clinic the revised estimate at 15:00, renew the Figma team plan (done). This week: get the holiday menu photos from Jonas (you, Mon 7 Dec), ship the booking beta to TestFlight (owner: the coder agent, Wed 9 Dec)." width="100%"><br>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-ledger-dark.webp">
+  <img src=".github/assets/ui-ledger-light.webp" alt="Two lanes of commitments. Today: review Mira's booking screens, send Harbor Clinic the revised estimate at 15:00, renew the Figma team plan (done). This week: get the holiday menu photos from Jonas (you, Mon 7 Dec), ship the booking beta to TestFlight (owner: the coder agent, Wed 9 Dec)." width="100%">
+</picture><br>
 <b>The ledger.</b> Commitments (who promised what, by when, a person or an agent), projects,
 people, decisions and rules, linked. Every change keeps who made it, the card it went through and
 its evidence.
 </td>
 <td width="50%" valign="top">
-<img src=".github/assets/ui-ask-2x.webp" alt="Ask: the question 'What is still open on the Harbor Clinic app, and who owns each part?' Ken answers: four items are open, you own three and the coder agent owns the TestFlight beta, due Wednesday. Then it names the overdue agreement for Priya and the estimate due today at 3pm. Source: the harbor clinic app record." width="100%"><br>
-<b>Ask.</b> Your own chat with the ledger. Ken answers from what it holds and names the records
-it used.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-ask-dark.webp">
+  <img src=".github/assets/ui-ask-light.webp" alt="Ask: the question 'What is still open on the Harbor Clinic app, and who owns each part?' Ken answers: four things are open, three are yours and the coder agent owns the TestFlight beta. The agreement for Priya is late, and the revised estimate is due today at 3pm. Two cards wait for you: Claude Code says the beta is done, and an inbox flow wants to move the launch to 19 January." width="100%">
+</picture><br>
+<b>Ask.</b> Your own chat with the ledger. Ken answers from what it holds, and tells you what
+still waits for your yes.
 </td>
 </tr>
 </table>

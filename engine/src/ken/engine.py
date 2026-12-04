@@ -84,10 +84,13 @@ class Engine:
         rare duplicate chat reply can slip through, an accepted V1 risk."""
         done: list[int] = []
         for seq, action in await bus.take_unhandled_actions():
+            run = _db.RUN.set(seq)                    # the actions up to this one have run (a forget blanks them)
             try:
                 await self._dispatch_action(action)
             except Exception as exc:  # noqa: BLE001 — one bad action must not jam the rest
                 await self._audit("action_error", action.id, repr(exc))
+            finally:
+                _db.RUN.reset(run)
             done.append(seq)
         await bus.mark_handled_many(done)
 

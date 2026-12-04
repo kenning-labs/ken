@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+- Forget: the forgotten words now also leave the raw text that Ken keeps of each write and each chat. Before,
+  a forget took them out of the search index only (#75): they stayed in `inbox.text`, `outbox.body` and the
+  Ask turns. The text becomes `[forgotten]`; every row stays, with its ids and times.
+  - Inbox: the writes in the evidence of the record's change rows (the ones that made, changed or forgot it),
+    the typed writes whose arguments hold a ref to it by kind and name (also a write that a card said No to, a
+    hydrate item, a link), a `tell` message that says its whole name, and the answers to its cards.
+  - Outbox: the replies to those writes, and the record's cards (the ones its changes went through, the ones
+    on its key: save, update, forget, links, and the ones those writes raised). A blanked body keeps only its
+    ids and outcome.
+  - Ask: a turn whose data or sources hold a ref to the record (by kind and key: a person called Atlas is not
+    the project atlas), or whose question or answer says its whole name, is blanked: question and answer
+    `[forgotten]`, no steps, data or sources. A bare name counts only when it is the whole name, 3 letters or
+    more and not a common word. A name in any script counts (the old filter missed a Cyrillic name). For a
+    person, a turn that says only a part of the name ("Ruth") leaves the search index, as before, but keeps
+    its text. Before, a turn whose sources listed the record only lost that source.
+  - A write sent before the forget ran before it (the engine runs the inbox in order), so it is blanked, also
+    in the same batch. A write sent after the forget keeps its text and runs as sent.
+  - After a forget, Ken checkpoints the WAL. It tries a few times while a reader holds an older snapshot, then
+    logs an error; the words wait in `-wal` until the next forget's checkpoint.
+  - Limits: a row that tells the record's details without its name, and is not linked to it, stays (as in
+    the index). A hydrate or a `tell` that also held other records loses their raw text too; those records
+    stay. A name as a bare string in another record's arguments (an owner, an assignee) stays. The record's
+    key stays in `changes` and `audit` (who, when and what, as in #66), and commitments keep their text and
+    the owner name a forget gives them. An open card about the record keeps its proposal until it is
+    answered. The Dreamer's Inbox items and `read_log` keep their text.
+  - The forgets from before this version get it once at the first start (kv `bus_unsaid`, then a WAL
+    checkpoint): by the record's key and title only, up to each record's last forget. Their subject and
+    evidence are gone, so a turn or a `tell` that said only the subject stays.
 - A daily cap on model calls: `llm.daily_cap`, default 1000 a local day, 0 = no cap. A runaway guard for a
   shared API key (Ken Cloud's free trials).
   - Every model call counts once: a completion (a tool loop is one call), and each OpenAI Decisions or Jev

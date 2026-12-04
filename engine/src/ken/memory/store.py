@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .. import db as _db
 from ..contracts import (
+    NOUN,
     Event,
     Evidence,
     Provenance,
@@ -24,7 +25,7 @@ from ..contracts import (
     Task,
     orient,
 )
-from ..util import FIND_SKIP, find_words, new_id, norm, now_ms, split_deadline, title_of
+from ..util import FIND_SKIP, find_words, new_id, norm, now_ms, slug, split_deadline, title_of
 
 # ── evidence serde (one shape, shared by the store and the consent gate) ────
 
@@ -724,15 +725,6 @@ async def _unown(c, kind: str) -> None:
             await _update(c, "tasks", tid, "UPDATE tasks SET owner=? WHERE id=?", (name, tid))
 
 
-def _names(v, name: str) -> bool:
-    """Some value in a JSON tree is this name (any case)."""
-    if isinstance(v, dict):
-        return any(_names(x, name) for x in v.values())
-    if isinstance(v, list):
-        return any(_names(x, name) for x in v)
-    return isinstance(v, str) and v.lower() == name
-
-
 def _fold(text: str) -> str:
     """Lowercase with no accents: 'José' and 'jose' are one name."""
     return "".join(ch for ch in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(ch))
@@ -741,47 +733,152 @@ def _fold(text: str) -> str:
 _NAMED = ("people", "projects", "orgs")       # the kinds whose title is a name that a chat says
 
 
-def _said(kind: str, subject: str | None) -> re.Pattern | None:
-    """The names of a named record that a chat may say: its title and subject, and for a person each part of
-    them (Ruth, Lin). None for any other kind (a preference called "hours" is no name), and never a name under
-    3 letters or a common word, so a forget never hides every turn."""
+def _names_of(kind: str, subject: str | None, parts: bool = True) -> set[str]:
+    """The names of a named record that a chat may say, folded: its title and subject, and with `parts` for a
+    person each part of them (Ruth, Lin). None for any other kind (a preference called "hours" is no name), and
+    never a name under 3 letters or a common word, so a forget never hides every turn."""
     if kind.split(".", 1)[0] not in _NAMED:
-        return None
+        return set()
     full = {" ".join(re.findall(r"\w+", _fold(n))) for n in (title_of(kind), subject or "") if n.lower() != "you"}
-    parts = {w for n in full for w in n.split()} if kind.startswith("people.") else set()
-    names = {n for n in full | parts if len(n) >= 3 and n not in FIND_SKIP}
+    more = {w for n in full for w in n.split()} if parts and kind.startswith("people.") else set()
+    return {n for n in full | more if len(n) >= 3 and n not in FIND_SKIP}
+
+
+def _said(kind: str, subject: str | None, parts: bool = True) -> re.Pattern | None:
+    """The names of _names_of as whole words in folded text (_fold); None when there are none."""
+    names = _names_of(kind, subject, parts)
     if not names:
         return None
     return re.compile("|".join(r"\b" + r"\W+".join(map(re.escape, n.split())) + r"\b" for n in names))
 
 
-async def _unchat(c, kind: str) -> None:
-    """A forgotten record leaves Ask's answers too: a turn whose data names it keeps only its text (type
-    text, no data), and its sources lose the ref. That turn, and each turn whose question or answer says the
-    name of a named record (_said), leaves the search index for good: `unsearched` (a trigger takes its words
-    out, and the fill skips it). A turn that tells the record's details without its name stays searchable.
-    ponytail: the question and the reply stay stored, as the inbox keeps a write's text; a forget that blanks
-    them is its own change. Reads every turn: a forget is rare."""
-    name = title_of(kind).lower()
-    subject = await (await c.execute("SELECT subject FROM structured WHERE id=?", (kind,))).fetchone()
-    said = _said(kind, subject[0] if subject else None)
-    hide = set()
-    rows = await (await c.execute("SELECT id, type, data, sources FROM chat_turns "
-                                  "WHERE lower(data) LIKE ?1 OR lower(sources) LIKE ?1", (f"%{name}%",))).fetchall()
-    for r in rows:
-        data, sources = json.loads(r["data"] or "null"), json.loads(r["sources"] or "[]")
-        keep = [x for x in sources if not _names(x, name)]
-        if (held := _names(data, name)) or len(keep) < len(sources):
-            await c.execute("UPDATE chat_turns SET type=?, data=?, sources=? WHERE id=?",
-                            ("text" if held else r["type"], None if held else r["data"],
-                             json.dumps(keep, ensure_ascii=False), r["id"]))
+def _ref_key(word: str, name: str) -> str:
+    """The record key an entity ref {kind, name} gives: its kind word (person, people, project, ...) and the
+    slug of its name, as captures.remember makes it."""
+    from ..captures import _NS  # captures imports the store
+    w = word.lower().strip()
+    return f"{_NS.get(w) or next((ns for ns, noun in NOUN.items() if noun == w), w)}.{slug(name)}"
+
+
+def _shows(v, kind: str, names: set[str] | frozenset = frozenset()) -> bool:
+    """Some entity ref {kind, name} in a JSON tree is this record, by its key (_ref_key): an Ask turn's data or
+    sources, a typed write's arguments (a remember, a forget, a hydrate item, a link). Another record's ref
+    never counts by its name: a person called Atlas is not the project atlas. With `names` (_names_of), a bare
+    string that is one of them whole counts too (a row's name, a commitment's owner)."""
+    if isinstance(v, list):
+        return any(_shows(x, kind, names) for x in v)
+    if isinstance(v, str):
+        return " ".join(re.findall(r"\w+", _fold(v))) in names
+    if not isinstance(v, dict):
+        return False
+    if isinstance(v.get("kind"), str) and isinstance(v.get("name"), str):
+        if _ref_key(v["kind"], v["name"]) == kind:
+            return True
+        v = {k: x for k, x in v.items() if k not in ("kind", "name")}
+    return any(_shows(x, kind, names) for x in v.values())
+
+
+_GONE = "[forgotten]"                     # what a forget leaves where it blanks raw text
+# a turn a forget blanks: no question, answer, steps, data or sources (?1 = _GONE)
+_BLANK_TURN = ("text=?1, reply=CASE WHEN reply IS NULL THEN NULL ELSE ?1 END, steps='[]', type='text', "
+               "data=NULL, sources='[]'")
+_PLAIN = ("reply_to", "outcome", "cards", "silent", "title", "type")   # the keys of an outbox body with no text
+
+
+async def _unchat(c, kind: str, subject: str | None, upto: int | None = None) -> re.Pattern | None:
+    """A forgotten record leaves Ask's turns. A turn whose data or sources show it (_shows), or whose question
+    or answer says its whole name (_said, no parts), is blanked: first out of the search index for good
+    (`unsearched`: a trigger takes its words out, and the fill skips it), then its question, answer, steps,
+    data and sources (_BLANK_TURN). The row stays. A turn that says only a part of a person's name ("Ruth")
+    leaves the index only (another Ruth may be meant), and a turn that tells the details without the name
+    stays. `upto`: only the turns from then or before (an older forget, forgotten_before), with no part rule.
+    Returns the whole-name pattern. ponytail: reads every turn; a forget is rare."""
+    whole, part = _said(kind, subject, parts=False), _said(kind, subject) if upto is None else None
+    names = _names_of(kind, subject, parts=False)
+    blank, hide = set(), set()
+    when = "" if upto is None else f" WHERE at <= {int(upto)}"
+    for r in await (await c.execute(f"SELECT id, text, reply, type, data, sources, unsearched FROM chat_turns{when}")).fetchall():
+        said, data = _fold(f"{r['text']}\n{r['reply'] or ''}"), json.loads(r["data"] or "null")
+        if r["type"] == "person" and isinstance(data, dict):                # a person's view: its name is a person's
+            data = {"kind": "person", **data}
+        if _shows([data, json.loads(r["sources"] or "[]")], kind, names) or (whole and whole.search(said)):
+            blank.add(r["id"])
+        elif part and r["unsearched"] is None and part.search(said):
             hide.add(r["id"])
-    if said:
-        for r in await (await c.execute("SELECT id, text, reply FROM chat_turns WHERE unsearched IS NULL")).fetchall():
-            if said.search(_fold(f"{r['text']}\n{r['reply'] or ''}")):
-                hide.add(r["id"])
-    for tid in hide:
+    for tid in blank | hide:
         await c.execute("UPDATE chat_turns SET unsearched=1 WHERE id=? AND unsearched IS NULL", (tid,))
+    for tid in blank:
+        await c.execute(f"UPDATE chat_turns SET {_BLANK_TURN} WHERE id=?2", (_GONE, tid))   # out of the index first
+    return whole
+
+
+def _blank(body: str) -> str:
+    """An outbox body with no text: its ids and outcome stay, `text` and `question` say _GONE."""
+    b = json.loads(body)
+    return json.dumps({k: b[k] for k in _PLAIN if k in b} | {k: _GONE for k in ("text", "question") if b.get(k)})
+
+
+async def _unsay(c, kind: str, said: re.Pattern | None, upto: int | None = None) -> None:
+    """A forgotten record leaves the bus: the inbox and the outbox keep each write, card and answer as it came.
+    Their text is blanked (_GONE); each row stays, with its ids and times.
+    - inbox: the actions that made, changed or forgot it (the refs in the evidence of its change rows); the
+      typed writes whose arguments name it by key (_shows: also a remember that a card said No to, a hydrate
+      item, a link); a message (tell) that says its whole name (`said`); the answers to its cards.
+    - outbox: the replies to those actions, and its cards: the ones its change rows went through, the ones on
+      its key (save, update, forget, links), and the ones those actions raised.
+    Only actions that ran: under the pump (db.RUN), each one sent up to the action it runs now (the pump runs
+    them in order, so a write sent before the forget ran before it), else the handled ones. A write sent after
+    the forget keeps its text and runs as sent. `upto`: only the rows from then or before (forgotten_before).
+    ponytail: reads every inbox message and typed write; a forget is rare."""
+    run = _db.RUN.get()
+    ran = "handled=1" if run is None else f"seq <= {int(run)}"
+    when = "" if upto is None else f" AND at <= {int(upto)}"
+    made, cards, acts = set(), set(), set()
+    for r in await (await c.execute("SELECT diff, evidence, card FROM changes WHERE tbl='structured' AND record=?",
+                                    (kind,))).fetchall():
+        for raw in (r["evidence"], *json.loads(r["diff"] or "{}").get("evidence", [])):   # a backfilled row: in diff
+            made |= {e.ref for e in evidence_load(raw)}
+        if r["card"]:
+            cards.add(r["card"])
+    for r in await (await c.execute(f"SELECT id, kind, text, {ran} AS ran FROM inbox WHERE kind IN ('tool', 'message') "
+                                    f"AND text != ''{when}")).fetchall():
+        if r["id"] in made:
+            acts.add(r["id"])
+        elif not r["ran"]:
+            continue
+        elif r["kind"] == "message":
+            if said and said.search(_fold(r["text"])):
+                acts.add(r["id"])
+        else:
+            try:
+                if _shows(json.loads(r["text"]).get("args"), kind):
+                    acts.add(r["id"])
+            except (ValueError, AttributeError):
+                pass
+    marks = ",".join("?" * len(acts))
+    await c.execute(f"UPDATE inbox SET text=? WHERE id IN ({marks})", (_GONE, *acts))
+    for r in await (await c.execute(f"SELECT seq, body FROM outbox WHERE kind='advice' "
+                                    f"AND json_extract(body, '$.reply_to') IN ({marks}){when}", (*acts,))).fetchall():
+        cards |= set(json.loads(r["body"]).get("cards") or [])
+        await c.execute("UPDATE outbox SET body=? WHERE seq=?", (_blank(r["body"]), r["seq"]))
+    for r in await (await c.execute(f"SELECT seq, id, body FROM outbox WHERE kind='ask'{when}")).fetchall():
+        if r["id"] in cards or kind in str(json.loads(r["body"]).get("target") or "").split(":"):
+            cards.add(r["id"])
+            await c.execute("UPDATE outbox SET body=? WHERE seq=?", (_blank(r["body"]), r["seq"]))
+    await c.execute(f"UPDATE inbox SET text=? WHERE kind='action_response' AND {ran} AND text != ''{when} "
+                    f"AND substr(token, instr(token, ':') + 1) IN ({','.join('?' * len(cards))})", (_GONE, *cards))
+
+
+async def forgotten_before(conn) -> int:
+    """For the forgets from before _unsay (once, db.init_db): each forgotten record leaves Ask's turns and the
+    bus up to its last forget, by its key and its title only (its subject and its evidence are gone). Returns
+    how many rows it changed. ponytail: reads every turn and inbox row once per forgotten record; one pass over
+    them for all the records if a database holds many forgets."""
+    n = conn.total_changes
+    for kind, at in await (await conn.execute("SELECT record, max(at) FROM changes WHERE tbl='structured' "
+                                              "AND op='deleted' GROUP BY record")).fetchall():
+        await _unsay(conn, kind, await _unchat(conn, kind, None, upto=at), upto=at)
+    return conn.total_changes - n
 
 
 async def _forget(c, kind: str) -> bool:
@@ -792,11 +889,12 @@ async def _forget(c, kind: str) -> bool:
     for (tid,) in await (await c.execute("SELECT id FROM tasks WHERE project=?", (kind,))).fetchall():
         await _update(c, "tasks", tid, "UPDATE tasks SET project=NULL WHERE id=?", (tid,))  # its tasks stay, on no project
     await _unown(c, kind)
-    await _unchat(c, kind)
     before = await _row(c, "structured", kind)
+    said = await _unchat(c, kind, before["subject"] if before else None)
     if before is not None:
         await c.execute("DELETE FROM structured WHERE id=?", (kind,))
         await _changed(c, "structured", kind, before, None)
+    await _unsay(c, kind, said)                                 # the inbox and outbox text, while the evidence holds
     await _db.unname(c, kind)                                   # a forget forgets: the values leave the changes table
     return before is not None
 

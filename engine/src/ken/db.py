@@ -7,6 +7,7 @@ to share this file, never call the engine. (ARCHITECTURE.md)
 """
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import logging
@@ -41,6 +42,9 @@ CARD: ContextVar[str] = ContextVar("ken_card", default="")
 WHY: ContextVar[tuple[str | None, str | None]] = ContextVar("ken_why", default=(None, None))
 # when the writes in a block HAPPENED (a dated write's `at`, ms epoch); None = when they commit. See at().
 AT: ContextVar[int | None] = ContextVar("ken_at", default=None)
+# the inbox seq of the action the engine's pump runs now: the pump runs the inbox in order, so every action up
+# to it has run (a forget blanks their text, store._unsay); None = not under the pump
+RUN: ContextVar[int | None] = ContextVar("ken_run", default=None)
 # a copy of the database that get_db() opens instead (store.as_of: the ledger as it was at a time)
 SNAPSHOT: ContextVar[Path | None] = ContextVar("ken_snapshot", default=None)
 
@@ -518,6 +522,9 @@ async def init_db() -> None:
         await conn.commit()
         await _once(conn, "changes_backfilled", _backfill_changes)
         await _once(conn, "changes_unnamed", _unname_forgotten)
+        from .memory import store  # store imports this module
+        if await _once(conn, "bus_unsaid", store.forgotten_before):
+            await checkpoint()                              # the blanked words leave -wal too
         if fts5():
             await _once(conn, "search_filled", _fill_search)
         else:
@@ -532,15 +539,17 @@ _TASK_EDITS = ("task_added", "completed", "discarded", "rescheduled", "assigned"
                "event_logged", "consent_approve_forget", "forget_fast_track")
 
 
-async def _once(conn, key: str, step) -> None:
+async def _once(conn, key: str, step):
     """Run `step(conn)` once per database (kv `key`, set to what it returns), in an immediate transaction, so
-    two processes that start together run it once."""
+    two processes that start together run it once. Returns what it returned, or None when it ran before."""
     await conn.execute("BEGIN IMMEDIATE")
     try:
+        n = None
         if not await (await conn.execute("SELECT 1 FROM kv WHERE key=?", (key,))).fetchone():
             n = await step(conn)
             await conn.execute("INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)", (key, str(n), now_ms()))
         await conn.commit()
+        return n
     except BaseException:
         await conn.rollback()
         raise
@@ -593,15 +602,20 @@ async def _drop_search(conn) -> None:
     await conn.commit()
 
 
-async def checkpoint() -> None:
-    """Copy the WAL into the file and empty it, so a forget's words do not wait in `-wal`. Best effort: a
-    reader that holds an older snapshot can keep it from finishing, and a failure never fails the forget."""
+async def checkpoint(tries: int = 3) -> None:
+    """Copy the WAL into the file and empty it, so a forget's words do not wait in `-wal`. A reader that holds
+    an older snapshot keeps it from finishing: it tries again a few times, then logs an error, and the next
+    forget's checkpoint empties `-wal`. A failure never fails the forget."""
     try:
         async with get_db() as c:
             await c.execute("PRAGMA busy_timeout = 1000")
-            await c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            for i in range(tries):
+                if not (await (await c.execute("PRAGMA wal_checkpoint(TRUNCATE)")).fetchone())[0]:   # 0: done
+                    return
+                await asyncio.sleep(0.2 * (i + 1))
+        _log.error("checkpoint after a forget: a reader kept -wal busy; the next forget empties it")
     except sqlite3.Error as exc:
-        _log.warning("checkpoint after a forget: %s", exc)
+        _log.error("checkpoint after a forget: %s", exc)
 
 
 async def _unname_forgotten(conn) -> int:

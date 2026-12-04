@@ -1,8 +1,9 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, useMemo } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { NavLink, Outlet, useLocation, useMatch } from "react-router";
 import { Unauthorized, api, hosted, logout, tokens } from "./api";
+import { NextSteps, firstOpen } from "./NextSteps";
 import { Boundary, Icon, type IconName, KenMark, Platforms, toast } from "./parts";
 
 // tab: on a phone, the page sits in the bottom tab bar; the others are icons in the top bar.
@@ -59,10 +60,11 @@ export function Shell() {
   const platforms = useMemo(() => new Map((agents.data ?? []).map((p) => [p.id, p.platform])), [agents.data]);
   const home = useMatch({ path: "/", end: true });     // Home is wide: its timeline spans the window
   const location = useLocation();   // a page that broke shows its message; another page draws again
+  const [steps, setSteps] = useState(firstOpen);
   return (
     <div className="app">
       <aside className="side">
-        <AccountMenu />
+        <AccountMenu onSteps={() => setSteps(true)} />
         <nav className="tops" aria-label="More">
           {NAV.filter((n) => !n.tab).map(({ to, label, icon }) => (
             <NavLink key={to} to={to} aria-label={label}><Icon name={icon} /></NavLink>
@@ -95,13 +97,14 @@ export function Shell() {
           <Boundary key={location.pathname}><Outlet /></Boundary>
         </Platforms>
       </main>
+      <NextSteps open={steps} onOpenChange={setSteps} />
     </div>
   );
 }
 
-/** The account: the Ken mark and the ledger, as v10 draws it. Its menu holds Log out, and on a host that gives
- * one (Ken Cloud), a link to its account and billing page. The theme is in Settings. */
-function AccountMenu() {
+/** The account: the Ken mark and the ledger, as v10 draws it. Its menu holds Next steps, Log out, and on a host
+ * that gives one (Ken Cloud), a link to its account and billing page. The theme is in Settings. */
+function AccountMenu({ onSteps }: { onSteps: () => void }) {
   const account = hosted("ken-account-url");
   return (
     <Menu.Root>
@@ -112,6 +115,7 @@ function AccountMenu() {
       <Menu.Portal>
         <Menu.Content className="menu" side="bottom" align="start" sideOffset={6}>
           <Menu.Label className="menu-label">Signed in with the owner's token</Menu.Label>
+          <Menu.Item className="menu-item" onSelect={onSteps}>Next steps</Menu.Item>
           {account && (
             <Menu.Item className="menu-item" asChild>
               <a href={account}>Account and billing</a>

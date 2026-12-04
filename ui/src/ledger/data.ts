@@ -5,11 +5,13 @@ import { YOU, actorOf } from "../home/model";
 import type { Actor, IconName } from "../parts";
 import { DAY, dateOnly, dayKey, dayLabel, hm, parseLocal } from "../time";
 
-/** A row of `world`: its id, name, note, when and who last changed it (who: null = hidden or unknown). */
+/** A row of `world`: its id, name, note (a defined kind: its fields), when and who last changed it (who: null =
+ *  hidden or unknown). */
 export interface Row {
   id: string;
   name: string;
   note?: string;
+  fields?: Record<string, string>;
   updated: string | null;
   who: string | null;
   by: "owner" | "agent" | "ken" | null;
@@ -28,12 +30,17 @@ export interface Ruling extends Row {
   affects: { name: string; kind: string }[];
   owner?: string;
 }
+/** One field of a kind an agent defined: a ref names a record of the kind `to`, as Ken keys it ("ideas.agents_forget"). */
+export interface Field { type: "text" | "url" | "date" | "enum" | "ref"; required?: boolean; values?: string[]; to?: string }
+/** A kind an agent defined (define_kind, a yes on its card): its fields in order, and its newest records. */
+export interface DefinedKind { kind: string; one: string; description: string; fields: Record<string, Field>; rows: Row[] }
 export interface World {
   projects: Entity[];
   people: Entity[];
   assets: Entity[];
   preferences: Ruling[];
   decisions: Ruling[];
+  kinds?: DefinedKind[];
   counts: Record<string, number>;
 }
 
@@ -69,6 +76,7 @@ export interface Entry {
   name: string;
   kind?: string;
   note?: string;
+  fields?: Record<string, string>;
   url?: string;
   updated?: string;
   evidence?: Evidence[];
@@ -87,8 +95,8 @@ export const ledger = {
   assign: (task_id: string, owner: string) => callTool<Outcome>("assign_task", { task_id, owner, ...mine }),
 };
 
-// ── the kinds: the URL segment, the namespace, the words ──
-export interface Kind { seg: string; ns: string; label: string; one: string; icon: IconName }
+// ── the kinds: the URL segment, the namespace, the words; a defined kind also has its definition ──
+export interface Kind { seg: string; ns: string; label: string; one: string; icon: IconName; def?: DefinedKind }
 export const KINDS: Kind[] = [
   { seg: "commitments", ns: "tasks", label: "Commitments", one: "commitment", icon: "commitment" },
   { seg: "projects", ns: "projects", label: "Projects", one: "project", icon: "project" },
@@ -101,10 +109,17 @@ const MORE: Kind[] = [
   { seg: "assets", ns: "assets", label: "Assets", one: "asset", icon: "asset" },
   { seg: "facts", ns: "facts", label: "Facts", one: "fact", icon: "rule" },
 ];
-export const kindOf = (seg: string | undefined) => [...KINDS, ...MORE].find((k) => k.seg === seg);
+/** A field's name as a label: "ref_tag" -> "Ref tag". */
+export const fieldLabel = (f: string) => f[0]!.toUpperCase() + f.slice(1).replaceAll("_", " ");
+/** The kinds agents defined, from `world`: the namespace is the URL segment ("x_posts" -> "X posts"). */
+export const definedKinds = (w: World | undefined): Kind[] => (w?.kinds ?? []).map((d) => {
+  const words = d.kind.replaceAll("_", " ");
+  return { seg: d.kind, ns: d.kind, label: words[0]!.toUpperCase() + words.slice(1), one: d.one, icon: "ledger", def: d };
+});
+export const kindOf = (seg: string | undefined, w?: World) => [...KINDS, ...MORE, ...definedKinds(w)].find((k) => k.seg === seg);
 /** The engine's noun ("preference") or namespace to a kind. */
-export const kindOfNoun = (noun: string) =>
-  [...KINDS, ...MORE].find((k) => k.ns === noun || k.one === noun || (k.ns === "preferences" && noun === "preference"));
+export const kindOfNoun = (noun: string, w?: World) =>
+  [...KINDS, ...MORE, ...definedKinds(w)].find((k) => k.ns === noun || k.one === noun || (k.ns === "preferences" && noun === "preference"));
 export const entryPath = (k: Kind, key: string) => `/ledger/${k.seg}/${encodeURIComponent(key)}`;
 
 // ── commitments ──

@@ -9,7 +9,8 @@ import { type Principal, api, tokens } from "../api";
 import { Ledger } from "../pages/Ledger";
 import { Toasts } from "../parts";
 import { DAY, isoLocal } from "../time";
-import { type Reader, type Ruling, type Task, type World, deadlineLane, dueLabel, keyOf, laneOf, ledger, readersOf, splitWhy } from "./data";
+import { type DefinedKind, type Reader, type Ruling, type Task, type World, deadlineLane, dueLabel, keyOf, laneOf, ledger, readersOf,
+  splitWhy } from "./data";
 
 vi.mock("../api", async (real) => ({
   ...(await real<typeof import("../api")>()),
@@ -213,6 +214,57 @@ describe("record kinds", () => {
     mock.world.mockResolvedValue(EMPTY);
     open(`/ledger/${seg}`);
     expect(await screen.findByText(`No ${seg} yet.`)).toBeTruthy();
+  });
+});
+
+// two kinds agents defined, with invented records: an idea and the post that used it
+const IDEAS: DefinedKind = {
+  kind: "ideas", one: "idea", description: "a post idea from the owner",
+  fields: { title: { type: "text", required: true }, status: { type: "enum", values: ["new", "used", "dropped"] },
+    source: { type: "url" }, post: { type: "ref", to: "x_posts" } },
+  rows: [{ id: "ideas.agents_forget", name: "agents forget", ...row,
+    fields: { title: "Agents forget what you told them", status: "used", source: "https://example.com/a", post: "x_posts.x_1205" } }],
+};
+const POSTS: DefinedKind = {
+  kind: "x_posts", one: "x_post", description: "a published post on X",
+  fields: { posted: { type: "date" }, idea: { type: "ref", to: "ideas" } },
+  rows: [{ id: "x_posts.x_1205", name: "x 1205", ...row, fields: { posted: "2026-12-05", idea: "ideas.agents_forget" } }],
+};
+
+describe("a kind an agent defined", () => {
+  it("is in the switcher and lists its records with a column per field", async () => {
+    mock.world.mockResolvedValue({ ...WORLD, kinds: [IDEAS, POSTS] });
+    open("/ledger/ideas");
+    const table = await screen.findByRole("table");
+    expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Name", "Title", "Status", "Source", "Post", "Changed"]);
+    expect(within(table).getByRole("link", { name: "agents forget" }).getAttribute("href")).toBe("/ledger/ideas/agents%20forget");
+    expect(within(table).getByRole("link", { name: "x 1205" }).getAttribute("href")).toBe("/ledger/x_posts/x%201205");
+    expect(within(table).getByRole("link", { name: "example.com/a" }).getAttribute("href")).toBe("https://example.com/a");
+    const kinds = screen.getByRole("navigation", { name: "Kinds" });
+    expect(within(kinds).getByRole("link", { name: "Ideas" }).getAttribute("aria-current")).toBe("page");
+    expect(within(kinds).getByRole("link", { name: "X posts" })).toBeTruthy();
+  });
+
+  it("has an empty state, and an unknown kind goes back to the commitments", async () => {
+    mock.world.mockResolvedValue({ ...WORLD, kinds: [{ ...IDEAS, rows: [] }] });
+    open("/ledger/ideas");
+    expect(await screen.findByText("No ideas yet.")).toBeTruthy();
+    cleanup();
+    open("/ledger/ghosts");
+    expect(await screen.findByRole("region", { name: "Overdue" })).toBeTruthy();
+  });
+
+  it("shows a record's fields on its entry page", async () => {
+    mock.world.mockResolvedValue({ ...WORLD, kinds: [IDEAS, POSTS] });
+    mock.entry.mockResolvedValue({ known: true, name: "x 1205", kind: "x_post", history: [],
+      fields: { posted: "2026-12-05", idea: "ideas.agents_forget" } });
+    open("/ledger/x_posts/x%201205");
+    expect(await screen.findByRole("heading", { name: "x 1205" })).toBeTruthy();
+    expect(mock.entry).toHaveBeenCalledWith("x 1205", "x_post");
+    const idea = screen.getByText("Idea").closest("div")!;
+    expect(within(idea).getByRole("link", { name: "agents forget" }).getAttribute("href")).toBe("/ledger/ideas/agents%20forget");
+    expect(screen.getByText("Posted").nextElementSibling!.textContent).toBe("5 Dec");
+    expect(screen.getByRole("link", { name: "X posts" }).getAttribute("href")).toBe("/ledger/x_posts");
   });
 });
 

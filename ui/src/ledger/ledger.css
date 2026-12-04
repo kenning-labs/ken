@@ -115,6 +115,17 @@ a.who::after, a.chip::after { content: ""; position: absolute; left: 0; right: 0
 .rdr.off { color: var(--muted); font-weight: 400; font-size: 12px; }
 .rdr.off b { font-weight: 400; }
 
+/* a kind an agent defined: a table, a column per field */
+.ftab { overflow-x: auto; padding: 4px 8px; }
+.ftab table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 18px; }
+.ftab th, .ftab td { padding: 12px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: break-word; }
+.ftab thead th { border-top: 0; font: 500 12px/16px var(--font); color: var(--muted); white-space: nowrap; }
+.ftab tbody th { min-width: 96px; }
+.ftab tbody th a { color: var(--ink); font-weight: 600; text-decoration: none; }
+.ftab tbody th a:hover { text-decoration: underline; }
+.ftab td { max-width: 320px; }
+.ftab time { display: block; margin-top: 4px; font-size: 12px; line-height: 16px; color: var(--muted); }
+
 /* rules: tiles */
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 .rt { min-height: 88px; padding: 16px; display: flex; flex-direction: column; gap: 4px; }

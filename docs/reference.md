@@ -51,7 +51,8 @@ model calls a local day: over it, Ken works as with no model until midnight. Mor
 | `changes`, `reads` | what changed in Ken in a time window (default: today) and who changed it: you, an agent or Ken, with the card it went through, and counts by kind, hour, who and answer; who read Ken (the owner's view) |
 | `add_task`, `complete_task`, `discard_task`, `reschedule_task`, `schedule_task` | commitment writes |
 | `assign_task`, `link_tasks` | who does a commitment (a person, or an agent by its token name); which commitment waits on which |
-| `log_event`, `remember`, `forget` | events, people, projects, preferences, facts, decisions (a decision or a preference can name what it `affects`) |
+| `log_event`, `remember`, `forget` | events, people, projects, preferences, facts, decisions (a decision or a preference can name what it `affects`); a record of a kind an agent defined takes `fields`, which the gate checks against the kind |
+| `define_kind` | propose a new kind of record with typed fields (text, url, date, enum, ref); always a card, and the kind exists only after your yes |
 | `tell`, `chat_history` | a free-text report, which Ken turns into the right writes; one client's earlier `tell` messages and Ken's replies |
 | `hydrate` | day zero: build your world in batches you confirm |
 | `pending`, `decide` | the open cards, and your answer to one |

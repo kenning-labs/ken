@@ -18,6 +18,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from .. import db as _db
+from .. import kinds as _kinds
 from ..contracts import (
     NOUN,
     ActionChoice,
@@ -229,6 +230,23 @@ async def _apply_routed(proposal, *, conversation_id: str, author: str, judge, m
                          ask_type="batch", conversation_id=conversation_id, author=author,
                          note=_batch_note(items))
         return "pending"
+    # A definition (kinds.<plural>) or a record of a defined kind: the fields are checked against the
+    # definition, and the check stands in for the judge — the key is exact, nothing fuzzy to collapse.
+    # A refusal says why in `details["error"]`; a value already stored is a collapse; else the usual
+    # consent below (an agent's write is a card).
+    if proposal.intent.startswith("structured:"):
+        kind = proposal.intent.split(":", 1)[1]
+        defined = await _kinds.defined()
+        if kind.split(".", 1)[0] in ("kinds", *defined):
+            clean, err = await _kinds.check(kind, proposal.content, defined)
+            if err:
+                await _db.audit("kind_invalid", kind, f"by {author}: {err}")
+                if details is not None:
+                    details["error"] = err
+                return "invalid"
+            if any(e.kind == kind and e.content == clean for e in await store.get_structured(kind)):
+                return "collapsed"
+            proposal, judge = replace(proposal, content=clean), None
     # The untrusted-source choke, BEFORE the judge routes: a task/event proposed from
     # WORLD-class content (any write that comes in on an agent token) is
     # prompt-injectable and must never fast-track OR silently collapse onto an existing
@@ -990,6 +1008,17 @@ async def _resolved(ask_id: str, p, *, approved: bool, author: str, edited: str 
         await _confirm(p["conversation_id"], f"Saved {len(kept)}." + (f" Dropped {len(dropped)}." if dropped else "")
                        + (f" Already known, kept as is: {', '.join(held)}." if held else ""))
         return "applied"
+
+    # the user's edit of a definition or of a record of a defined kind is checked like the proposal was; a
+    # bad one keeps the card open and says why
+    if edit and p["ask_type"] == "belief":
+        defined = await _kinds.defined()
+        if p["kind"].split(".", 1)[0] in ("kinds", *defined):
+            clean, err = await _kinds.check(p["kind"], edit, defined)
+            if err:
+                await _confirm(p["conversation_id"], f"Ken could not take that edit ({err}), so the card stays open.")
+                return "edit_invalid"
+            edit = clean
 
     # a retire ask DELETES the belief (dispatched by ask_type). Delete the belief and clear the
     # ask in ONE transaction, so a crash can't half-forget. Absent already → still "applied" (the

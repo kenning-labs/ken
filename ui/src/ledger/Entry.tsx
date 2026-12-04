@@ -9,12 +9,14 @@ import { YOU, actorOf, cardLabel } from "../home/model";
 import { type Actor, Face, Icon, Peek, State, toast } from "../parts";
 import { dateOnly, dayLabel, hm, parseLocal, shortDate } from "../time";
 import { type Entry, type Kind, KINDS, type Link as Lk, type Row, type Ruling, type Task, type World, affecting,
-  changer, deadlineLane, dueLabel, entryPath, kindOf, kindOfNoun, laneOf, ledger, ownerActor, person, splitWhy } from "./data";
-import { AffectChips, Readers, useAgents, useDone, useTasks, useWorld } from "./shared";
+  changer, deadlineLane, dueLabel, entryPath, fieldLabel, kindOf, kindOfNoun, laneOf, ledger, ownerActor, person, splitWhy } from "./data";
+import { AffectChips, FieldValue, Readers, useAgents, useDone, useTasks, useWorld } from "./shared";
 
 export function EntryPage() {
   const { kind, key = "" } = useParams();
-  const k = kindOf(kind);
+  const world = useWorld();
+  const k = kindOf(kind, world.data);                 // a kind an agent defined comes with the world
+  if (!k && world.isPending) return <State>Loading…</State>;
   if (!k) return <Navigate to="/ledger" replace />;
   return k.seg === "commitments" ? <CommitmentEntry id={key} /> : <RecordEntry k={k} name={key} />;
 }
@@ -26,7 +28,7 @@ const when = (iso: string, now: number) => {
 const named = (a: Actor) => (a.kind === "you" ? "you" : a.name);
 
 function Back({ k }: { k: Kind }) {
-  const listed = KINDS.includes(k);
+  const listed = KINDS.includes(k) || !!k.def;
   return <Link className="back" to={listed ? `/ledger/${k.seg}` : "/ledger"}><Icon name="back" />{listed ? k.label : "Ledger"}</Link>;
 }
 
@@ -129,8 +131,8 @@ function History({ lines, now, more }: { lines: Line[]; now: number; more?: bool
 // ── a record: a project, a person, a decision, a rule, an asset or a fact ──
 const pick = (w: World | undefined, k: Kind, name: string): (Row & Partial<World["projects"][number] & Ruling>) | undefined => {
   if (!w) return undefined;
-  const rows: Row[] = k.seg === "projects" ? w.projects : k.seg === "people" ? w.people : k.seg === "assets" ? w.assets
-    : k.seg === "decisions" ? w.decisions : k.seg === "rules" ? w.preferences : [];
+  const rows: Row[] = k.def ? k.def.rows : k.seg === "projects" ? w.projects : k.seg === "people" ? w.people
+    : k.seg === "assets" ? w.assets : k.seg === "decisions" ? w.decisions : k.seg === "rules" ? w.preferences : [];
   return rows.find((r) => r.name === name);
 };
 
@@ -188,6 +190,9 @@ function RecordEntry({ k, name }: { k: Kind; name: string }) {
     facts.push(["Affects", <AffectChips r={row as Ruling} />, true], ["Read by", <Readers id={row.id} name={e.name} ns="decisions" />, true]);
   }
   if (k.seg === "rules" && row) facts.push(["For", <AffectChips r={row as Ruling} />, true], ["Read by", <Readers id={row.id} name={e.name} ns="preferences" />, true]);
+  for (const [f, spec] of Object.entries(k.def?.fields ?? {})) {
+    facts.push([fieldLabel(f), <FieldValue f={spec} v={e.fields?.[f]} world={world.data} />, spec.type === "text"]);
+  }
   if (rulings.length) facts.push(["Affected by", <RulingChips rs={rulings} />, true]);
   facts.push(["Changed by", <Who a={by} />], ["Updated", updated ? when(updated, now) : "Not known"]);
 

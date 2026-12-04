@@ -47,6 +47,7 @@ from .captures import BATCH
 from .consent import gate
 from .contracts import NOUN, Action, ActionKind, RenderableKind, link_sentence
 from .conversation import bus
+from .kinds import defined as kinds_defined
 from .memory import store
 from .util import GLUE as _GLUE
 from .util import (
@@ -106,12 +107,14 @@ def _can_record(kind: str) -> bool:
     return _can(kind.split(".", 1)[0])
 
 
-async def _scoped(body: dict, keys: tuple) -> dict:
+async def _scoped(body: dict, keys: tuple, *, reason: bool = False) -> dict:
     """A write's answer. A caller that cannot read every kind gets only the outcome and the card ids:
-    Ken's text can repeat any record."""
+    Ken's text can repeat any record. With `reason` (a typed write), it also gets the text of an `invalid`
+    outcome: why its own input was refused (a field, a type, a kind), never a record's text."""
     if principals.allowed(await _principal(), "read"):
         return {k: body.get(k) for k in keys if k in body}
-    return {"outcome": body.get("outcome"), "cards": body.get("cards") or []}
+    out = {"outcome": body.get("outcome"), "cards": body.get("cards") or []}
+    return {**out, "text": body.get("text")} if reason and body.get("outcome") == "invalid" else out
 
 
 async def _principal() -> principals.Principal | None:
@@ -251,7 +254,7 @@ async def typed(tool: str, args: dict, *, source: str = "", provenance: str = "a
     if ref:
         meta["ref"] = str(ref)[:2000]
     body = await _post(ActionKind.TOOL, json.dumps({"tool": tool, "args": args}), meta=meta, timeout=timeout)
-    return json.dumps(await _scoped(body, ("text", "outcome", "cards", "result", "secret")))
+    return json.dumps(await _scoped(body, ("text", "outcome", "cards", "result", "secret"), reason=True))
 
 
 # ── reads: straight from the store, no model, no engine ───────────────────────────────
@@ -442,6 +445,8 @@ async def pending_cards(conversation_id: str = bus.MAIN, *, channel: str | None 
             + (" AND raised_by=?" if channel is not None else "") + " ORDER BY created_at",
             (conversation_id, *((channel,) if channel is not None else ())))
         rows = await cur.fetchall()
+    if rows:
+        await kinds_defined()                                # a card about an idea says "Save idea"
     held = {e.kind: e.content for e in await store.get_structured()} if rows else {}
     out = []
     for r in rows:
@@ -697,12 +702,22 @@ def _clip(text: str, cap: int) -> str:
     return text if len(text) <= cap else text[:cap].rstrip() + " …"
 
 
-def _related_item(e, why: str, score: int) -> dict:
-    note = _clip(e.content, NOTE_CAP)
-    item = {"kind": _noun(e.kind.split(".", 1)[0]), "name": _title(e), "note": note, "why": why,
+def _body(e, defined: dict, cap: int | None = None) -> dict:
+    """A record's text as a read shows it: a defined kind's fields (kinds.defined), else its note (cut at `cap`)."""
+    if e.kind.split(".", 1)[0] in defined:
+        try:
+            return {"fields": json.loads(e.content)}
+        except ValueError:
+            pass
+    return {"note": _clip(e.content, cap) if cap else e.content}
+
+
+def _related_item(e, why: str, score: int, defined: dict) -> dict:
+    body = _body(e, defined, NOTE_CAP)
+    item = {"kind": _noun(e.kind.split(".", 1)[0]), "name": _title(e), **body, "why": why,
             "evidence": _evidence(e.evidence),
             "updated": _iso(e.updated_at), "_kind": e.kind, "_score": score}
-    if note is not e.content:
+    if body.get("note", e.content) is not e.content:
         ns = e.kind.split(".", 1)[0]
         item["more"] = (f"who_is('{_title(e)}')" if ns in ("people", "projects", "assets") else f"find('{_title(e)}')") + " for the full note"
     if e.url:
@@ -741,6 +756,7 @@ async def get_context(task_id: str, now: int | None = None, budget_chars: int = 
     related: list[dict] = []
     known_titles: list[str] = []
     entries = [e for e in await store.get_structured() if _can_record(e.kind)]
+    defined = await kinds_defined()
     family = frozenset(family_words([_title(e).lower() for e in entries]))
     for e in sorted(entries, key=lambda e: -(e.updated_at or 0)):
         title = _title(e)
@@ -748,11 +764,11 @@ async def get_context(task_id: str, now: int | None = None, budget_chars: int = 
         refs = {ev.ref for ev in e.evidence}
         strength = _named(title, text_l, family)
         if e.kind == task.project:                      # a fact on the task, stronger than any name
-            related.append(_related_item(e, "the task's project", 20))
+            related.append(_related_item(e, "the task's project", 20, defined))
         elif strength:
-            related.append(_related_item(e, "named in the task", 10 + strength))
+            related.append(_related_item(e, "named in the task", 10 + strength, defined))
         elif task.id in refs or (task_refs & refs):
-            related.append(_related_item(e, "shares evidence with the task", 5))
+            related.append(_related_item(e, "shares evidence with the task", 5, defined))
     # a family word in the task ("the Crumbly Q1 update") whose family has no member
     # related yet: the family is the context there is, at the weakest strength, not nothing
     have = {r["_kind"] for r in related}
@@ -760,7 +776,7 @@ async def get_context(task_id: str, now: int | None = None, budget_chars: int = 
         members = [e for e in entries if w in _title(e).lower().split()]
         if members and not any(m.kind in have for m in members):
             for m in members:
-                related.append(_related_item(m, f"named in the task (family word '{w}')", 1))
+                related.append(_related_item(m, f"named in the task (family word '{w}')", 1, defined))
                 have.add(m.kind)
     # ONE hop of explicit links from what was found, both directions — never further. The
     # reason is the link's own sentence, in its stored direction, so it reads right either way.
@@ -771,7 +787,7 @@ async def get_context(task_id: str, now: int | None = None, budget_chars: int = 
         if other in found or other not in by_kind or lk["src"] not in by_kind:
             continue
         why = link_sentence(_title(by_kind[lk["src"]]), lk["rel"], _title(by_kind[lk["dst"]]))
-        related.append(_related_item(by_kind[other], f"linked: {why}", 1))
+        related.append(_related_item(by_kind[other], f"linked: {why}", 1, defined))
         found.add(other)
     # strongest first: the record the task names outranks one that shares evidence, which
     # outranks a linked hop; the budget below trims from the END, so the weakest goes first
@@ -832,14 +848,16 @@ async def get_context(task_id: str, now: int | None = None, budget_chars: int = 
 
 def _records_called(everything: list, name: str, kind: str = "") -> list:
     """The records called `name`: in kind `kind` (a noun or a namespace) only, else a person or a project
-    first, then an asset, a decision, a preference or a fact."""
+    first, then an asset, a decision, a preference, a fact or a record of a defined kind."""
     key = slug(name)
     named = lambda e: e.kind.split(".", 1)[-1] == key or _title(e).lower() == name.strip().lower()
     want = next((ns for ns, noun in NOUN.items() if str(kind).strip().lower() in (ns, noun)), None) if kind else None
     if kind:                                                 # an unknown kind holds nothing
         return [e for e in everything if e.kind.split(".", 1)[0] == want and named(e)] if want else []
     hits: list = []
-    for group in (("people", "projects"), ("assets",), ("decisions",), ("preferences",), ("facts",)):
+    rest = tuple({e.kind.split(".", 1)[0] for e in everything} - {"people", "projects", "assets", "decisions",
+                                                                    "preferences", "facts", "kinds"})
+    for group in (("people", "projects"), ("assets",), ("decisions",), ("preferences",), ("facts",), rest):
         hits = hits or [e for e in everything if e.kind.split(".", 1)[0] in group and named(e)]
     return hits
 
@@ -850,6 +868,7 @@ async def who_is(name: str, kind: str = "") -> str:
     with its note, evidence and the recent events that mention it — or 'unknown; find out' with what
     to check. `kind` (a noun or a namespace) looks in that kind only."""
     everything = [e for e in await store.get_structured() if _can_record(e.kind)]
+    defined = await kinds_defined()                        # also the nouns of the defined kinds, for `kind`
     entities = [e for e in everything if e.kind.split(".", 1)[0] in ("people", "projects")]
     want = next((ns for ns, noun in NOUN.items() if str(kind).strip().lower() in (ns, noun)), None) if kind else None
     if kind and want is None:
@@ -886,7 +905,7 @@ async def who_is(name: str, kind: str = "") -> str:
                    and c["op"] == "updated" and me is None else {})}
                for c in log]
     out = {"name": _title(e), "kind": _noun(e.kind.split(".", 1)[0]), "known": True,
-           "note": e.content, "updated": _iso(e.updated_at),
+           **_body(e, defined), "updated": _iso(e.updated_at),
            "evidence": _evidence(e.evidence, 5),
            "links": links, "mentions": mentions, "history": history}
     if e.url:
@@ -1082,6 +1101,7 @@ async def reads(since: str = "", now: int | None = None) -> str:
     asked: dict[str, Counter] = {}
     names: dict[str, Counter] = {}
     everything = await store.get_structured()
+    await kinds_defined()                                    # the nouns of the defined kinds, for a `kind` asked
     found: dict[tuple, tuple] = {}                           # (name or task id, kind asked) -> (kind, key, text)
 
     async def entry_of(a: dict) -> tuple | None:
@@ -1130,6 +1150,7 @@ async def reads(since: str = "", now: int | None = None) -> str:
 
 WORLD_NOTE = 240                 # a list row carries the gist; who_is(name) has the whole note
 WORLD_TASKS = 5                  # task texts per entity; `open` and `late` count them all
+WORLD_KIND_ROWS = 50             # ponytail: the newest records of a defined kind in world(); find or who_is for older ones
 
 
 @_dated
@@ -1137,10 +1158,12 @@ async def world(now: int | None = None, budget_chars: int = 60_000) -> str:
     """What Ken knows, in one read: every project, person and asset with its links, the user's
     standing preferences, and for each project and person its
     open tasks: the tasks ON a project (then, for a task on no project, the ones that name it),
-    and the tasks that name a person. Straight from the store: no model, no engine. The list a surface
+    and the tasks that name a person; and each kind an agent defined (define_kind) with its newest records.
+    Straight from the store: no model, no engine. The list a surface
     draws from; who_is(name) has one entity's full note, evidence and mentions."""
     now = now or now_ms()
     everything = [e for e in await store.get_structured() if _can_record(e.kind)]
+    defined = await kinds_defined()
     by_kind = {e.kind: e for e in everything}
     ns_of = lambda kind: kind.split(".", 1)[0]
     ents = [e for e in everything if ns_of(e.kind) in ("projects", "people", "assets")]
@@ -1177,7 +1200,7 @@ async def world(now: int | None = None, budget_chars: int = 60_000) -> str:
 
     def row(e) -> dict:
         # who/by: the principal of the record's last change, hidden as in changes() from a caller that may not decide
-        out = {"id": e.kind, "name": _title(e), "note": _clip(e.content, WORLD_NOTE), "updated": _iso(e.updated_at),
+        out = {"id": e.kind, "name": _title(e), **_body(e, defined, WORLD_NOTE), "updated": _iso(e.updated_at),
                **_who(last.get(e.kind), owners, me)}
         if e.url:
             out["url"] = e.url
@@ -1219,7 +1242,13 @@ async def world(now: int | None = None, budget_chars: int = 60_000) -> str:
            "preferences": sorted((ruling(e) for e in everything if ns_of(e.kind) == "preferences"), key=lambda r: r["name"]),
            # what the owner decided (note = what and why): small, and never cut either
            "decisions": sorted((ruling(e) for e in everything if ns_of(e.kind) == "decisions"), key=lambda r: r["name"]),
-           "counts": {ns: counts.get(ns, 0) for ns in ("people", "projects", "assets", "facts", "preferences", "decisions")},
+           # each defined kind the caller may read: its definition and its newest records (`counts` has them all)
+           "kinds": [{"kind": ns, "one": d.get("one"), "description": d.get("description"), "fields": d["fields"],
+                      "rows": sorted((row(e) for e in everything if ns_of(e.kind) == ns),
+                                     key=lambda r: r["updated"] or "", reverse=True)[:WORLD_KIND_ROWS]}
+                     for ns, d in sorted(defined.items()) if _can(ns)],
+           "counts": {ns: counts.get(ns, 0) for ns in ("people", "projects", "assets", "facts", "preferences", "decisions",
+                                                       *(k for k in defined if _can(k)))},
            "truncated": False,
            "hint": "who_is(name) has one entity's full note, evidence and mentions"}
     # over budget: the quiet rows (no open task) lose their notes first, then every row its task texts
@@ -1294,7 +1323,8 @@ async def find(query: str, now: int | None = None) -> str:
     ts = [_task_row(t, None, deps, status=t.status, **({"drop_reason": t.drop_reason} if t.status == "dropped" else {}))
           for t in ranked_t]
     es = [{"what": e.summary, "when": _iso(e.at)} for e in sorted(ranked_e, key=lambda e: -(e.at or 0))]
-    bs = [{"kind": e.kind, "name": _title(e), "note": e.content, "updated": _iso(e.updated_at)} for e in ranked_b]
+    defined = await kinds_defined()
+    bs = [{"kind": e.kind, "name": _title(e), **_body(e, defined), "updated": _iso(e.updated_at)} for e in ranked_b]
     asked = [{"question": r["text"], "answer": _clip(r["reply"] or "", NOTE_CAP), "when": _iso(r["at"])} for r in turns]
     note = "; ".join([FIND_NOTE] * bool(es) + [FIND_ASKED] * bool(asked))
     # what is true NOW first; events are dated history, newest first: an older event's value
@@ -1565,7 +1595,7 @@ TOOL_NAMES = frozenset({"tasks", "get_context", "who_is", "find", "add_task", "c
                         "reschedule_task", "log_event", "remember", "forget", "tell", "pending", "decide",
                         "hydrate", "world", "schedule_task", "assign_task", "link_tasks", "events", "chat_history",
                         "inbox", "inbox_close", "inbox_apply", "inbox_chat", "changes", "reads", "cards", "card",
-                        "answer"})
+                        "answer", "define_kind"})
 
 # The right each tool and each plain-HTTP route needs (principals.RIGHTS). `allowed()` checks it on
 # every call; a tool or route missing here fails at build time and in the table test.
@@ -1580,6 +1610,7 @@ REQUIRES = {
                                     "assign_task", "link_tasks")},
     "log_event": "propose:events",
     **{t: "propose:any" for t in ("remember", "forget", "tell")},
+    "define_kind": "propose",                           # a new namespace: only a caller that may propose every kind
     **{t: "decide" for t in ("decide", "answer")},
     "reads": "decide",                                  # who read what: the owner's view, as who changed what
     **{t: "inbox" for t in ("inbox_chat", "inbox_apply", "inbox_close")},
@@ -1630,6 +1661,7 @@ TOOL_LABELS = {
     "inbox_close": ("Close an Inbox item", "write"), "decide": ("Answer a question for the user", "write"),
     "cards": ("List cards", "read"), "card": ("Show a card", "read"), "answer": ("Answer a card", "write"),
     "discard_task": ("Drop a task", "remove"), "forget": ("Forget a saved belief", "remove"),
+    "define_kind": ("Propose a record kind", "write"),
 }
 ICONS = (("https://kenninglabs.com/icon-192.png", "image/png", "192x192"), ("https://kenninglabs.com/icon-512.png", "image/png", "512x512"),
          ("https://kenninglabs.com/favicon.svg", "image/svg+xml", "any"))
@@ -1870,10 +1902,17 @@ def build_server():
         "part_of | client | affects), e.g. a project's people, an asset's project, or what a decision or a "
         "preference affects. `url` for an asset (a sheet, "
         "a repo, a doc, a dashboard). `at` = when this was stated (local ISO); a note older than the "
-        "record's last update is refused as `stale`."))
-    async def remember_tool(kind: str, name: str, note: str, links: str = "", url: str = "",
+        "record's last update is refused as `stale`. A kind defined with define_kind (world().kinds lists them) "
+        "takes `fields` instead of a note: a JSON object of the fields to set, null clears one; Ken checks them "
+        "against the kind and refuses a bad write as `invalid`, with the reason."))
+    async def remember_tool(kind: str, name: str, note: str = "", links: str = "", url: str = "", fields: str = "",
                             source: str = "", provenance: str = "agent", ref: str = "", at: str = "") -> str:
         args = {"kind": kind, "name": name, "note": note, "at": at}
+        if fields:
+            try:
+                args["fields"] = json.loads(fields)
+            except ValueError:
+                return json.dumps({"outcome": "invalid", "text": "fields must be a JSON object of the fields to set"})
         if links:
             try:
                 args["links"] = json.loads(links)
@@ -1882,6 +1921,22 @@ def build_server():
         if url:
             args["url"] = url
         return await typed("remember", args, source=source, provenance=provenance, ref=ref)
+
+    @tool(name="define_kind", description=(
+        "Propose a new kind of record (or a change to one: the same name again). It is always a card: the kind "
+        "exists only after the user says yes, and it is never forgotten. `name` = the noun (idea), `plural` = "
+        "its namespace (default name + 's'), `description` = one sentence, `fields` = a JSON object "
+        "{field: {type, required?, values?, to?}}; type: text | url | date (YYYY-MM-DD) | enum (`values`: the "
+        "allowed words) | ref (`to`: a kind; the value names a record of it). Then write records with "
+        "remember(kind, name, fields)."))
+    async def define_kind_tool(name: str, fields: str, description: str = "", plural: str = "",
+                               source: str = "", ref: str = "") -> str:
+        try:
+            parsed = json.loads(fields)
+        except ValueError:
+            return json.dumps({"outcome": "invalid", "text": "fields must be a JSON object {field: {type, ...}}"})
+        return await typed("define_kind", {"name": name, "plural": plural, "description": description,
+                                           "fields": parsed}, source=source, ref=ref)
 
     @tool(name="forget", description=(
         "Forget a saved belief by kind and name (a card confirms). `at` = when this was said; older than "

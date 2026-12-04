@@ -98,8 +98,9 @@ ken token revoke scout
 ```
 
 Rights: `read`, `propose`, `decide`, `inbox`, `as-owner`, or one kind (`read:tasks`,
-`propose:people`; kinds: tasks, events, people, projects, assets, preferences, facts). Every write
-from an agent token becomes a card for you. Only a token with `decide` (yours) can answer a card.
+`propose:people`; kinds: tasks, events, people, projects, assets, preferences, facts, decisions). A kind
+that an agent defines (`define_kind`) has no right of its own: only plain `read` and `propose` cover it.
+Every write from an agent token becomes a card for you. Only a token with `decide` (yours) can answer a card.
 The web UI's **Agents** page makes the same tokens, with the setup text for each platform:
 
 <p align="center">

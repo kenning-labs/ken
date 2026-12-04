@@ -681,7 +681,8 @@ def build_parser() -> argparse.ArgumentParser:
     tokenp.add_argument("action", choices=["add", "list", "revoke"])
     tokenp.add_argument("name", nargs="?", default="")
     tokenp.add_argument("--rights", default="", help="for add: read, propose, decide, inbox, as-owner, or one kind: "
-                        "read:tasks, propose:tasks (kinds: tasks, events, people, projects, assets, preferences, facts)")
+                        "read:tasks, propose:tasks (kinds: tasks, events, people, projects, assets, preferences, facts, "
+                        "decisions; a kind an agent defines: plain read and propose only)")
     tokenp.add_argument("--token", default="", help="for revoke: one token's short id (else the whole principal)")
     tokenp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
 

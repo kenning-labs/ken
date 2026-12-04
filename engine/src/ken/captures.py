@@ -132,6 +132,12 @@ class Captures:
             return None
         return CaptureResult(f"this caller may not propose {kind or 'every kind'}", "forbidden")
 
+    def _reads_all(self) -> bool:
+        """The caller may read every kind (plain `read`), or it is Ken's own pass."""
+        from .principals import allowed
+        p = getattr(self.ctx, "principal", None)
+        return p is None or allowed(p, "read")
+
     def _prov(self, default: Provenance) -> Provenance:
         return self.provenance or default
 
@@ -564,7 +570,7 @@ class Captures:
             defined = await _kinds.defined()
             ns = _kinds.ns_of(kind, defined)
         if ns is None:
-            return CaptureResult(f"unknown kind {kind!r}: use {_kinds_list(defined)}", "invalid")
+            return CaptureResult(f"unknown kind {kind!r}: use {_kinds_list(defined if self._reads_all() else {})}", "invalid")
         if no := self._may(ns):
             return no
         if ns in defined:
@@ -572,8 +578,6 @@ class Captures:
                 return CaptureResult(f"a {defined[ns]['one']} takes `fields` only, no note, links or url", "invalid")
         elif fields:
             return CaptureResult(f"`fields` are for a defined kind; a {kind} takes a note", "invalid")
-        elif not str(note or "").strip():
-            return CaptureResult("note is required: the complete statement to store", "invalid")
         kind_id = f"{ns}.{slug(name)}"
         had = next((e for e in await store.get_structured(ns + ".") if e.kind == kind_id), None)
         at_ms, bad = _parse_at(at)
@@ -623,9 +627,13 @@ class Captures:
         held = {k: v for k, v in held.items() if k in kind["fields"]} if isinstance(held, dict) else {}
         merged = {k: v for k, v in {**held, **fields}.items() if v is not None}
         details: dict = {}
-        with _db.at(at_ms):
-            out = await self._propose(f"structured:{kind_id}", json.dumps(merged, ensure_ascii=False, sort_keys=True),
-                                      details=details)
+        blind = _kinds.BLIND.set(not self._reads_all())
+        try:
+            with _db.at(at_ms):
+                out = await self._propose(f"structured:{kind_id}", json.dumps(merged, ensure_ascii=False, sort_keys=True),
+                                          details=details)
+        finally:
+            _kinds.BLIND.reset(blind)
         if out == "invalid":
             return CaptureResult(f"refused: {details.get('error')}; nothing changed", out)
         return CaptureResult(OUTCOME.get(out, "couldn't save that"), out)
@@ -663,7 +671,7 @@ class Captures:
             defined = await _kinds.defined()
             ns = _kinds.ns_of(kind, defined)
         if ns is None:
-            return CaptureResult(f"unknown kind {kind!r}: use {_kinds_list(defined)}", "invalid")
+            return CaptureResult(f"unknown kind {kind!r}: use {_kinds_list(defined if self._reads_all() else {})}", "invalid")
         if no := self._may(ns):
             return no
         at_ms, bad = _parse_at(at)

@@ -1009,16 +1009,24 @@ async def _resolved(ask_id: str, p, *, approved: bool, author: str, edited: str 
                        + (f" Already known, kept as is: {', '.join(held)}." if held else ""))
         return "applied"
 
-    # the user's edit of a definition or of a record of a defined kind is checked like the proposal was; a
-    # bad one keeps the card open and says why
-    if edit and p["ask_type"] == "belief":
+    # a definition or a record of a defined kind is checked again on the yes, against the ledger as it is NOW
+    # (another kind took the name, a ref's record was forgotten, or a caller that may not read sent a ref
+    # unchecked). A bad edit keeps the card open; a card that no longer holds fails, and nothing is saved.
+    if p["ask_type"] == "belief":
         defined = await _kinds.defined()
         if p["kind"].split(".", 1)[0] in ("kinds", *defined):
-            clean, err = await _kinds.check(p["kind"], edit, defined)
-            if err:
+            clean, err = await _kinds.check(p["kind"], edit or p["content"], defined)
+            if err and edit:
                 await _confirm(p["conversation_id"], f"Ken could not take that edit ({err}), so the card stays open.")
                 return "edit_invalid"
-            edit = clean
+            if err:
+                await _outcome_row(ask_id, p, approved=False, outcome="failed")
+                await _delete_pending(ask_id)
+                await _db.audit("kind_invalid", p["kind"], f"on approval by {author}: {err}")
+                await _error(p["conversation_id"], f"Ken could not save that ({err}), so nothing changed.")
+                return "failed"
+            if edit:
+                edit = clean
 
     # a retire ask DELETES the belief (dispatched by ask_type). Delete the belief and clear the
     # ask in ONE transaction, so a crash can't half-forget. Absent already → still "applied" (the

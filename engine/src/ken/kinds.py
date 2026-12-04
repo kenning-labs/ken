@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from contextvars import ContextVar
 from datetime import date
 
 from .contracts import NOUN
@@ -23,10 +24,15 @@ MAX_VALUES = 50
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _URL = re.compile(r"^https?://\S+$", re.IGNORECASE)
 # the built-in kinds a ref may point to (records with a name), and the words a defined kind never takes:
-# the built-in kinds and their nouns, the Ledger's own words and the rights' words
+# the built-in kinds and their nouns, the kinds on Ken's roadmap, the Ledger's own words and the rights' words
 REF_BUILT_IN = ("people", "projects", "assets", "decisions", "preferences", "facts")
 RESERVED = frozenset({*NOUN, *NOUN.values(), "tasks", "task", "events", "event", "kinds", "kind", "commitments",
-                      "commitment", "rules", "rule", "orgs", "org", "any", "batch", "ledger"})
+                      "commitment", "rules", "rule", "orgs", "org", "goals", "goal", "deals", "deal", "pattern",
+                      "notes", "cards", "card", "changes", "change", "links", "link", "inbox", "turns", "turn",
+                      "principals", "principal", "tokens", "token", "any", "batch", "ledger"})
+# set while a caller without plain `read` proposes: a ref is not looked up then, so an answer never tells it
+# whether a named record exists; the owner's yes checks the ref (the gate checks again on approval)
+BLIND: ContextVar[bool] = ContextVar("ken_kinds_blind", default=False)
 
 
 async def defined() -> dict[str, dict]:
@@ -63,7 +69,12 @@ async def check(kind: str, content: str, kinds: dict[str, dict]) -> tuple[str, s
     if ns == "kinds":
         clean, err = _definition(name, value, kinds)
         return (json.dumps(clean, ensure_ascii=False), "") if not err else ("", err)
-    clean, err = await _record(kinds[ns], value)
+    held = next((e for e in await store.get_structured(kind) if e.kind == kind), None)
+    try:
+        held = json.loads(held.content) if held else {}
+    except ValueError:
+        held = {}
+    clean, err = await _record(kinds[ns], value, held if isinstance(held, dict) else {})
     return (json.dumps(clean, ensure_ascii=False, sort_keys=True), "") if not err else ("", err)
 
 
@@ -112,7 +123,9 @@ def _definition(plural: str, d, kinds: dict[str, dict]) -> tuple[dict, str]:
     return {"one": one, "description": desc.strip(), "fields": clean}, ""
 
 
-async def _record(kind: dict, fields) -> tuple[dict, str]:
+async def _record(kind: dict, fields, held: dict) -> tuple[dict, str]:
+    """`fields` = the whole record after the write; `held` = the stored one. A value the record already holds
+    stays as it is (a ref whose record was forgotten since never blocks a later write); a new one is checked."""
     if not isinstance(fields, dict):
         return {}, "fields must be a JSON object"
     spec = kind["fields"]
@@ -120,6 +133,9 @@ async def _record(kind: dict, fields) -> tuple[dict, str]:
     clean: dict = {}
     for f, v in fields.items():
         if f not in spec:
+            continue
+        if f in held and held[f] == v:
+            clean[f] = v
             continue
         t = spec[f]["type"]
         if not isinstance(v, str) or not v.strip():
@@ -137,7 +153,7 @@ async def _record(kind: dict, fields) -> tuple[dict, str]:
         elif t == "ref":
             to = spec[f]["to"]
             target = v if v.startswith(to + ".") else f"{to}.{slug(v)}"
-            if not any(e.kind == target for e in await store.get_structured(target)):
+            if not BLIND.get() and not any(e.kind == target for e in await store.get_structured(target)):
                 errs.append(f"bad ref: {f}")      # never the name: a write-only caller reads this
             v = target
         clean[f] = v

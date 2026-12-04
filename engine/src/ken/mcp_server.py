@@ -703,12 +703,15 @@ def _clip(text: str, cap: int) -> str:
 
 
 def _body(e, defined: dict, cap: int | None = None) -> dict:
-    """A record's text as a read shows it: a defined kind's fields (kinds.defined), else its note (cut at `cap`)."""
+    """A record's text as a read shows it: a defined kind's fields (kinds.defined), else its note; each text
+    cut at `cap`."""
     if e.kind.split(".", 1)[0] in defined:
         try:
-            return {"fields": json.loads(e.content)}
+            fields = json.loads(e.content)
         except ValueError:
-            pass
+            fields = None
+        if isinstance(fields, dict):
+            return {"fields": {k: _clip(v, cap) if cap and isinstance(v, str) else v for k, v in fields.items()}}
     return {"note": _clip(e.content, cap) if cap else e.content}
 
 
@@ -1251,9 +1254,11 @@ async def world(now: int | None = None, budget_chars: int = 60_000) -> str:
                                                        *(k for k in defined if _can(k)))},
            "truncated": False,
            "hint": "who_is(name) has one entity's full note, evidence and mentions"}
-    # over budget: the quiet rows (no open task) lose their notes first, then every row its task texts
-    quiet = [r for ns in ("projects", "people") for r in out[ns] if not r["open"]] + out["assets"]
-    for cut in (lambda: [r.pop("note", None) for r in quiet],
+    # over budget: the quiet rows (no open task, a defined kind's rows) lose their notes or fields first, then
+    # every row its task texts
+    quiet = ([r for ns in ("projects", "people") for r in out[ns] if not r["open"]] + out["assets"]
+             + [r for k in out["kinds"] for r in k["rows"]])
+    for cut in (lambda: [(r.pop("note", None), r.pop("fields", None)) for r in quiet],
                 lambda: [r.pop("tasks", None) for ns in ("projects", "people") for r in out[ns]]):
         if len(json.dumps(out)) <= budget_chars:
             break

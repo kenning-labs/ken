@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 
 from ken import db, mcp_server, principals
 from ken.consent import gate
+from ken.consent import judge as _judge
 from ken.contracts import Action, ActionKind
 from ken.conversation import bus
 from ken.engine import Engine
@@ -35,14 +36,15 @@ async def _fresh(tmp_path):
         await principals.add(pid, rights)
 
 
-async def _write(tool, args, who="writer", provenance=""):
-    """One typed write through the engine, as `who` (owner = the owner's own token), with a judge that must not run."""
+async def _write(tool, args, who="writer", provenance="", judge=None):
+    """One typed write through the engine, as `who` (owner = the owner's own token), with a judge that must not run
+    (or `judge`, for a built-in kind)."""
     a = Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.TOOL,
                channel="mcp:user" if who == "owner" else f"mcp:agent:{who}", principal=who, at=now_ms(),
                text=json.dumps({"tool": tool, "args": args}), meta={"provenance": provenance} if provenance else {})
     await bus.append_action(a)
     engine = Engine()
-    engine.judge = _NoJudge()
+    engine.judge = judge or _NoJudge()
     await engine.pump_inbox()
     return next(r.body for _, r in await bus.read_outbox(bus.MAIN, 0) if r.body.get("reply_to") == a.id)
 
@@ -100,9 +102,11 @@ async def test_a_bad_definition_is_refused_with_the_reason(tmp_path):
            ("Big Idea", IDEA, "bad name"), ("idea", {"x": {"type": "number"}}, "type must be one of"),
            ("idea", {"s": {"type": "enum"}}, "an enum needs `values`"),
            ("idea", {"p": {"type": "ref", "to": "x_post"}}, "a ref needs `to`"), ("idea", {}, "fields: a JSON object")]
+    bad += [("goal", IDEA, "reserved name: goal"), ("deal", IDEA, "reserved name: deal")]
     for name, fields, why in bad:
         body = await _define(name, fields)
         assert body["outcome"] == "invalid" and why in body["text"] and not body["cards"], (name, body)
+    assert "reserved name: goals" in (await _define("objective", IDEA, plural="goals"))["text"]
     assert not await store.get_structured("kinds.")
 
 
@@ -140,11 +144,61 @@ async def test_a_good_write_is_a_card_then_merges_clears_and_refs(tmp_path):
     assert idea == {**GOOD, "status": "used", "post": "x_posts.x_1205"}
     same = await _write("remember", {"kind": "idea", "name": "agents forget", "fields": {"status": "used"}})
     assert same["outcome"] == "collapsed" and not same["cards"]
+    await store.delete_structured("x_posts.x_1205")      # the post the idea points to is forgotten
+    assert await _yes(await _write("remember", {"kind": "idea", "name": "agents forget", "fields": {"status": "new"}})) == "applied"
+    assert json.loads((await store.get_structured("ideas.agents_forget"))[0].content)["post"] == "x_posts.x_1205"
+    again = await _write("remember", {"kind": "idea", "name": "agents forget", "fields": {"post": "x-1205"}})
+    assert again["outcome"] == "invalid" and "bad ref: post" in again["text"]   # a ref the caller sends is checked
     await _yes(await _define("idea", {k: v for k, v in IDEA.items() if k != "angle"}))
     await _yes(await _write("remember", {"kind": "idea", "name": "agents forget", "fields": {"status": "dropped"}}))
     idea = json.loads((await store.get_structured("ideas.agents_forget"))[0].content)
-    assert "angle" not in idea and idea["status"] == "dropped"    # a field the kind no longer has leaves on the next write
+    assert "angle" not in idea and idea["status"] == "dropped" and idea["post"] == "x_posts.x_1205"    # a field the kind no longer has leaves on the next write
     assert (await _write("forget", {"kind": "idea", "name": "agents forget"}, who="owner"))["outcome"] in ("pending", "retired")
+
+
+async def test_a_built_in_kind_still_takes_an_empty_note(tmp_path):
+    await _fresh(tmp_path)
+    async def keep(proposal, *, message, existing):
+        return _judge.keep()
+    body = await _write("remember", {"kind": "asset", "name": "roadmap sheet", "url": "https://example.com/sheet"},
+                        who="owner", provenance="user", judge=keep)
+    assert body["outcome"] == "applied"
+    (asset,) = await store.get_structured("assets.")
+    assert asset.url == "https://example.com/sheet"
+
+
+async def test_the_yes_checks_the_card_again(tmp_path):
+    await _fresh(tmp_path)
+    await _kinds_ready()
+    # two kinds that wait with the same noun: the second yes finds the name taken, and saves nothing
+    first, second = await _define("pulse", POST), await _define("pulse", POST, plural="pulse_notes")
+    assert await _yes(first) == "applied"
+    assert await _yes(second) == "failed" and await gate.open_ask(second["cards"][0]) is None
+    assert not await store.get_structured("kinds.pulse_notes")
+    # the record a ref names is forgotten while the card waits
+    await _yes(await _write("remember", {"kind": "idea", "name": "agents forget", "fields": GOOD}))
+    post = await _write("remember", {"kind": "x_post", "name": "x-1205", "fields": {"url": "https://x.com/a/1", "idea": "agents forget"}})
+    await store.delete_structured("ideas.agents_forget")
+    assert await _yes(post) == "failed" and not await store.get_structured("x_posts.")
+
+
+async def test_a_caller_that_may_not_read_learns_no_record_or_kind(tmp_path):
+    await _fresh(tmp_path)
+    await _kinds_ready()
+    await _yes(await _write("remember", {"kind": "idea", "name": "agents forget", "fields": GOOD}))
+    # the ref is not looked up for it: a record that exists and one that does not give the same answer
+    there = {"url": "https://x.com/a/1", "idea": "agents forget"}
+    for idea in ("agents forget", "nobody here"):
+        body = await _write("remember", {"kind": "x_post", "name": f"x {idea}", "fields": {**there, "idea": idea}}, who="grok")
+        assert body["outcome"] == "pending", body
+    assert (await _write("remember", {"kind": "x_post", "name": "x 3", "fields": {"url": "nope"}}, who="grok"))["text"] \
+        == "refused: bad url: url; nothing changed"                        # the types are still checked
+    cards = {c["kind"]: c["card_id"] for c in await mcp_server.pending_cards()}
+    assert await gate.resolve(cards["x_posts.x_nobody_here"], approved=True) == "failed"   # the owner's yes checks it
+    assert await gate.resolve(cards["x_posts.x_agents_forget"], approved=True) == "applied"
+    # an unknown kind: the reason names the defined kinds only to a caller that may read them
+    assert "defined: idea, x_post" in (await _write("remember", {"kind": "ghost", "name": "a", "note": "b"}))["text"]
+    assert "idea" not in (await _write("remember", {"kind": "ghost", "name": "a", "note": "b"}, who="grok"))["text"]
 
 
 async def test_a_bad_edit_on_the_card_keeps_it_open(tmp_path):
@@ -202,6 +256,12 @@ async def test_reads_show_a_defined_kind(tmp_path):
     w = await _as(WRITER, "world")
     ideas = next(k for k in w["kinds"] if k["kind"] == "ideas")
     assert [r["fields"]["status"] for r in ideas["rows"]] == ["used"] and w["counts"]["ideas"] == 1
+    long = {"title": "Long one", "angle": "word " * 300, "status": "new"}
+    await _yes(await _write("remember", {"kind": "idea", "name": "long one", "fields": long}))
+    row = next(r for k in json.loads(await mcp_server.world())["kinds"] for r in k["rows"] if r["name"] == "long one")
+    assert len(row["fields"]["angle"]) <= mcp_server.WORLD_NOTE + 2 and row["fields"]["angle"].endswith(" …")
+    small = json.loads(await mcp_server.world(budget_chars=500))
+    assert small["truncated"] and all("fields" not in r for k in small["kinds"] for r in k["rows"])
     tid, _ = await store.add_task("draft a post from agents forget", gate.Provenance.USER_STATED)
     rel = (await _as(WRITER, "get_context", task_id=tid))["related"]
     assert rel[0]["kind"] == "idea" and rel[0]["fields"]["status"] == "used"

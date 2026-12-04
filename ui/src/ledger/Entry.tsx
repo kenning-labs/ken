@@ -16,7 +16,9 @@ export function EntryPage() {
   const { kind, key = "" } = useParams();
   const world = useWorld();
   const k = kindOf(kind, world.data);                 // a kind an agent defined comes with the world
-  if (!k && world.isPending) return <State>Loading…</State>;
+  if (!k && !world.data) {
+    return world.isError ? <State retry={() => void world.refetch()}>Could not load the ledger.</State> : <State>Loading…</State>;
+  }
   if (!k) return <Navigate to="/ledger" replace />;
   return k.seg === "commitments" ? <CommitmentEntry id={key} /> : <RecordEntry k={k} name={key} />;
 }

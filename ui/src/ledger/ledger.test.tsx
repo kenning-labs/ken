@@ -252,6 +252,11 @@ describe("a kind an agent defined", () => {
     cleanup();
     open("/ledger/ghosts");
     expect(await screen.findByRole("region", { name: "Overdue" })).toBeTruthy();
+    cleanup();
+    mock.world.mockRejectedValue(new Error("down"));       // no world: no way to tell the kind is unknown
+    open("/ledger/ideas");
+    expect(await screen.findByText("Could not load the ledger.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Overdue" })).toBeNull();
   });
 
   it("shows a record's fields on its entry page", async () => {

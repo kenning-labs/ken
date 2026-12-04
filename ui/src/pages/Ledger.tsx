@@ -7,7 +7,7 @@ import { flushSync } from "react-dom";
 import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router";
 import type { Lane } from "../api";
 import { type DefinedKind, type Kind, KINDS, LANES, RECENT, type Row, type Ruling, type Task, type World, affecting, changer,
-  changers, definedKinds, dueLabel, entryPath, fieldLabel, kindOf, laneOf, ownerActor, person, splitWhy } from "../ledger/data";
+  changers, definedKinds, dueLabel, entryPath, fieldLabel, laneOf, ownerActor, person, splitWhy } from "../ledger/data";
 import { EntryPage } from "../ledger/Entry";
 import "../ledger/ledger.css";
 import { AffectChips, Empty, FieldValue, Readers, useDone, useTasks, useWorld } from "../ledger/shared";
@@ -33,7 +33,10 @@ function KindPage() {
   const world = useWorld();
   const listed = [...KINDS, ...definedKinds(world.data)];      // the kinds agents defined come with the world
   const k = listed.find((x) => x.seg === seg);
-  if (!k && world.isPending && !kindOf(seg)) return <State>Loading the ledger…</State>;
+  if (!k && !world.data) {                     // an unknown kind redirects only once the world says it is unknown
+    return world.isError ? <State retry={() => void world.refetch()}>Could not load the ledger.</State>
+      : <State>Loading the ledger…</State>;
+  }
   if (!k) return <Navigate to="/ledger/commitments" replace />;
   const by = params.get("by") ?? "";
   const keep = by ? `?by=${encodeURIComponent(by)}` : "";

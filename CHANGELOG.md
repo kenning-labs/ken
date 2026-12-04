@@ -25,17 +25,21 @@
   - The gate checks each write against the definition: an unknown field, a wrong type, a bad url, date or
     enum value, a missing required field, a ref to a record that does not exist. A bad write is `invalid`, with
     the reason, and no card. No judge runs on these writes, because the key is exact. An agent's write is a
-    card, as for any kind. Your edit on such a card is checked too: a bad one keeps the card open.
+    card, as for any kind. A value the record already holds stays as it is, so a ref to a record forgotten
+    since never blocks a later write.
+  - Your yes checks the card again, against the ledger as it is then (another kind took the name, the record of
+    a ref was forgotten): a card that no longer holds fails, and nothing is saved. A bad edit keeps the card open.
   - A write-only token now gets the reason of an `invalid` typed write. The reason names fields and types
-    only; a bad ref names only the field.
+    only; a bad ref names only the field. For a token without plain `read`, Ken does not look up a ref (so the
+    answer never tells whether a record exists), and an unknown kind lists only the built-in kinds. Your yes
+    checks the ref.
   - Rights: plain `read` and `propose` cover the defined kinds. A token with rights for some kinds
     (`read:people`) never sees or writes them. `define_kind` needs plain `propose`.
   - Reads: `who_is` (also with `kind="idea"`), `find` and `get_context` give a record's `fields`. `world` has
-    `kinds`: each defined kind, its fields and its newest 50 records (`counts` has them all).
+    `kinds`: each defined kind, its fields and its newest 50 records, each text cut like a note (`counts` has
+    them all).
   - Web UI: the Ledger shows each defined kind in its switcher, as a table with a column for each field, and
     an entry page with the fields. A ref links to its record.
-  - Breaking: `remember` for a built-in kind with an empty `note` is now `invalid`. Before, it saved an empty
-    record.
 
 - Forget: the forgotten words now also leave the raw text that Ken keeps of each write and each chat. Before,
   a forget took them out of the search index only (#75): they stayed in `inbox.text`, `outbox.body` and the

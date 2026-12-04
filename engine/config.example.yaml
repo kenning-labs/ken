@@ -82,8 +82,8 @@ llm:
 #                            # (you: no limit). One MCP tool call is one request; a session adds ~3.
 
 # A host's addresses for the web UI (Ken Cloud's gateway sets them). Leave them unset on your own
-# machine: Plug in then shows this page's address + /mcp, the account menu holds Log out only, and
-# the UI shows no line on top.
+# machine: Plug in and Next steps then show this page's address + /mcp, the account menu holds
+# Next steps and Log out only, and the UI shows no line on top.
 # Each must be an absolute http(s) URL; Ken ignores any other value, with a warning at start.
 # ui:
 #   mcp_url: "https://ken.example.com/mcp"        # the MCP address in Plug in's setup text

@@ -36,6 +36,7 @@ function show(page: ReactNode) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.setItem("ken-next-steps", "1");   // seen: the first-open overlay is its own test
   mtok.list.mockResolvedValue([
     { id: "writer", rights: ["read", "propose"], revoked: false, platform: "Paperclip", created_at: NOW - 5 * HOUR, revoked_at: null, tokens: [] },
     { id: "grok", rights: ["propose"], revoked: false, platform: "Grok", created_at: NOW - 5 * HOUR, revoked_at: null, tokens: [] },
@@ -128,7 +129,7 @@ describe("Settings", () => {
 });
 
 describe("Shell", () => {
-  it("lists each page with its icon, keeps Settings apart, and puts only Log out in the account menu", async () => {
+  it("lists each page with its icon, keeps Settings apart, and puts Next steps and Log out in the account menu", async () => {
     show(<Shell />);
     expect(await screen.findAllByText("1 open cards")).toHaveLength(2);   // read aloud, in the sidebar and the tab bar
     const side = within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
@@ -141,7 +142,7 @@ describe("Shell", () => {
     const tops = within(screen.getByRole("navigation", { name: "More" })).getAllByRole("link");
     expect(tops.map((a) => a.getAttribute("aria-label"))).toEqual(["Analytics", "Settings"]);
     fireEvent.keyDown(screen.getByRole("button", { name: /Your ledger/ }), { key: "Enter" });   // its visible text
-    expect((await screen.findAllByRole("menuitem")).map((i) => i.textContent)).toEqual(["Log out"]);
+    expect((await screen.findAllByRole("menuitem")).map((i) => i.textContent)).toEqual(["Next steps", "Log out"]);
     expect(screen.queryByRole("menuitemradio")).toBeNull();                      // the theme is in Settings only
   });
 
@@ -152,9 +153,9 @@ describe("Shell", () => {
       show(<Shell />);
       fireEvent.keyDown(screen.getByRole("button", { name: /Your ledger/ }), { key: "Enter" });
       const items = await screen.findAllByRole("menuitem");
-      expect(items.map((i) => i.textContent)).toEqual(["Account and billing", "Log out"]);
-      expect(items[0]!.tagName).toBe("A");
-      expect(items[0]!.getAttribute("href")).toBe("https://app.kenninglabs.com/account");
+      expect(items.map((i) => i.textContent)).toEqual(["Next steps", "Account and billing", "Log out"]);
+      expect(items[1]!.tagName).toBe("A");
+      expect(items[1]!.getAttribute("href")).toBe("https://app.kenninglabs.com/account");
     } finally {
       meta.remove();
     }
@@ -209,6 +210,38 @@ describe("Shell", () => {
     await waitFor(() => expect(go).toHaveBeenCalledWith("/login"));
     expect(out).toHaveBeenCalledTimes(2);
     go.mockRestore();
+  });
+
+  it("shows the next steps to a new person once; Skip and Esc close them, the menu opens them again", async () => {
+    localStorage.removeItem("ken-next-steps");
+    localStorage.setItem("ken-last-visit", String(NOW - HOUR));
+    show(<Shell />);                                                                       // an owner from before: not shown
+    await screen.findAllByText("1 open cards");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    cleanup();
+    localStorage.removeItem("ken-last-visit");
+    show(<Shell />);                                                                       // a new person
+    const steps = await screen.findByRole("dialog", { name: "Next steps" });
+    await waitFor(() => expect(document.activeElement).toBe(steps));                     // the overlay, not a button
+    expect(within(steps).getByRole("button", { name: "Plug in an agent" })).toBeTruthy();
+    expect(within(steps).getByText(`${location.origin}/mcp`)).toBeTruthy();                // self-hosted: this engine
+    fireEvent.click(within(steps).getByRole("button", { name: "Next" }));
+    expect(within(steps).getByRole("button", { name: "Open Ask" })).toBeTruthy();
+    expect(within(steps).queryByRole("button", { name: "Plug in an agent" })).toBeNull();   // the slide it left is hidden
+    fireEvent.keyDown(steps, { key: "ArrowRight" });
+    expect(within(steps).getByRole("button", { name: "See Needs you" })).toBeTruthy();
+    fireEvent.click(within(steps).getByRole("button", { name: "Skip" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    cleanup();
+    show(<Shell />);                                                                       // the next open: not again
+    await screen.findAllByText("1 open cards");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(screen.getByRole("button", { name: /Your ledger/ }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Next steps" }));
+    const again = await screen.findByRole("dialog", { name: "Next steps" });
+    expect(within(again).getByRole("button", { name: "Plug in an agent" })).toBeTruthy();  // from the first slide
+    fireEvent.keyDown(again, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("badges an agent's face with its platform from one tokens query, and no name without a token", async () => {

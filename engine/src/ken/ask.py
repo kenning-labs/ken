@@ -531,8 +531,9 @@ async def start(srv, text, thread="", card_id="") -> tuple[int, dict]:
             return 400, {"error": "a card thread's key is card:<card_id>"}
         thread = f"card:{card_id}"
         from .consent import gate
-        if await gate.open_ask(card_id) is None and not await turns(thread, 1):
-            return 404, {"error": f"no open card {card_id!r}"}
+        if await gate.open_ask(card_id) is None:          # answered or replaced: its thread is read-only
+            return ((409, {"error": "this card is closed (answered or replaced): its chat is read-only"})
+                    if await turns(thread, 1) else (404, {"error": f"no open card {card_id!r}"}))
     elif not THREAD.fullmatch(thread := thread or "chat"):
         return 400, {"error": "thread: 1 to 64 of a-z, 0-9, '-' and '_'; a card thread comes from card_id"}
     llm = _llm()
@@ -592,6 +593,24 @@ async def turns(thread: str, limit: int = 200) -> list[dict]:
         rows = await (await c.execute("SELECT * FROM chat_turns WHERE thread=? ORDER BY at DESC, rowid DESC LIMIT ?",
                                       (thread, limit))).fetchall()
     return [_turn(r, alive) for r in reversed(rows)]
+
+
+async def threads(limit: int = 30) -> list[dict]:
+    """The newest threads, newest first: key, title (the first question, cut short), the last turn's time,
+    and for a card thread its card id and whether the card is still open."""
+    from .consent import gate
+    from .mcp_server import _iso
+    async with db.get_db() as c:
+        rows = await (await c.execute(
+            "SELECT thread, MAX(at) AS at, (SELECT text FROM chat_turns f WHERE f.thread=t.thread "
+            "ORDER BY at, rowid LIMIT 1) AS title FROM chat_turns t GROUP BY thread "
+            "ORDER BY MAX(at) DESC, MAX(rowid) DESC LIMIT ?", (limit,))).fetchall()
+    out = []
+    for r in rows:
+        card = r["thread"].removeprefix("card:") if r["thread"].startswith("card:") else None
+        out.append({"thread": r["thread"], "title": r["title"][:80], "at": _iso(r["at"]), "card_id": card,
+                    "open": (await gate.open_ask(card) is not None) if card else None})
+    return out
 
 
 async def stop(turn_id: str) -> dict | None:

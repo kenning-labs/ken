@@ -1,15 +1,17 @@
-// A card thread's pinned card: its label, the question, Now → Proposed and its answers. The answers call
-// `decide`, the same path as Home, never the chat loop. An answer gives way to what you said in the same
-// row, so nothing moves. On a phone the card is one 56 px line; a tap opens it in the peek. A card you
-// answered (here, on Home, or before a reload) keeps its place and says what you said.
+// A card thread's pinned card: one line, its question and its answers. A tap on the question opens the whole
+// card (what each answer does, Now → Proposed, who asked, the evidence) over the thread, so nothing moves; a
+// second tap closes it. The answers call `decide`, the same path as Home, never the chat loop. An answer
+// gives way to what you said in the same row. A card you answered (here, on Home, or before a reload) keeps
+// its place and says what you said; its thread is read-only then (the engine refuses a turn: 409).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { type Card, api, callTool } from "../api";
-import { Context, held, typeIcon } from "../home/NeedsYou";
+import { Context, typeIcon } from "../home/NeedsYou";
 import { cardLabel } from "../home/model";
-import { Icon, Peek, toast } from "../parts";
+import { Icon, toast } from "../parts";
 import { DAY, hm, isoLocal, parseLocal, startOfDay } from "../time";
+import { Glyph } from "./elements";
 
 interface Said {
   yes: boolean | null; // null: an answer that is neither (not the same, failed)
@@ -32,7 +34,9 @@ async function answerOf(id: string): Promise<Said | null> {
 /** The card the thread is about: open, answered here, or answered before. */
 export function useThreadCard(id: string) {
   const cards = useQuery({ queryKey: ["pending"], queryFn: api.pending, enabled: !!id });
-  const [here, setSaid] = useState<Said | null>(null);
+  const [saidOn, setSaidOn] = useState<{ id: string; said: Said } | null>(null);
+  const here = saidOn?.id === id ? saidOn.said : null;   // an answer here belongs to its own card (Chats switches)
+  const setSaid = (said: Said) => setSaidOn({ id, said });
   const open = cards.data?.find((c) => c.card_id === id);
   useEffect(() => {
     if (open) shown.set(open.card_id, open);
@@ -43,6 +47,7 @@ export function useThreadCard(id: string) {
   const left = (cards.data ?? []).filter((c) => c.card_id !== id).length;
   return {
     card: open ?? shown.get(id), open: !!open, said, setSaid, left,
+    ended: !!id && (!!here || (!!cards.data && !open)),   // answered or replaced: the thread is read-only
     loading: cards.isPending, checking: closed && before.isPending,   // checking: the card keeps its place
   };
 }
@@ -51,7 +56,7 @@ export function CardHead({ t, now }: { t: ReturnType<typeof useThreadCard>; now:
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<boolean | null>(null); // the answer that did not save
-  const [peek, setPeek] = useState(false);
+  const [more, setMore] = useState(false); // the whole card, over the thread
   const { card, said } = t;
   if (t.loading || (t.checking && !card)) return null;
 
@@ -82,7 +87,7 @@ export function CardHead({ t, now }: { t: ReturnType<typeof useThreadCard>; now:
       (r) => {
         if (r.outcome === "applied" || r.outcome === "rejected" || r.outcome === "queued") {
           t.setSaid({ yes, word: yes ? "yes" : "no", at: Date.now() });
-          setPeek(false);
+          setMore(false);
           if (r.outcome === "queued") toast("Ken saves your answer when its engine runs.");
         } else {
           toast(r.outcome === "act" ? `Ken could not do it, so "${cardLabel(card)}" stays open${r.text ? `: ${r.text}` : "."}`
@@ -98,12 +103,14 @@ export function CardHead({ t, now }: { t: ReturnType<typeof useThreadCard>; now:
       void qc.invalidateQueries({ queryKey: ["pending"] });
     });
   };
-  const now0 = held(card);
   const done = said && saidText(card, said);
   const answers = (
     <>
-      <button type="button" className="btn sm" disabled={busy} onClick={() => answer(true)}>{card.show.yes}</button>
-      <button type="button" className="btn sm" disabled={busy} onClick={() => answer(false)}>{card.show.no}</button>
+      {/* a phone shows the short word, so the question keeps the line; the name is the card's own label */}
+      <button type="button" className="btn sm" disabled={busy} aria-label={card.show.yes} title={card.show.yes}
+        onClick={() => answer(true)}><span className="lf">{card.show.yes}</span><span className="ls">Yes</span></button>
+      <button type="button" className="btn sm" disabled={busy} aria-label={card.show.no} title={card.show.no}
+        onClick={() => answer(false)}><span className="lf">{card.show.no}</span><span className="ls">No</span></button>
     </>
   );
   const retry = (
@@ -115,31 +122,26 @@ export function CardHead({ t, now }: { t: ReturnType<typeof useThreadCard>; now:
   return (
     <div className="cthw">
       <section className="cth card" aria-labelledby="q-thread">
-        <span className="tyl"><Icon name={typeIcon(card)} />{card.title}</span>
-        <p className="q" id="q-thread">{card.show.question}</p>
-        <p className="cnp">
-          {now0 != null && <><span>Now</span><b>{now0}</b><Icon name="arrow" /></>}
-          <span>Proposed</span><b className="pn">{card.question}</b>
-        </p>
+        <button type="button" className="cthb" aria-expanded={more} onClick={() => setMore((m) => !m)}>
+          <Icon name={typeIcon(card)} />
+          <b className="q" id="q-thread">{card.show.question}</b>
+          <Glyph name="down" />
+        </button>
         <div className="cta">
           {done ? <><p className="cdone"><Icon name="check" />{done}</p>{back}</> : t.checking ? null : failed !== null ? retry : answers}
         </div>
       </section>
-      <div className="cthm">
-        <button type="button" className="cthb" aria-haspopup="dialog" onClick={() => setPeek(true)}>
-          {done ? <><Icon name="check" /><b className="ok">{done}</b></>
-            : <><span className="tyl"><Icon name={typeIcon(card)} />{card.title}</span><b>{card.show.question}</b></>}
-        </button>
-        {done && back}
-      </div>
-      <Peek open={peek} onOpenChange={setPeek} kicker={card.title} title={card.show.question}
-        footer={done ? <p className="cdone"><Icon name="check" />{done}</p> : failed !== null ? retry : answers}>
-        <p className="eff">
-          <span><b>Yes:</b> {(card.show.effect ?? card.show.done)[0]}.</span>
-          <span><b>No:</b> {(card.show.effect ?? card.show.done)[1]}.</span>
-        </p>
-        <Context card={card} now={now} />
-      </Peek>
+      {more && (
+        <div className="cthx card ctxm">
+          <span className="tyl"><Icon name={typeIcon(card)} />{card.title}</span>
+          <p className="q">{card.show.question}</p>
+          <p className="eff">
+            <span><b>Yes:</b> {(card.show.effect ?? card.show.done)[0]}.</span>
+            <span><b>No:</b> {(card.show.effect ?? card.show.done)[1]}.</span>
+          </p>
+          <Context card={card} now={now} />
+        </div>
+      )}
     </div>
   );
 }

@@ -26,6 +26,7 @@ const GLYPH = {
   thumb: "M5 7.5v6H2.5v-6zM5 7.5 7.6 2.6c.9 0 1.6.8 1.4 1.7L8.6 6.5h3.6a1.3 1.3 0 0 1 1.3 1.5l-.8 4.4a1.3 1.3 0 0 1-1.3 1.1H5",
   send: "M8 13V3M3.5 7.5 8 3l4.5 4.5",
   back: "M10 4 6 8l4 4",
+  down: "M4 6l4 4 4-4",
 };
 export function Glyph({ name }: { name: keyof typeof GLYPH }) {
   return (

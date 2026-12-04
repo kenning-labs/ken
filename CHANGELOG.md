@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Ask: three fixes to card threads and threads.
+  - A card thread pins one line: the card's question and its answers (or what you said). A tap on the
+    question opens the whole card (what each answer does, Now and Proposed, who asked, the evidence) over the
+    thread, so nothing moves; a second tap closes it. Before, the whole card was pinned and covered half the
+    screen. On a phone the line no longer opens the peek.
+  - A closed card's thread is read-only. The engine answers 409 to a new turn in the thread of a card that
+    is answered or replaced, also when the thread already has turns (before, it let the thread go on). A
+    closed card with no thread is still 404. The page shows the old turns and, in place of the box, "This
+    card is closed. The chat is read-only."
+  - `GET /threads` (owner only, as `/turns`): the newest 30 threads, newest first, each with its key, a title
+    (its first question, cut to 80 characters), the time of its last turn, and for a card thread its card id
+    and whether the card is open. From `chat_turns`, no new table. "Chats" by the Ask title opens the list:
+    the main chat first, then the newest; a closed card's thread is muted.
 - Forget: the forgotten words now also leave the raw text that Ken keeps of each write and each chat. Before,
   a forget took them out of the search index only (#75): they stayed in `inbox.text`, `outbox.body` and the
   Ask turns. The text becomes `[forgotten]`; every row stays, with its ids and times.

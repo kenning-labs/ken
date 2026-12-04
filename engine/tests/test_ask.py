@@ -235,6 +235,14 @@ async def test_a_card_thread_has_the_card_as_data_and_the_owner_answers_it_by_cl
     assert first["role"] == "user" and "<<<card" in first["content"] and "Jonas runs the print shop" in first["content"]
     assert not {"decide", "forget", "inbox_apply"} & set(seen["tools"])
     assert [c["card_id"] for c in await mcp_server.pending_cards()] == [cid]     # the loop cannot answer it
+    # the thread goes on while the card is open, with the earlier turn in the model's history
+    llm2 = FakeLLM("Nothing else waits.")
+    _use(monkeypatch, llm2)
+    t2 = await _ask(client, text="anything else?", card_id=cid)
+    assert llm2.seen[0]["messages"][1:] == [
+        {"role": "user", "content": "yes, that is right"},
+        {"role": "assistant", "content": t["lead"]},
+        {"role": "user", "content": "anything else?"}]
     eng = Engine()                                          # the owner's click: the decide path, outside the loop
 
     async def pump():
@@ -244,19 +252,17 @@ async def test_a_card_thread_has_the_card_as_data_and_the_owner_answers_it_by_cl
     p = asyncio.create_task(pump())
     assert json.loads(await mcp_server.decide(cid, True))["outcome"] == "applied"
     p.cancel()
-    # the thread goes on after the card is answered, with the earlier turn in the model's history
-    llm2 = FakeLLM("Nothing else waits.")
-    _use(monkeypatch, llm2)
-    t2 = await _ask(client, text="anything else?", card_id=cid)
-    assert ask.CARD_GONE in llm2.seen[0]["messages"][0]["content"]
-    assert llm2.seen[0]["messages"][1:] == [
-        {"role": "user", "content": "yes, that is right"},
-        {"role": "assistant", "content": t["lead"]},
-        {"role": "user", "content": "anything else?"}]
+    # an answered card's thread is read-only: no new turn, the old ones stay
+    llm3 = FakeLLM("never")
+    _use(monkeypatch, llm3)
+    r = await client.post("/turns", headers=OWNER, json={"text": "and now?", "card_id": cid})
+    assert r.status_code == 409 and "read-only" in r.json()["error"] and llm3.seen == []
     listed = (await client.get(f"/turns?thread=card:{cid}", headers=OWNER)).json()
     assert [x["turn_id"] for x in listed["turns"]] == [t["turn_id"], t2["turn_id"]]
+    (th,) = (await client.get("/threads", headers=OWNER)).json()["threads"]
+    assert (th["thread"], th["card_id"], th["open"], th["title"]) == (f"card:{cid}", cid, False, "yes, that is right")
     r = await client.post("/turns", headers=OWNER, json={"text": "hm", "card_id": "no-such-card"})
-    assert r.status_code == 404
+    assert r.status_code == 404                            # a closed card with no thread: no such card
 
 
 async def test_text_in_the_ledger_cannot_make_the_loop_decide_or_forget(client, monkeypatch):
@@ -340,6 +346,27 @@ async def test_thread_reads_are_the_owners_and_one_thread_only(client, monkeypat
         for path in (f"/turns/{a['turn_id']}/stop", f"/turns/{a['turn_id']}/thumb"):
             assert (await client.post(path, headers=headers, json={"thumb": "up"})).status_code == 403
     assert (await client.post("/turns", headers=OWNER, json={"text": "x", "thread": "card:k1"})).status_code == 400
+    for headers in (AGENT, {"authorization": f"Bearer {reader}"}):
+        assert (await client.get("/threads", headers=headers)).status_code == 403
+
+
+async def test_threads_lists_the_newest_first_with_a_short_title(client, monkeypatch):
+    _use(monkeypatch, FakeLLM("Noted."))
+    await _ask(client, text="about the venue " + "x" * 100, thread="venue")
+    await _ask(client, text="about the deck")
+    await _ask(client, text="later in the venue thread", thread="venue")
+    await gate.apply(Proposal(intent="structured:people.jonas", content="Jonas runs the print shop",
+                              evidence=[Evidence(ref="m1", source="an agent")]),
+                     conversation_id=bus.MAIN, author="kip", action_id="act-t")
+    (card,) = await mcp_server.pending_cards()
+    await _ask(client, text="who is Jonas?", card_id=card["card_id"])
+    out = (await client.get("/threads", headers=OWNER)).json()["threads"]
+    assert [t["thread"] for t in out] == [f"card:{card['card_id']}", "venue", "chat"]
+    assert out[0]["open"] is True and out[0]["card_id"] == card["card_id"]
+    assert (out[1]["card_id"], out[1]["open"]) == (None, None)
+    assert out[1]["title"] == ("about the venue " + "x" * 100)[:80]       # the first question, cut short
+    assert out[2]["title"] == "about the deck" and out[2]["at"].startswith("20")
+    assert len(await ask.threads(limit=2)) == 2
 
 
 async def test_stop_cancels_a_working_turn_and_keeps_its_steps(client, monkeypatch):

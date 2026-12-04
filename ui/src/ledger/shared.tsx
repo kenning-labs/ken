@@ -1,12 +1,12 @@
 // The parts every Ledger page shares: the reads (one query each, cached between pages), the Done tick,
-// what a decision or a rule affects, who read an entry, and the empty state of a kind.
+// what a decision or a rule affects, who read an entry, the empty state of a kind, and a field of a defined kind.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { api, tokens } from "../api";
 import { Face, Icon, toast } from "../parts";
 import { DAY, isoLocal, parseLocal, shortDate, startOfDay } from "../time";
-import { type Kind, type Ruling, type Task, entryPath, keyOf, kindOfNoun, ledger, person, readersOf } from "./data";
+import { type Field, type Kind, type Ruling, type Task, type World, entryPath, keyOf, kindOfNoun, ledger, person, readersOf } from "./data";
 
 export const useWorld = () => useQuery({ queryKey: ["world"], queryFn: ledger.world });
 export const useTasks = () => useQuery({ queryKey: ["tasks", "all"], queryFn: ledger.tasks });
@@ -94,4 +94,18 @@ export function Readers({ id, name, ns, compact }: { id?: string; name: string; 
       ))}
     </span>
   );
+}
+
+/** One field of a record of a defined kind: a ref links to its record, a url opens, a date reads as a day. */
+export function FieldValue({ f, v, world }: { f: Field; v?: string; world?: World }) {
+  if (!v) return <span className="dim">None</span>;
+  if (f.type === "url") return /^https?:\/\//i.test(v) ? <a href={v} target="_blank" rel="noreferrer">{v.replace(/^https?:\/\//i, "")}</a> : <>{v}</>;
+  if (f.type === "date") return <time dateTime={v}>{shortDate(parseLocal(v))}</time>;
+  if (f.type !== "ref") return <>{v}</>;
+  const dot = v.indexOf(".");
+  const k = kindOfNoun(v.slice(0, dot), world);
+  const name = v.slice(dot + 1).replaceAll("_", " ");
+  return k ? (
+    <span className="chips"><Link className="chip" to={entryPath(k, name)}><Icon name={k.icon} /><span>{name}</span></Link></span>
+  ) : <>{name}</>;
 }

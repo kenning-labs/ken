@@ -51,7 +51,9 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
    conflict. The calling token sets the ceiling. From the owner's token a write is saved once the
    judge has checked it, unless it changes an existing record, the judge is unsure, or it is the
    app's own guess rather than the owner's words. An agent token (`http.agent_tokens`) writes as
-   `world`, and a `world` write never lands without the owner's Yes.
+   `world`, and a `world` write never lands without the owner's Yes. A kind that an agent defines
+   (`define_kind`, `kinds.py`) is a record `kinds.<plural>` that only a card makes. A write to such a
+   kind skips the judge: the gate checks its fields against the kind and refuses a bad one as `invalid`.
 4. **The reply** goes to the outbox with the action's id, the true outcome and the ids of the
    cards it raised. The MCP server waits for it. With the engine stopped, a write answers
    `queued` and applies when the engine starts.

@@ -1,16 +1,16 @@
 // Ledger: it only shows. No cards and no Yes / No here: Home is the one place that asks. One page, a kind
 // switcher (a select on a phone), the commitments' scopes, a "Changed by" filter, one visual per kind:
 // commitments on a board by lane, projects and people as cards, decisions as rows with what they affect,
-// rules as tiles. An entry opens its own page (ledger/Entry.tsx).
+// rules as tiles, a kind an agent defined as a table of its fields. An entry opens its own page (ledger/Entry.tsx).
 import { type MouseEvent, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router";
 import type { Lane } from "../api";
-import { type Kind, KINDS, LANES, RECENT, type Row, type Ruling, type Task, type World, affecting, changer, changers,
-  dueLabel, entryPath, kindOf, laneOf, ownerActor, person, splitWhy } from "../ledger/data";
+import { type DefinedKind, type Kind, KINDS, LANES, RECENT, type Row, type Ruling, type Task, type World, affecting, changer,
+  changers, definedKinds, dueLabel, entryPath, fieldLabel, laneOf, ownerActor, person, splitWhy } from "../ledger/data";
 import { EntryPage } from "../ledger/Entry";
 import "../ledger/ledger.css";
-import { AffectChips, Empty, Readers, useDone, useTasks, useWorld } from "../ledger/shared";
+import { AffectChips, Empty, FieldValue, Readers, useDone, useTasks, useWorld } from "../ledger/shared";
 import { type Actor, Boundary, Face, Icon, State } from "../parts";
 import { hm, parseLocal, shortDate } from "../time";
 
@@ -27,14 +27,21 @@ export function Ledger() {
 }
 
 function KindPage() {
-  const k = kindOf(useParams().kind);
+  const seg = useParams().kind;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const world = useWorld();
-  if (!k || !KINDS.includes(k)) return <Navigate to="/ledger/commitments" replace />;
+  const listed = [...KINDS, ...definedKinds(world.data)];      // the kinds agents defined come with the world
+  const k = listed.find((x) => x.seg === seg);
+  if (!k && !world.data) {                     // an unknown kind redirects only once the world says it is unknown
+    return world.isError ? <State retry={() => void world.refetch()}>Could not load the ledger.</State>
+      : <State>Loading the ledger…</State>;
+  }
+  if (!k) return <Navigate to="/ledger/commitments" replace />;
   const by = params.get("by") ?? "";
   const keep = by ? `?by=${encodeURIComponent(by)}` : "";
-  const rows: Row[] = world.data ? [...world.data.projects, ...world.data.people, ...world.data.decisions, ...world.data.preferences] : [];
+  const rows: Row[] = world.data ? [...world.data.projects, ...world.data.people, ...world.data.decisions, ...world.data.preferences,
+    ...(world.data.kinds ?? []).flatMap((d) => d.rows)] : [];
   const who = changers(rows);
   const setBy = (v: string) => setParams(v ? { by: v } : {}, { replace: true });
 
@@ -43,14 +50,14 @@ function KindPage() {
       <div className="ph"><h1>Ledger</h1></div>
       <div className="lfil">
         <nav className="seg kseg" aria-label="Kinds">
-          {KINDS.map((x) => (
-            <Link key={x.seg} to={`/ledger/${x.seg}${keep}`} aria-current={x === k ? "page" : undefined}>
+          {listed.map((x) => (
+            <Link key={x.seg} to={`/ledger/${x.seg}${keep}`} aria-current={x.seg === k.seg ? "page" : undefined}>
               <Icon name={x.icon} />{x.label}
             </Link>
           ))}
         </nav>
         <select className="sel ksel" aria-label="Kind" value={k.seg} onChange={(e) => void navigate(`/ledger/${e.target.value}${keep}`)}>
-          {KINDS.map((x) => <option key={x.seg} value={x.seg}>{x.label}</option>)}
+          {listed.map((x) => <option key={x.seg} value={x.seg}>{x.label}</option>)}
         </select>
       </div>
       {k.seg === "commitments" ? (
@@ -187,7 +194,7 @@ function CommitmentCard({ t, now, done, late, onTick }: { t: Task; now: number; 
 
 // ── the record kinds, from `world` ──
 function Records({ k, world, by, onShowAll }: { k: Kind; world: World; by: string; onShowAll: () => void }) {
-  const all: Row[] = k.seg === "projects" ? world.projects : k.seg === "people" ? world.people
+  const all: Row[] = k.def ? k.def.rows : k.seg === "projects" ? world.projects : k.seg === "people" ? world.people
     : k.seg === "decisions" ? world.decisions : world.preferences;
   const rows = all.filter((r) => !by || changer(r).key === by);
   if (!all.length) {
@@ -195,11 +202,13 @@ function Records({ k, world, by, onShowAll }: { k: Kind; world: World; by: strin
       <Empty k={k}>
         {k.seg === "decisions" ? "When an agent saves a decision, it shows here with what it affects and which agents read it."
           : k.seg === "rules" ? "A rule is a standing preference that agents read before they act."
+          : k.def ? "When you or an agent adds one, it shows here."
           : `When you or an agent adds a ${k.one}, it shows here.`}
       </Empty>
     );
   }
   if (!rows.length) return <NoMatch label={k.label.toLowerCase()} by={by} who={changers(all)} onShowAll={onShowAll} />;
+  if (k.def) return <Fields k={k} def={k.def} rows={rows} world={world} />;
   if (k.seg === "projects") return <Projects rows={rows as World["projects"]} world={world} />;
   if (k.seg === "people") return <People rows={rows as World["people"]} />;
   return k.seg === "decisions" ? <Decisions rows={rows as Ruling[]} /> : <Rules rows={rows as Ruling[]} />;
@@ -304,6 +313,33 @@ function Rules({ rows }: { rows: Ruling[] }) {
           </span>
         </Link>
       ))}
+    </div>
+  );
+}
+
+/** A kind an agent defined: one row per record, a column per field in the definition's order, and who changed it. */
+function Fields({ k, def, rows, world }: { k: Kind; def: DefinedKind; rows: Row[]; world: World }) {
+  const names = Object.keys(def.fields);
+  return (
+    <div className="ftab card">
+      <table>
+        <thead>
+          <tr><th scope="col">Name</th>{names.map((f) => <th key={f} scope="col">{fieldLabel(f)}</th>)}<th scope="col">Changed</th></tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const who = changer(r);
+            return (
+              <tr key={r.id}>
+                <th scope="row"><Link to={entryPath(k, r.name)}>{r.name}</Link></th>
+                {names.map((f) => <td key={f}><FieldValue f={def.fields[f]!} v={r.fields?.[f]} world={world} /></td>)}
+                <td><span className="who"><Face actor={who} size={20} /><span>{who.name}</span></span>
+                  {r.updated && <time>{shortDate(parseLocal(r.updated))}</time>}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }

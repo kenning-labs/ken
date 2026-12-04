@@ -49,7 +49,7 @@ export function dur(ms: number): string {
   return `${Math.floor(h)}${h % 1 ? "½" : ""}h`;
 }
 
-const VISIT = "ken-last-visit";
+export const VISIT = "ken-last-visit";   // Next steps reads it too: a browser that has it is not new
 let since: number | null = null;
 let seen: number | null = null; // the time of the snapshot this visit showed: the next visit starts there
 

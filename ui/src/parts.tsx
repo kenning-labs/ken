@@ -194,6 +194,11 @@ export function toast(text: string) {
   }, 4000);
 }
 
+/** Copies `text`, and says so in a toast. */
+export function copy(text: string, what: string) {
+  navigator.clipboard.writeText(text).then(() => toast(`Copied the ${what}.`), () => toast("Could not copy: select the text and copy it."));
+}
+
 export function Toasts() {
   const list = useSyncExternalStore(
     (f) => (listeners.add(f), () => listeners.delete(f)),

@@ -10,6 +10,7 @@ import { Analytics, bins } from "./pages/Analytics";
 import { Settings } from "./pages/Settings";
 import { Face, Toasts } from "./parts";
 import { Shell, nav } from "./Shell";
+import { prompt } from "./NextSteps";
 import { isoLocal } from "./time";
 
 vi.mock("./api", async (real) => ({
@@ -223,13 +224,10 @@ describe("Shell", () => {
     show(<Shell />);                                                                       // a new person
     const steps = await screen.findByRole("dialog", { name: "Next steps" });
     await waitFor(() => expect(document.activeElement).toBe(steps));                     // the overlay, not a button
-    expect(within(steps).getByRole("button", { name: "Plug in an agent" })).toBeTruthy();
-    expect(within(steps).getByText(`${location.origin}/mcp`)).toBeTruthy();                // self-hosted: this engine
-    fireEvent.click(within(steps).getByRole("button", { name: "Next" }));
-    expect(within(steps).getByRole("button", { name: "Open Ask" })).toBeTruthy();
-    expect(within(steps).queryByRole("button", { name: "Plug in an agent" })).toBeNull();   // the slide it left is hidden
+    expect(within(steps).getByRole("heading", { name: "Paste this into your agent" })).toBeTruthy();
     fireEvent.keyDown(steps, { key: "ArrowRight" });
-    expect(within(steps).getByRole("button", { name: "See Needs you" })).toBeTruthy();
+    expect(within(steps).getByRole("heading", { name: "Your agent reads first" })).toBeTruthy();
+    expect(within(steps).queryByRole("button", { name: "Copy" })).toBeNull();            // the slide it left is hidden
     fireEvent.click(within(steps).getByRole("button", { name: "Skip" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     cleanup();
@@ -239,9 +237,60 @@ describe("Shell", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: /Your ledger/ }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Next steps" }));
     const again = await screen.findByRole("dialog", { name: "Next steps" });
-    expect(within(again).getByRole("button", { name: "Plug in an agent" })).toBeTruthy();  // from the first slide
+    expect(within(again).getByRole("button", { name: "Copy" })).toBeTruthy();              // from the first slide
     fireEvent.keyDown(again, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("gives one prompt to copy; slides 2 to 4 only tell, with no action of their own", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    localStorage.removeItem("ken-next-steps");
+    localStorage.removeItem("ken-last-visit");
+    show(<><Shell /><Toasts /></>);
+    const steps = await screen.findByRole("dialog", { name: "Next steps" });
+    const text = within(steps).getByLabelText("The prompt").textContent!;
+    expect(text).toContain(`${location.origin}/mcp`);                                     // self-hosted: this engine, another agent
+    expect(text).toContain('"Plug in an agent"');
+    expect(text).toContain("call `hydrate`");
+    fireEvent.click(within(steps).getByRole("button", { name: "Copy" }));
+    expect(writeText).toHaveBeenCalledWith(text);
+    expect(await screen.findByText("Copied the prompt.")).toBeTruthy();
+    const names = () => within(steps).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    const dots = ["1: Paste this into your agent", "2: Your agent reads first", "3: You decide", "4: Your first day"];
+    expect(names()).toEqual(["Skip", "Copy", ...dots, "Next"]);                           // no Back on the first slide
+    for (const [title, next] of [["Your agent reads first", "Next"], ["You decide", "Next"], ["Your first day", "Done"]]) {
+      fireEvent.click(within(steps).getByRole("button", { name: "Next" }));
+      expect(within(steps).getByRole("heading", { name: title })).toBeTruthy();
+      expect(names()).toEqual(["Skip", ...dots, "Back", next]);                           // navigation only
+    }
+    fireEvent.click(within(steps).getByRole("button", { name: "Back" }));
+    expect(within(steps).getByRole("heading", { name: "You decide" })).toBeTruthy();
+    fireEvent.keyDown(steps, { key: "ArrowRight" });
+    fireEvent.click(within(steps).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("on a host, the prompt signs in by OAuth and holds no token", () => {
+    const text = prompt("https://api.example.com/mcp", true);
+    expect(text).toContain("claude mcp add --transport http ken https://api.example.com/mcp`");
+    expect(text).toContain("codex mcp add ken --url https://api.example.com/mcp");
+    expect(text).toContain("OAuth");
+    expect(text).not.toContain("token>");
+    expect(text.split("\n").length).toBeLessThanOrEqual(10);
+    expect(prompt("http://127.0.0.1:8765/mcp", false)).toContain('--header "Authorization: Bearer <token>"');
+  });
+
+  it("with reduced motion, shows the same four slides", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce"), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+    localStorage.removeItem("ken-next-steps");
+    localStorage.removeItem("ken-last-visit");
+    show(<Shell />);
+    const steps = await screen.findByRole("dialog", { name: "Next steps" });
+    expect([...steps.querySelectorAll("h3")].map((h) => h.textContent))
+      .toEqual(["Paste this into your agent", "Your agent reads first", "You decide", "Your first day"]);
+    expect(steps.querySelectorAll(".nsm")).toHaveLength(3);                                // each picture, drawn still
+    vi.unstubAllGlobals();
   });
 
   it("badges an agent's face with its platform from one tokens query, and no name without a token", async () => {

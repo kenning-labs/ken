@@ -195,6 +195,8 @@ def test_an_address_is_html_escaped():
                                               '&lt;script&gt;alert(1)&lt;/script&gt;&amp;b=1">')
     assert webui.hosted({"account_url": "http://127.0.0.1:9180/account"}) == \
         '<meta name="ken-account-url" content="http://127.0.0.1:9180/account">'
+    assert webui.hosted({"bar_url": "https://app.example/api/bar"}) == \
+        '<meta name="ken-bar-url" content="https://app.example/api/bar">'
 
 
 # ── the login ─────────────────────────────────────────────────────────────────

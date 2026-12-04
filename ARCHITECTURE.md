@@ -199,10 +199,12 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
   logs in once with `http.token` (`POST /login`) and gets a session cookie. The gate takes that
   cookie as the owner only with the header `X-Ken-UI: 1`, which a page on another site cannot send.
   With no token at all, the gate answers only loopback Host names and no cross-site page.
-  A host (Ken Cloud) can set `ui.mcp_url` (the MCP address that agents use) and `ui.account_url`
-  (its account and billing page). The engine puts each into index.html as a `<meta>` tag,
-  HTML-escaped, only when it is an absolute http(s) URL. Plug in shows the MCP address, and the
-  account menu links the account page. With neither set, index.html is served as built.
+  A host (Ken Cloud) can set `ui.mcp_url` (the MCP address that agents use), `ui.account_url`
+  (its account and billing page) and `ui.bar_url` (a line on top, such as the free trial's days
+  left). The engine puts each into index.html as a `<meta>` tag, HTML-escaped, only when it is an
+  absolute http(s) URL. Plug in shows the MCP address, the account menu links the account page,
+  and the UI GETs the bar URL once and shows its `{text, link, url}` on top. With none set,
+  index.html is served as built.
 - **Terminal:** `ken cards`, `ken decide`, `ken push` (the open cards to `push.url`),
   `ken status`, `ken activity`.
 

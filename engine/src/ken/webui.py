@@ -27,7 +27,7 @@ To build the UI (Node 22.22 or newer), run this in the repository root, then rel
 <pre style="background:#EEEEEA;padding:12px;border-radius:8px;white-space:pre-wrap"><code>{BUILD}</code></pre>
 <p>A release package already holds the built UI.</p></body>"""
 # The `ui` config keys a host sets (Ken Cloud's gateway), and the <meta> tag that gives each to the page
-HOSTED = {"mcp_url": "ken-mcp-url", "account_url": "ken-account-url"}
+HOSTED = {"mcp_url": "ken-mcp-url", "account_url": "ken-account-url", "bar_url": "ken-bar-url"}
 _URL = re.compile(r"https?://[^/?#\s]+\S*")
 
 

@@ -123,9 +123,23 @@ interface RpcReply {
 
 export const UI_HEADER = { "x-ken-ui": "1" };
 
-/** An address a host gave the page in a <meta> tag (the engine's `ui.mcp_url`, `ui.account_url`), or undefined. */
-export const hosted = (name: "ken-mcp-url" | "ken-account-url") =>
+/** An address a host gave the page in a <meta> tag (the engine's `ui.mcp_url`, `ui.account_url`, `ui.bar_url`),
+ * or undefined. */
+export const hosted = (name: "ken-mcp-url" | "ken-account-url" | "ken-bar-url") =>
   document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content || undefined;
+
+/** The host's line on top (Ken Cloud: the free trial's days left), from `ui.bar_url`. {} when there is none. */
+export interface Bar {
+  text?: string;
+  link?: string;
+  url?: string;
+}
+
+/** GET the bar URL with the session cookie. Quiet: a failed call is no line. */
+export const bar = (url: string): Promise<Bar> =>
+  fetch(url, { credentials: "same-origin", headers: UI_HEADER })
+    .then((res) => (res.ok ? (res.json() as Promise<Bar>) : {}))
+    .catch(() => ({}));
 
 let lastId = 0;
 

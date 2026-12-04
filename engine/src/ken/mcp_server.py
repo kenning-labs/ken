@@ -2086,7 +2086,7 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
     `POST /login` {token} takes `http.token` and sets a session cookie; the gate takes that cookie as
     the owner only with the `X-Ken-UI: 1` header (a page on another site cannot send it). With no
     token at all, the gate answers only loopback Host names and no cross-site page. A host's addresses
-    (`ui.mcp_url`, `ui.account_url`) go into the UI's index.html as <meta> tags (`webui.hosted`)."""
+    (`ui.mcp_url`, `ui.account_url`, `ui.bar_url`) go into the UI's index.html as <meta> tags (`webui.hosted`)."""
     from mcp.server.transport_security import TransportSecuritySettings
     from starlette.requests import Request, cookie_parser
     from starlette.responses import JSONResponse, PlainTextResponse

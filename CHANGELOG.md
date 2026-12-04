@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Web UI on a host: a line on top. The new config key `ui.bar_url` (Ken Cloud's gateway sets it) reaches the
+  page as a `<meta>` tag, like `ui.mcp_url`. The UI GETs it once on load, with the session cookie and
+  `X-Ken-UI: 1`. When the answer has `text`, the main area shows one quiet line on top: the text, then a link
+  (`link`, `url`). Ken Cloud uses it for the days left in the free trial. The line has a fixed slot from the
+  first draw, so the page does not move when it arrives. With no `ui.bar_url` (self-hosted), nothing changes
+  and the UI makes no request.
 - Web UI: Next steps, a short carousel over the page on the first open in a browser. Four slides, each with
   a picture, one line and one action that goes there and closes it: connect your agent (the MCP address
   with Copy: `ui.mcp_url` on a host such as Ken Cloud, else this engine's `/mcp`), tell Ken one thing (Ask),

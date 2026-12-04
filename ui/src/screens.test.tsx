@@ -161,6 +161,38 @@ describe("Shell", () => {
     }
   });
 
+  it("shows the host's line on top only with its address and a text, in a slot drawn with the page", async () => {
+    const get = vi.fn<typeof fetch>(() => Promise.resolve(new Response("{}")));
+    vi.stubGlobal("fetch", get);
+    const meta = Object.assign(document.createElement("meta"), { name: "ken-bar-url", content: "https://app.kenninglabs.com/api/bar" });
+    try {
+      show(<Shell />);                                                       // self-hosted: no slot, no request
+      await screen.findAllByText("1 open cards");
+      expect(document.querySelector(".bar")).toBeNull();
+      expect(get).not.toHaveBeenCalled();
+      cleanup();
+
+      document.head.append(meta);
+      get.mockResolvedValueOnce(new Response(JSON.stringify(
+        { text: "6 days left in your free trial", link: "Pay", url: "https://app.kenninglabs.com/start?pay=1" })));
+      show(<Shell />);
+      expect(document.querySelector("main > .bar")).not.toBeNull();           // the slot, before the line arrives
+      const pay = await screen.findByRole("link", { name: "Pay" });
+      expect(pay.getAttribute("href")).toBe("https://app.kenninglabs.com/start?pay=1");
+      expect(document.querySelector(".bar")!.textContent).toBe("6 days left in your free trial · Pay");
+      expect(get).toHaveBeenCalledWith("https://app.kenninglabs.com/api/bar", { credentials: "same-origin", headers: { "x-ken-ui": "1" } });
+      cleanup();
+
+      show(<Shell />);                                                       // {}: the slot stays empty
+      await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+      await screen.findAllByText("1 open cards");
+      expect(document.querySelector(".bar")!.textContent).toBe("");
+    } finally {
+      meta.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("logs out and goes to /login; a failed log out toasts and stays", async () => {
     const go = vi.spyOn(nav, "assign").mockImplementation(() => {});
     const out = vi.mocked(logout);

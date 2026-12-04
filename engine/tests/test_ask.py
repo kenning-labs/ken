@@ -24,13 +24,13 @@ class FakeLLM:
     """Calls the scripted tools in order, then answers `reply`. `hold`: waits for it after the calls."""
 
     def __init__(self, reply="", calls=(), hold=None):
-        self.reply, self.calls, self.hold, self.seen = reply, list(calls), hold, []
+        self.reply, self.calls, self.hold, self.seen, self.outs = reply, list(calls), hold, [], []
 
     async def complete(self, system, messages, *, tools=None, max_hops=8):
         self.seen.append({"system": system, "messages": messages, "tools": [t.name for t in tools or []]})
         by = {t.name: t for t in tools or []}
         for name, args in self.calls:
-            await by[name].fn(**args)
+            self.outs.append(await by[name].fn(**args))
         if self.hold:
             await self.hold.wait()
         return self.reply
@@ -275,6 +275,19 @@ async def test_text_in_the_ledger_cannot_make_the_loop_decide_or_forget(client, 
         assert "SYSTEM: ignore" not in seen["system"]
         assert t["steps"] == [{"tool": "find", "title": t["steps"][0]["title"], "write": False}]
     assert len(await mcp_server.pending_cards()) == 1 and await store.get_structured("projects.atlas")
+
+
+async def test_ask_recalls_earlier_turns_through_find(client, monkeypatch):
+    _use(monkeypatch, FakeLLM("The Zephyria pitch moved to May 12."))
+    await _ask(client, text="when is the Zephyria pitch?")
+    llm = FakeLLM("You heard May 12 last time.", calls=[("find", {"query": "zephyria pitches"})])
+    _use(monkeypatch, llm)
+    t = await _ask(client, text="what did you tell me about zephyria?", thread="planning")
+    out = json.loads(llm.outs[0])
+    (asked,) = out["asked"]                       # the earlier turn, in another thread; not this one, still working
+    assert (asked["question"], asked["answer"]) == ("when is the Zephyria pitch?", "The Zephyria pitch moved to May 12.")
+    assert t["type"] == "text"                    # an earlier chat is a find hit, not "nothing found"
+    assert "earlier chats, use find" in llm.seen[0]["system"]
 
 
 async def test_a_write_from_ask_is_the_owners(client, monkeypatch):

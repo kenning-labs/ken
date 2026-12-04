@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+- Search: `find` reads a full-text index (SQLite FTS5) over commitments, events, records and Ask turns.
+  - A word finds its other forms ("budgets" finds "budget", "studies" finds "study") and the words it starts
+    ("kitch" finds "kitchen"). It finds whole words and word starts only, not text inside a word: "book" no
+    longer finds "notebook". The exact phrase ranks first. The answer has the same shape, and each caller sees
+    the same kinds as before.
+  - A request from the owner (their token, the web UI, Ask, stdio) is ranked by bm25: a rare word counts more
+    than a common one. Any other caller gets the newest hits, ranked by how many of the words each holds, as
+    before: bm25 counts every row of the index, also the rows that caller may not see.
+  - The query is plain words. Ken quotes each word, so FTS5 syntax in it (OR, NEAR, -, *, a column name) does
+    nothing.
+  - A request from the owner also gets `asked`: up to 10 earlier Ask turns that match (question, answer cut at
+    400 characters, when). Ask uses it to recall earlier chats. An agent token never gets it, and Ken's own
+    callers never get it either (the Dreamer, whose model can be another provider's). With `as_of`, `asked`
+    lists only the turns up to then.
+  - Triggers keep the index in step with every write, so no write path can skip it. A forget removes the
+    record's words from the index (FTS5 secure-delete). Every connection now sets `PRAGMA secure_delete`, so
+    the bytes of a removed row are zeroed in the file. After a forget, Ken checkpoints the WAL, so its words do
+    not stay in `-wal`.
+  - A forget also takes out of the index, for good, each Ask turn whose data showed the record. For a person
+    or a project, it also takes out each turn whose question or answer says its name or its subject (any case
+    or accent), and for a person each part of the name of 3 letters or more ("Ruth"). For any other kind (a
+    preference, a fact), only the turns whose data showed it. A turn that tells the record's details without
+    its name stays searchable. Every turn keeps its stored question and answer: a later change clears chat
+    text, together with the text that the inbox keeps.
+  - Restart every engine process right after the upgrade. The first start fills the index once from the rows
+    you have, in one transaction (kv `search_filled`). A start that stops before the end leaves nothing, and the
+    next start fills it again. On a test database with 100,000 commitments and 30,000 records, the fill took
+    0.4 s and the file grew from 23 MB to 39 MB.
+  - It needs SQLite 3.42 or newer with FTS5 (the Ken Cloud engine image has 3.46.1). Without it, Ken logs one
+    error at start, removes the triggers and the index, and uses the old word match. Ask does not search
+    earlier chats then. A later start with FTS5 fills the index again.
+  - `find` is faster: on that test database, 1 to 44 ms a query instead of 0.6 to 1.5 s.
 - Card API (Phase 2, step 3): three new MCP tools, for the web UI, agents and the Paperclip panel.
   `pending` and `decide` stay as they are.
   - `cards(status, since, until, before)`: the open cards (as `pending`), the cards answered between `since`

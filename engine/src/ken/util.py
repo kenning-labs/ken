@@ -38,14 +38,14 @@ FIND_SKIP = frozenset({"the", "and", "for", "with", "from", "what", "when", "who
                         "in", "on", "at", "by", "be", "do", "it", "a", "an"})
 
 
-def find_words(query: str) -> list[str]:
+def find_words(query: str, *, stem: bool = True) -> list[str]:
     """The query's searchable words: common words dropped, a light stem so 'booked' finds
-    'book' and 'tiles' finds 'tile'."""
+    'book' and 'tiles' finds 'tile' (`stem=False`: as written, for the search index, which stems)."""
     out = []
     for w in re.findall(r"[\w']+", norm(query)):
         if w in FIND_SKIP or len(w) < 3:
             continue
-        for suf in ("ing", "ed", "es", "s"):
+        for suf in ("ing", "ed", "es", "s") if stem else ():
             if len(w) > len(suf) + 3 and w.endswith(suf):
                 w = w[: -len(suf)]
                 break

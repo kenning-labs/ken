@@ -7,12 +7,14 @@ to share this file, never call the engine. (ARCHITECTURE.md)
 """
 from __future__ import annotations
 
+import functools
 import json
+import logging
 import os
 import re
 import sqlite3
 import time
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, closing, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -27,6 +29,7 @@ from .util import new_id, now_ms
 
 DEFAULT_HOME = "~/.ken"
 _DB_PATH: Path | None = None
+_log = logging.getLogger("ken.db")
 
 # who a write belongs to, for changes() and an entry's history: the principal id of the inbound
 # action being applied ('' = Ken's own pass), and the card it went through. The engine sets WHO for
@@ -280,11 +283,65 @@ CREATE TABLE IF NOT EXISTS chat_turns (
   sources   TEXT,                            -- json: [{kind, name, id?}] the entities it read
   jev       TEXT,                            -- json: {pick, confidence, by, options}, or NULL
   thumb     TEXT,                            -- up | down | NULL: with jev, Jev's eval set
+  unsearched INTEGER,                         -- 1: a forget took it out of the search index, for good
   at        INTEGER NOT NULL,
   done_at   INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_chat_turns_thread ON chat_turns(thread, at);
 """
+
+# Full-text search (find, and Ask's recall of earlier turns): one FTS5 index over the text of commitments,
+# events, records and Ask turns. Porter stems ("budgets" finds "budget"), bm25 ranks rare words higher.
+# Contentless: it holds no copy of the text, only the index. In secure-delete mode, with PRAGMA secure_delete in
+# every connection (get_db): a removed row's words leave the index and the file, so a forget forgets.
+# Triggers keep it in step with each table, so no write path can skip it. `search_rows` names each indexed
+# row: its table (src) and id (rid); its `n` is the row's rowid in `search`. An Ask turn with `unsearched` set
+# (a forget: store._unchat) leaves the index for good: it has no `search_rows` row, so no trigger adds it again.
+# Each source: (the columns whose change indexes a row again, the row's name, its body); {r} = new | old | the table.
+SEARCHED = {
+    "tasks": ("text, project", "{r}.text", "substr({r}.project, instr({r}.project, '.') + 1)"),
+    "events": ("summary", "{r}.summary", "NULL"),
+    "structured": ("kind, content", "substr({r}.kind, instr({r}.kind, '.') + 1)", "{r}.content"),
+    "chat_turns": ("text, reply", "{r}.text", "{r}.reply"),
+}
+_FTS = "fts5(name, body, content='', tokenize='porter unicode61 remove_diacritics 2')"
+
+
+def _search_schema() -> list[str]:
+    """The index, its row names and the triggers on each source table. The trigger removes a row's old words
+    with FTS5's 'delete' command, from the row's old values: the index holds no copy of them."""
+    out = [f"CREATE VIRTUAL TABLE IF NOT EXISTS search USING {_FTS}",
+           "CREATE TABLE IF NOT EXISTS search_rows (n INTEGER PRIMARY KEY, src TEXT NOT NULL, rid TEXT NOT NULL, UNIQUE (src, rid))",
+           "INSERT INTO search (search, rank) VALUES ('secure-delete', 1)"]
+    for t, (cols, name, body) in SEARCHED.items():
+        row = f"FROM search_rows WHERE src='{t}' AND rid={{r}}.id"
+        add = f"INSERT INTO search (rowid, name, body) SELECT n, {name}, {body} {row};"
+        drop = f"INSERT INTO search (search, rowid, name, body) SELECT 'delete', n, {name}, {body} {row};"
+        on = f"CREATE TRIGGER IF NOT EXISTS search_{t}"
+        gone = f"{drop.format(r='old')} DELETE FROM search_rows WHERE src='{t}' AND rid=old.id; END"
+        out += [f"{on}_add AFTER INSERT ON {t} BEGIN INSERT INTO search_rows (src, rid) VALUES ('{t}', new.id); "
+                + add.format(r="new") + " END",
+                f"{on}_edit AFTER UPDATE OF {cols} ON {t} BEGIN {drop.format(r='old')} {add.format(r='new')} END",
+                f"{on}_drop AFTER DELETE ON {t} BEGIN {gone}"]
+        if t == "chat_turns":                               # a forget takes a turn out for good (unsearched)
+            out.append(f"{on}_hide AFTER UPDATE OF unsearched ON {t} WHEN new.unsearched IS NOT NULL BEGIN {gone}")
+    return out
+
+
+@functools.cache
+def fts5() -> bool:
+    """This SQLite has FTS5 with secure-delete (3.42 or newer). Checked once per process. Without it, find
+    falls back to its word match and Ask does not search earlier turns."""
+    try:
+        with closing(sqlite3.connect(":memory:")) as c:
+            c.execute(f"CREATE VIRTUAL TABLE probe USING {_FTS}")
+            c.execute("INSERT INTO probe (probe, rank) VALUES ('secure-delete', 1)")
+        return True
+    except sqlite3.Error as exc:
+        _log.error("Full-text search is off: SQLite %s has no FTS5 with secure-delete (it needs 3.42 or newer "
+                   "built with FTS5): %s. find uses its slower word match, and Ask does not search earlier chats.",
+                   sqlite3.sqlite_version, exc)
+        return False
 
 
 def home_dir() -> Path:
@@ -391,6 +448,7 @@ async def get_db():
     conn = await aiosqlite.connect(p)
     conn.row_factory = aiosqlite.Row
     await conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
+    await conn.execute("PRAGMA secure_delete = ON")      # a removed row's bytes are zeroed: a forget forgets
     try:
         yield conn
     finally:
@@ -451,6 +509,7 @@ async def init_db() -> None:
         await _add_column(conn, "tokens", "last_used_at", "INTEGER")  # when the token last authenticated
         await _add_column(conn, "principals", "platform", "TEXT")     # where a caller runs, set when it is made
         await _add_column(conn, "changes", "valid_from", "INTEGER")   # NULL on older rows: their `at`
+        await _add_column(conn, "chat_turns", "unsearched", "INTEGER")  # NULL = in the search index
         # the connector layer is gone (agents fetch through their own tools), and so are the
         # chat-client tables nothing read and the Today panel's `views`; drop them on a DB that
         # still has them. Idempotent.
@@ -459,6 +518,10 @@ async def init_db() -> None:
         await conn.commit()
         await _once(conn, "changes_backfilled", _backfill_changes)
         await _once(conn, "changes_unnamed", _unname_forgotten)
+        if fts5():
+            await _once(conn, "search_filled", _fill_search)
+        else:
+            await _drop_search(conn)
         # an as_of copy (store.as_of) left by a process that died during the read; a fresh one may be in use
         for p in db_path().parent.glob("*.as-of.db*"):
             if p.stat().st_mtime < time.time() - 3600:
@@ -493,6 +556,52 @@ async def _backfill_changes(conn) -> int:
     await conn.executemany("INSERT INTO changes (tbl, record, op, diff, principal, card, provenance, note, at) "
                            "VALUES (?,?,?,?,?,?,?,?,?)", rows)
     return len(rows)
+
+
+async def _fill_search(conn) -> int:
+    """The search index, its triggers, and every row of its tables, from scratch: in one transaction (_once), so
+    a start that dies midway leaves nothing, and the next start fills it again. Returns how many rows."""
+    await conn.execute("DROP TABLE IF EXISTS search")     # an index left from before the fallback (_drop_search)
+    await conn.execute("DROP TABLE IF EXISTS search_rows")
+    for sql in _search_schema():
+        await conn.execute(sql)
+    for t, (_, name, body) in SEARCHED.items():
+        hidden = " WHERE unsearched IS NULL" if t == "chat_turns" else ""
+        await conn.execute(f"INSERT INTO search_rows (src, rid) SELECT '{t}', id FROM {t}{hidden}")
+        await conn.execute(f"INSERT INTO search (rowid, name, body) SELECT r.n, {name.format(r=t)}, {body.format(r=t)} "
+                           f"FROM search_rows r JOIN {t} ON {t}.id = r.rid WHERE r.src = '{t}'")
+    return (await (await conn.execute("SELECT count(*) FROM search_rows")).fetchone())[0]
+
+
+async def _drop_search(conn) -> None:
+    """No FTS5 here: the triggers go (a write would fail on them), and so does the index, its words zeroed
+    (secure_delete), so a forget in this time leaves no word in it. The next start with FTS5 fills it again.
+    An SQLite with no FTS5 cannot drop `search` itself: it empties the index's own tables, and the fill drops it."""
+    for (name,) in await (await conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' "
+                                             "AND name LIKE 'search!_%' ESCAPE '!'")).fetchall():
+        await conn.execute(f"DROP TRIGGER IF EXISTS {name}")
+    try:
+        await conn.execute("DROP TABLE IF EXISTS search")
+    except sqlite3.OperationalError:                        # no such module: fts5
+        for (t,) in await (await conn.execute("SELECT name FROM sqlite_master WHERE name IN "
+                                              "('search_data', 'search_idx', 'search_docsize', 'search_content')")).fetchall():
+            # search_data rows 1 and 10 hold counts and segment ids, no word: without them, SQLite before
+            # 3.5x cannot open the table to drop it
+            await conn.execute(f"DELETE FROM {t}" + (" WHERE id NOT IN (1, 10)" if t == "search_data" else ""))
+    await conn.execute("DROP TABLE IF EXISTS search_rows")
+    await conn.execute("DELETE FROM kv WHERE key='search_filled'")
+    await conn.commit()
+
+
+async def checkpoint() -> None:
+    """Copy the WAL into the file and empty it, so a forget's words do not wait in `-wal`. Best effort: a
+    reader that holds an older snapshot can keep it from finishing, and a failure never fails the forget."""
+    try:
+        async with get_db() as c:
+            await c.execute("PRAGMA busy_timeout = 1000")
+            await c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    except sqlite3.Error as exc:
+        _log.warning("checkpoint after a forget: %s", exc)
 
 
 async def _unname_forgotten(conn) -> int:

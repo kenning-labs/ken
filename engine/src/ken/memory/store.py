@@ -7,8 +7,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sqlite3
 import tempfile
+import unicodedata
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -22,7 +24,7 @@ from ..contracts import (
     Task,
     orient,
 )
-from ..util import find_words, new_id, norm, now_ms, split_deadline, title_of
+from ..util import FIND_SKIP, find_words, new_id, norm, now_ms, split_deadline, title_of
 
 # ── evidence serde (one shape, shared by the store and the consent gate) ────
 
@@ -731,10 +733,39 @@ def _names(v, name: str) -> bool:
     return isinstance(v, str) and v.lower() == name
 
 
+def _fold(text: str) -> str:
+    """Lowercase with no accents: 'José' and 'jose' are one name."""
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(ch))
+
+
+_NAMED = ("people", "projects", "orgs")       # the kinds whose title is a name that a chat says
+
+
+def _said(kind: str, subject: str | None) -> re.Pattern | None:
+    """The names of a named record that a chat may say: its title and subject, and for a person each part of
+    them (Ruth, Lin). None for any other kind (a preference called "hours" is no name), and never a name under
+    3 letters or a common word, so a forget never hides every turn."""
+    if kind.split(".", 1)[0] not in _NAMED:
+        return None
+    full = {" ".join(re.findall(r"\w+", _fold(n))) for n in (title_of(kind), subject or "") if n.lower() != "you"}
+    parts = {w for n in full for w in n.split()} if kind.startswith("people.") else set()
+    names = {n for n in full | parts if len(n) >= 3 and n not in FIND_SKIP}
+    if not names:
+        return None
+    return re.compile("|".join(r"\b" + r"\W+".join(map(re.escape, n.split())) + r"\b" for n in names))
+
+
 async def _unchat(c, kind: str) -> None:
     """A forgotten record leaves Ask's answers too: a turn whose data names it keeps only its text (type
-    text, no data), and its sources lose the ref. ponytail: the model's own words in the reply stay."""
+    text, no data), and its sources lose the ref. That turn, and each turn whose question or answer says the
+    name of a named record (_said), leaves the search index for good: `unsearched` (a trigger takes its words
+    out, and the fill skips it). A turn that tells the record's details without its name stays searchable.
+    ponytail: the question and the reply stay stored, as the inbox keeps a write's text; a forget that blanks
+    them is its own change. Reads every turn: a forget is rare."""
     name = title_of(kind).lower()
+    subject = await (await c.execute("SELECT subject FROM structured WHERE id=?", (kind,))).fetchone()
+    said = _said(kind, subject[0] if subject else None)
+    hide = set()
     rows = await (await c.execute("SELECT id, type, data, sources FROM chat_turns "
                                   "WHERE lower(data) LIKE ?1 OR lower(sources) LIKE ?1", (f"%{name}%",))).fetchall()
     for r in rows:
@@ -744,6 +775,13 @@ async def _unchat(c, kind: str) -> None:
             await c.execute("UPDATE chat_turns SET type=?, data=?, sources=? WHERE id=?",
                             ("text" if held else r["type"], None if held else r["data"],
                              json.dumps(keep, ensure_ascii=False), r["id"]))
+            hide.add(r["id"])
+    if said:
+        for r in await (await c.execute("SELECT id, text, reply FROM chat_turns WHERE unsearched IS NULL")).fetchall():
+            if said.search(_fold(f"{r['text']}\n{r['reply'] or ''}")):
+                hide.add(r["id"])
+    for tid in hide:
+        await c.execute("UPDATE chat_turns SET unsearched=1 WHERE id=? AND unsearched IS NULL", (tid,))
 
 
 async def _forget(c, kind: str) -> bool:
@@ -773,7 +811,14 @@ async def delete_structured(kind: str, *, conn=None) -> bool:
     async with _db.get_db() as c:
         ok = await _forget(c, kind)
         await c.commit()
-        return ok
+    await _db.checkpoint()                                      # the forgotten words leave -wal too
+    return ok
+
+
+def _entry(r) -> StructuredEntry:
+    return StructuredEntry(id=r["id"], kind=r["kind"], subject=r["subject"], content=r["content"],
+                           evidence=evidence_load(r["evidence"]), confidence=r["confidence"],
+                           provenance=Provenance(r["provenance"]), updated_at=r["updated_at"], url=r["url"])
 
 
 async def get_structured(prefix: str | None = None) -> list[StructuredEntry]:
@@ -784,13 +829,56 @@ async def get_structured(prefix: str | None = None) -> list[StructuredEntry]:
     async with _db.get_db() as c:
         cur = await c.execute(q, args)
         rows = await cur.fetchall()
-    out = []
-    for r in rows:
-        ev = evidence_load(r["evidence"])
-        out.append(StructuredEntry(
-            id=r["id"], kind=r["kind"], subject=r["subject"], content=r["content"],
-            evidence=ev, confidence=r["confidence"],
-            provenance=Provenance(r["provenance"]), updated_at=r["updated_at"], url=r["url"]))
+    return [_entry(r) for r in rows]
+
+
+# ── full-text search (db.SEARCHED): find, and Ask's recall of earlier turns ──
+
+def _quoted(words: list[str]) -> str:
+    """Words as one FTS5 string: user text never becomes query syntax (OR, NEAR, -, *, a column name)."""
+    return '"' + " ".join(words).replace('"', '""') + '"'
+
+
+# per table, the rows that hold any of the words: the exact phrase first, then bm25 (rare words weigh more) or the
+# newest. Only the tables and kinds the caller may read; events live at `now`; Ask turns that ended by `now`.
+_SEARCH = """SELECT src, rid FROM (
+  SELECT r.src, r.rid, row_number() OVER (PARTITION BY r.src ORDER BY {exact} {order}) AS k
+  FROM search s JOIN search_rows r ON r.n = s.rowid
+  WHERE search MATCH :any AND CASE r.src
+    WHEN 'tasks' THEN :tasks
+    WHEN 'events' THEN :events AND EXISTS (SELECT 1 FROM events e WHERE e.id = r.rid AND (e.until IS NULL OR e.until >= :now))
+    WHEN 'structured' THEN :kinds IS NULL OR substr(r.rid, 1, instr(r.rid, '.') - 1) IN (SELECT value FROM json_each(:kinds))
+    WHEN 'chat_turns' THEN :turns AND EXISTS (SELECT 1 FROM chat_turns t WHERE t.id = r.rid AND t.status != 'working'
+                                              AND t.at <= :now)
+  END)
+WHERE k <= :limit ORDER BY src, k"""
+
+
+async def search(query: str, *, tasks: bool, events: bool, kinds: frozenset | None, turns: bool, bm25: bool,
+                 limit: int = 20, now: int | None = None) -> dict[str, list]:
+    """Full-text search over the index (db.SEARCHED): at most `limit` hits per table, best first. A hit holds at
+    least one of the query's searchable words (find_words, unstemmed: the index stems), each also as a prefix;
+    the exact phrase ranks first, then bm25, or with `bm25` False the newest (bm25 counts every row of the index,
+    also the rows the caller may not see). `tasks` and `events` (live ones): whether to search them; `kinds`:
+    the namespaces of the records to search (None = all); `turns`: Ask's turns that ended (the owner's only).
+    Returns {tasks: [Task], events: [Event], structured: [StructuredEntry], chat_turns: [row]}."""
+    out: dict[str, list] = {"tasks": [], "events": [], "structured": [], "chat_turns": []}
+    words = find_words(query, stem=False)
+    if not words:
+        return out
+    phrase = re.findall(r"[\w']+", norm(str(query)))
+    args = {"any": " OR ".join(_quoted([w]) + "*" for w in words), "phrase": _quoted(phrase), "tasks": tasks,
+            "events": events, "now": now or now_ms(), "kinds": None if kinds is None else json.dumps(sorted(kinds)),
+            "turns": turns, "limit": limit}
+    exact = "s.rowid IN (SELECT rowid FROM search WHERE search MATCH :phrase) DESC," if len(phrase) > 1 else ""
+    async with _db.get_db() as c:
+        hits = await (await c.execute(_SEARCH.format(exact=exact, order="s.rank" if bm25 else "s.rowid DESC"),
+                                      args)).fetchall()
+        for tbl, make in (("tasks", _task), ("events", _event), ("structured", _entry), ("chat_turns", dict)):
+            ids = [h["rid"] for h in hits if h["src"] == tbl]
+            rows = {r["id"]: r for r in await (await c.execute(
+                f"SELECT * FROM {tbl} WHERE id IN ({','.join('?' * len(ids))})", ids)).fetchall()} if ids else {}
+            out[tbl] = [make(rows[i]) for i in ids if i in rows]
     return out
 
 

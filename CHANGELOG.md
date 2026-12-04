@@ -17,13 +17,28 @@
   (`link`, `url`). Ken Cloud uses it for the days left in the free trial. The line has a fixed slot from the
   first draw, so the page does not move when it arrives. With no `ui.bar_url` (self-hosted), nothing changes
   and the UI makes no request.
-- Web UI: Next steps, a short carousel over the page on the first open in a browser. Four slides, each with
-  a picture, one line and one action that goes there and closes it: connect your agent (the MCP address
-  with Copy: `ui.mcp_url` on a host such as Ken Cloud, else this engine's `/mcp`), tell Ken one thing (Ask),
-  answer what Ken asks (Needs you on Home), and see your ledger. Next, dots, arrow keys, Skip, Esc and a
-  click outside; focus stays inside while it is open. It shows only to a new person: a browser with a last
-  visit (`ken-last-visit`) skips it. It never comes back on its own: "seen" is kept in this browser
-  (localStorage `ken-next-steps`). "Next steps" in the account menu opens it again.
+- Web UI: Next steps, a carousel over the page on the first open in a browser. 720 px wide, with one fixed
+  size on every slide (a phone: full width, the pictures stacked, and a long prompt scrolls inside its box).
+  - Slide 1 gives a prompt to paste into an agent, with three steps on top: Copy (the only action in the
+    carousel, "Copy prompt", then "Copied"), paste as the first message (the apps as faces with names), sign
+    in when it asks. The prompt shows its sentences as text and its per-app lines as code; when it is taller
+    than its box, a footer says "Scrolls · N lines". The agent connects itself, reads the ledger with `world`,
+    and calls `hydrate` when the ledger is empty.
+  - On a host (`ui.mcp_url`, Ken Cloud) the prompt gives the OAuth address and the commands for Claude Code,
+    Codex and Cursor, and asks a chat app (Claude, ChatGPT) to tell the person how to add a custom connector.
+    Self-hosted, it connects one more agent to this engine's `/mcp`. The token comes from the environment
+    variable `KEN_TOKEN` (made in Agents, "Plug in an agent"): the prompt tells the agent never to ask for the
+    token in the chat and never to print it.
+  - Slides 2 to 4 only tell what happens next, each with a small picture of the faces: the agent reads the
+    mail, chats and docs it can reach and proposes people and projects (`hydrate`), which arrive in the empty
+    ledger as one card that waits for you, then land; you say yes to a card and the ledger changes; three
+    things for the first day around Ken. Ken's own face receives; the agents' faces change their look (they
+    read, they smile when a yes lands). The motion is CSS only, runs only on the slide that shows, plays two
+    times, then rests on its last frame. With reduced motion, the last frame shows, still.
+  - Next, Back, dots, arrow keys, Skip, Esc and a click outside; focus goes to the overlay (also when the
+    slide that held the focus hides). It shows only to a new person: a browser with a last visit
+    (`ken-last-visit`) skips it. It never comes back on its own: "seen" is kept in this browser (localStorage
+    `ken-next-steps`). "Next steps" in the account menu opens it again.
 - Search: `find` reads a full-text index (SQLite FTS5) over commitments, events, records and Ask turns.
   - A word finds its other forms ("budgets" finds "budget", "studies" finds "study") and the words it starts
     ("kitch" finds "kitchen"). It finds whole words and word starts only, not text inside a word: "book" no

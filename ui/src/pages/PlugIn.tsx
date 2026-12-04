@@ -7,7 +7,7 @@ import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { hosted, tokens } from "../api";
 import { RightsGrid, rightsLine, toggle } from "../agents/rights";
-import { Icon, Peek, toast } from "../parts";
+import { Icon, Peek, copy, toast } from "../parts";
 import { hm } from "../time";
 import "../screens.css";
 
@@ -72,10 +72,6 @@ function Step(props: { n: number; done: boolean; todo?: boolean; title: ReactNod
       </div>
     </section>
   );
-}
-
-function copy(text: string, what: string) {
-  navigator.clipboard.writeText(text).then(() => toast(`Copied the ${what}.`), () => toast("Could not copy: select the text and copy it."));
 }
 
 export function PlugIn() {

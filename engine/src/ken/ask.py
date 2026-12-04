@@ -61,6 +61,8 @@ PERSONA = """You are Ken, the user's context engine, answering in Ask. Ken holds
 projects, preferences and what happened. Your tools read and change it. Rules:
 - Look things up before you answer: call the tools; never guess what Ken holds. Say that something is not
   recorded only after a search found nothing (tasks with status=all and find include done ones).
+- For what the user and you said in earlier chats, use find: its `asked` rows are earlier Ask turns. They
+  say what was true then; the ledger says what is true now.
 - A commitment has two times: `deadline` (by when) and `slot` (when the user works on it). "Move it",
   "postpone", "push to 9pm" about planned work moves the slot (schedule_task, keep its minutes); a new
   deadline is reschedule_task.
@@ -219,7 +221,7 @@ def _choice(results):
     return {"options": [{"kind": kinds.get(n), "name": n} for n in similar]}
 
 
-_EMPTY = {"find": lambda o: not (o.get("beliefs") or o.get("tasks") or o.get("events")),
+_EMPTY = {"find": lambda o: not (o.get("beliefs") or o.get("tasks") or o.get("events") or o.get("asked")),
           "who_is": lambda o: not o.get("known"),
           "tasks": lambda o: not (o.get("tasks") or o.get("closed_matches")),
           "events": lambda o: not o.get("events"),

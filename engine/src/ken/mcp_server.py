@@ -1589,7 +1589,7 @@ ROUTE_REQUIRES = {"POST /": "propose:any", "GET /today": "read:tasks", "GET /pen
 OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "PATCH /tokens/{name}", "DELETE /tokens/{name}",
                           "POST /secret-check",
                           "POST /turns", "GET /turns", "GET /turns/{turn_id}", "POST /turns/{turn_id}/stop",
-                          "POST /turns/{turn_id}/thumb"})
+                          "POST /turns/{turn_id}/thumb", "GET /threads"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
 _AS_OF = (" `as_of` (a token that may decide): a local ISO date or datetime (a date alone: the end of that day); "
           "the answer as the ledger stood then, with times relative to then. A forgotten record never comes back. "

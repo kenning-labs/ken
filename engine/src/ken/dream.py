@@ -27,7 +27,7 @@ from . import db as _db
 from .consent import gate
 from .contracts import link_sentence, orient
 from .conversation import bus
-from .llm import build_llm, resolve_model
+from .llm import build_llm, capped, resolve_model
 from .memory import store
 from .tools.base import Tool
 from .util import display_name, new_id, norm, now_ms, plain_dates, slug, title_of
@@ -272,6 +272,9 @@ async def run_once(now: int | None = None, llm=None) -> dict:
     if llm is None:
         await _db.audit("dream_error", "dreamer", "no model: set dreamer.llm (or llm) with a real api_key")
         return {"error": "no model"}
+    if capped():
+        await _db.audit("dream_error", "dreamer", "today's model limit is reached (llm.daily_cap)")
+        return {"error": "daily cap"}
     night = datetime.fromtimestamp(now / 1000).strftime("%Y-%m-%d")  # noqa: DTZ006 — local, by design
     # the Dreamer never keeps a card in the shared queue ("Ken wants to check" is for writes from
     # outside); cards an older version raised go back, and tonight proposes them in the Inbox
@@ -458,6 +461,9 @@ async def chat(item_id: str, text: str, *, judge=None, action_id: str | None = N
     llm = _llm()
     if llm is None:
         return {"reply": "The Dreamer has no model, so it cannot answer.", "outcome": "no_model", "closed": False, "actions": []}
+    if capped():
+        return {"reply": "Today's model limit is reached, so the Dreamer cannot answer until tomorrow.",
+                "outcome": "no_model", "closed": False, "actions": []}
     now, tidy = now_ms(), item["kind"] == "tidy"
     ctx = Context(conversation_id=bus.MAIN, now=now, message=text)
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="Dreamer", action_id=action_id)   # its cards answer THIS turn

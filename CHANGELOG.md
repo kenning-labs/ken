@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- A daily cap on model calls: `llm.daily_cap`, default 1000 a local day, 0 = no cap. A runaway guard for a
+  shared API key (Ken Cloud's free trials).
+  - Every model call counts once: a completion (a tool loop is one call), and each OpenAI Decisions or Jev
+    call. The count is in memory, per process: a restart starts it again.
+  - Over the cap, Ken works as with no model until midnight. A write goes through the gate with no judge
+    (as with no model). A `tell` report answers `no_model` and says that today's limit is reached. Ask answers
+    503: "Today's model limit is reached". The Dreamer skips the night (a `dream_error` audit row) and its
+    Inbox says so. Nothing crashes, and no write is lost.
+  - The call that reaches the cap logs one warning.
 - Web UI on a host: a line on top. The new config key `ui.bar_url` (Ken Cloud's gateway sets it) reaches the
   page as a `<meta>` tag, like `ui.mcp_url`. The UI GETs it once on load, with the session cookie and
   `X-Ken-UI: 1`. When the answer has `text`, the main area shows one quiet line on top: the text, then a link

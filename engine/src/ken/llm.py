@@ -17,10 +17,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import shutil
 import signal
+from datetime import datetime
 from typing import Protocol
+
+from . import config
+from .util import now_ms
 
 # Built-in tier -> model, per provider. Config overrides these; with no config, these apply.
 _DEFAULT_TIERS = {"fast": "gpt-5.6-luna", "reasoning": "gpt-5.6-terra"}
@@ -32,6 +37,50 @@ _MAX_TOOL_HOPS = 8   # on /v1/responses tools run ONE per hop (parallel_tool_cal
 class LLM(Protocol):
     async def complete(self, system: str, messages: list[dict], *,
                        tools: list | None = None, max_hops: int = ...) -> str: ...
+
+
+# ── the daily cap: a runaway guard on model calls ────────────────────────────
+
+_log = logging.getLogger("ken.llm")
+# ponytail: the count is in memory, per process. A restart starts the day at 0 again, and Ken Cloud runs two
+# processes (`ken run`, `ken-mcp`), so the ceiling is llm.daily_cap per process per day. Move it to kv when
+# one count per engine matters.
+_CALLS = {"day": "", "n": 0}
+
+
+class DailyCapReached(RuntimeError):
+    """Today's model calls reached `llm.daily_cap`: the call did not run."""
+
+
+def _cap() -> int:
+    """`llm.daily_cap`: model calls a local day, 0 = no cap. Default 1000."""
+    cap = config.section("llm").get("daily_cap", 1000)
+    return cap if type(cap) is int and cap >= 0 else 1000
+
+
+def _today() -> str:
+    return datetime.fromtimestamp(now_ms() / 1000).date().isoformat()  # noqa: DTZ006 — the local day
+
+
+def capped() -> bool:
+    """True when today's model calls reached `llm.daily_cap`. The caller then takes its no-model path."""
+    cap = _cap()
+    return bool(cap) and _CALLS["day"] == _today() and _CALLS["n"] >= cap
+
+
+def spend() -> bool:
+    """Count one model call (a completion, a tool loop included, or one Decisions call). False over the cap:
+    the call must not run. The call that reaches the cap logs one warning, so the log gets one line a day."""
+    cap, day = _cap(), _today()
+    if _CALLS["day"] != day:
+        _CALLS.update(day=day, n=0)
+    if cap and _CALLS["n"] >= cap:
+        return False
+    _CALLS["n"] += 1
+    if _CALLS["n"] == cap:
+        _log.warning("ken: %d model calls today reached llm.daily_cap: until midnight Ken works as with no model",
+                     cap)
+    return True
 
 
 # ── the tool executor ────────────────────────────────────────────────────────
@@ -64,6 +113,8 @@ class OpenAILLM:
 
     async def complete(self, system: str, messages: list[dict], *,
                        tools: list | None = None, max_hops: int = _MAX_TOOL_HOPS) -> str:
+        if not spend():
+            raise DailyCapReached("today's model calls reached llm.daily_cap")
         if not tools:
             content, _ = await self._chat([{"role": "system", "content": system}, *messages], None)
             return content
@@ -193,6 +244,8 @@ class ClaudeCodeLLM:
 
     async def complete(self, system: str, messages: list[dict], *,
                        tools: list | None = None, max_hops: int = _MAX_TOOL_HOPS) -> str:
+        if not spend():
+            raise DailyCapReached("today's model calls reached llm.daily_cap")
         prompt = _flatten(messages)
         if not tools:
             out = await self._run(prompt, system=system, persist=False)

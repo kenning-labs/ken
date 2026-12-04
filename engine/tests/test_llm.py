@@ -505,3 +505,65 @@ async def test_chat_loop_unknown_tool_is_fed_back():
     msgs = llm._client.chat.completions.turns[1]["messages"]
     assert msgs[-2]["tool_calls"][0]["function"]["arguments"] == "{}"   # None echoes as "{}"
     assert msgs[-1] == {"role": "tool", "tool_call_id": "c0", "content": "unknown tool: nope"}
+
+
+# ── the daily cap (llm.daily_cap): a runaway guard; over it, Ken works as with no model ──
+
+@pytest.fixture
+async def cap(tmp_path, monkeypatch):
+    """A fresh store, today's count at 0, a frozen day; `cap(n)` sets llm.daily_cap in its config."""
+    from ken import llm as llm_mod
+    db.configure(str(tmp_path / "ken.db"))
+    await db.init_db()
+    monkeypatch.setattr(llm_mod, "_CALLS", {"day": "", "n": 0})
+    monkeypatch.setenv("KEN_NOW", "2026-12-04T10:00")
+    return lambda n: (tmp_path / "config.yaml").write_text(f"llm:\n  daily_cap: {n}\n")
+
+
+async def test_daily_cap_lets_calls_through_then_runs_as_with_no_model(cap, caplog):
+    import httpx
+
+    from ken import dream
+    from ken.agents import Proposal
+    from ken.consent import gate
+    from ken.decisions import Decisions
+    from ken.llm import DailyCapReached, capped
+    from ken.memory import store
+    cap(2)
+    tool = Tool("ping", "ping", {"type": "object", "properties": {}}, lambda: "pong")
+    llm = _fake_llm(lambda i, kw: _Resp([], "ok"))
+    hi = [{"role": "user", "content": "hi"}]
+    assert [await llm.complete("s", hi, tools=[tool]) for _ in range(2)] == ["ok", "ok"]   # under the cap
+    assert capped()
+    with pytest.raises(DailyCapReached):
+        await llm.complete("s", hi, tools=[tool])
+    assert len(llm._client.responses.turns) == 2                     # the refused call never reached the API
+    assert [r.message for r in caplog.records if "daily_cap" in r.message] == [
+        "ken: 2 model calls today reached llm.daily_cap: until midnight Ken works as with no model"]
+
+    def no_http(request):
+        raise AssertionError("no call over the cap")
+    assert await Decisions("sk-test", transport=httpx.MockTransport(no_http)).decide([], "x") is None
+
+    # each caller takes its no-model path: nothing crashes, nothing is lost
+    fake = FakeLLM()
+    adv = await reconcile(Context(conversation_id=bus.MAIN, now=0, message="hi", history=hi), llm=fake)
+    assert adv.body == {"outcome": "no_model"} and "today's model limit" in adv.text and fake.seen is None
+
+    class Boom:
+        async def __call__(self, proposal, *, message, existing):
+            raise AssertionError("no judge over the cap")
+    out = await gate.apply(Proposal(intent="task", content="book the dentist"), conversation_id=bus.MAIN,
+                           author="Assistant", judge=Boom(), message="book it")
+    assert out == "task" and [t.text for t in await store.open_tasks()] == ["book the dentist"]   # as with no judge
+    assert await dream.run_once(llm=fake) == {"error": "daily cap"}
+
+
+async def test_daily_cap_resets_the_next_day_and_0_means_no_cap(cap, monkeypatch):
+    from ken.llm import capped, spend
+    cap(1)
+    assert spend() and not spend() and capped()
+    monkeypatch.setenv("KEN_NOW", "2026-12-05T00:01")                # the next local day
+    assert not capped() and spend() and capped()
+    cap(0)
+    assert all(spend() for _ in range(1500)) and not capped()

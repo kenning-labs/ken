@@ -21,6 +21,10 @@ llm:
   # overrides:                    # optional — pin one job to any model
   #   Dreamer: "gpt-5.6-sol"
   # api_style: "chat"             # tool calls over /v1/chat/completions, for a host with no /v1/responses (default: responses)
+  # daily_cap: 1000               # model calls a local day (default 1000; 0 = no cap). Over it, Ken works as with
+  #                               # no model until midnight: writes go through the gate unjudged, `tell` and Ask
+  #                               # say that today's limit is reached. A tool loop counts once; so does one
+  #                               # Decisions call. Counted per process: a restart starts the count again.
 
 # No API key? Already paying for Claude? Use your own Claude Code login instead: the engine
 # runs `claude -p` (headless Claude Code) on this machine. Install Claude Code, run `claude`

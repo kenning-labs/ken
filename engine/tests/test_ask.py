@@ -525,9 +525,8 @@ async def test_forget_takes_the_entry_out_of_asks_answers(client):
                                                           json.dumps([atlas, {"kind": "person", "name": "mira"}]), 1))
         await c.commit()
     assert await store.delete_structured("projects.atlas")
-    t1, t2 = (await client.get("/turns", headers=OWNER)).json()["turns"]
-    assert (t1["type"], t1["data"], t1["sources"]) == ("text", None, [{"kind": "person", "name": "mira"}])
-    assert (t2["type"], t2["data"]["rows"], t2["sources"]) == ("progress", [{"name": "venue"}], [{"kind": "person", "name": "mira"}])
+    for t in (await client.get("/turns", headers=OWNER)).json()["turns"]:     # its data or its sources showed it
+        assert (t["text"], t["lead"], t["type"], t["data"], t["sources"]) == ("[forgotten]", "[forgotten]", "text", None, [])
 
 
 async def test_a_secret_never_reaches_the_model_or_the_store(client, monkeypatch):

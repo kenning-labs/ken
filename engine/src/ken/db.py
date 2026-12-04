@@ -518,6 +518,8 @@ async def init_db() -> None:
         await conn.commit()
         await _once(conn, "changes_backfilled", _backfill_changes)
         await _once(conn, "changes_unnamed", _unname_forgotten)
+        from .memory import store  # store imports this module
+        await _once(conn, "bus_unsaid", store.forgotten_before)
         if fts5():
             await _once(conn, "search_filled", _fill_search)
         else:

@@ -131,8 +131,19 @@ words in the index or in the file, and a checkpoint (`db.checkpoint`) right afte
 forget also sets `unsearched` on each Ask turn whose data showed the record, and for a person or a project on
 each turn that says its name (`store._said`: the title, the subject and, for a person, each name part of 3
 letters or more; never a shorter or a common word). A trigger takes its words out, and it has no `search_rows`
-row, so no edit and no fill adds it back. A turn that tells the record's details without its name stays
-searchable, and the turn's stored text stays.
+row, so no edit and no fill adds it back. Then the turn is blanked: its question and answer say
+`[forgotten]`, and its steps, data and sources are empty. The row stays. A turn that tells the record's
+details without its name stays as it is, searchable.
+
+A forget also blanks the bus (`store._unsay`): the inbox and the outbox keep each write, card, answer and
+reply as it came. The text of these rows becomes `[forgotten]` (an outbox body keeps only its ids and
+outcome); the rows stay. In the inbox: the actions in the evidence of the record's change rows (the writes
+that made, changed or forgot it), the typed writes whose arguments name it by kind and name (also a write a
+card said No to, a hydrate item, a link), a message (`tell`) that says its name (`store._said`), and the
+answers to its cards. In the outbox: the replies to those actions, and its cards (the ones its change rows
+went through, the ones on its key, the ones those actions raised). An action still queued keeps its text,
+so a write sent after the forget runs as sent. The forgets from before this get it once at the first start
+(kv `bus_unsaid`), by key and name only, up to each record's last forget.
 The first start fills the index once (`db._fill_search`, kv `search_filled`), in one transaction.
 
 A SQLite with no FTS5, or older than 3.42 (no secure-delete): `db.fts5()` logs one error, the start removes
@@ -260,8 +271,8 @@ flowchart LR
   `card:<card_id>`; the open card goes to the model as a delimited data block in the first user
   message, never in the system prompt. The owner answers it with the card's own Yes and No. `GET /turns?thread=<key>` reads one thread, oldest first.
 - **Thumbs.** `POST /turns/{id}/thumb` `{thumb: up | down | null}`: one per turn, kept with `jev`.
-  The rows with a thumb are Jev's eval set. When the owner forgets a record, the turns whose
-  `data` names it become text, and their `sources` lose it.
+  The rows with a thumb are Jev's eval set. When the owner forgets a record, the turns that
+  showed it or say its name are blanked (`[forgotten]`, no data, no sources); the row stays.
 
 ## The pieces
 

@@ -2,6 +2,7 @@
 higher, puts the exact phrase first, takes any text as plain words, keeps each caller's rights, follows
 every write through triggers, fills once from an older database, and a forget leaves no word of the
 forgotten record in the index or in the file."""
+import asyncio
 import json
 import logging
 import sqlite3
@@ -9,7 +10,9 @@ import sqlite3
 import pytest
 
 from ken import db, mcp_server, principals
-from ken.contracts import Evidence, Provenance, StructuredEntry
+from ken.contracts import Action, ActionKind, Evidence, Provenance, StructuredEntry
+from ken.conversation import bus
+from ken.engine import Engine
 from ken.memory import store
 from ken.util import new_id, now_ms
 
@@ -192,6 +195,87 @@ async def test_a_forget_leaves_no_word_in_the_index_or_the_file(tmp_path):
     other.close()
     assert b"budget" in raw                                                   # the scan reads the index
     assert b"berquex" not in raw
+
+
+async def test_a_forget_leaves_no_word_in_the_inbox_the_outbox_or_ask(tmp_path):
+    """The inbox and the outbox keep each write, card, answer and reply as it came, and Ask its turns. After a
+    forget, no word of the record is left in them: not in the file, not in -wal. Every row stays, and the rows
+    of other records keep their text."""
+    from .test_changes_table import CODER, OWNER, _send, _yes
+
+    class Kip:                                    # kip's model on a tell: saves the person, says it back
+        async def complete(self, system, messages, *, tools=None):
+            await {t.name: t for t in tools}["remember_person"].fn(name="Vorpal Quist", note="keeps the wabberquex keys")
+            return "Saved: Vorpal keeps the wabberquex keys."
+
+    await _setup(tmp_path)
+    await principals.add("coder", ["read", "propose"])
+    other = sqlite3.connect(tmp_path / "ken.db")      # the other process (engine or ken-mcp): -wal stays
+    other.execute("SELECT count(*) FROM kv").fetchone()
+    eng = Engine()
+    eng.llm = Kip()
+    await bus.append_action(Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.MESSAGE, channel=OWNER[1],
+                                   text="he keeps the wabberquex keys", at=now_ms(), principal=OWNER[0]))
+    await eng.pump_inbox()                                                    # no name: found by its evidence
+    await _yes()
+    await _send(CODER, "remember", kind="person", name="Vorpal Quist", note="lost the wabberquex keys")
+    for c in await mcp_server.pending_cards():                                # a No: it never changed the record
+        await _send(OWNER, token=f"reject:{c['card_id']}")
+    await _send(CODER, "hydrate", items=[{"kind": "person", "name": "vorpal quist", "note": "moved"}])
+    await _yes(edited="moved the wabberquex keys")                            # the answer holds the words
+    await _send(OWNER, "remember", kind="fact", name="budget", note="The office budget is 4000.")
+    await _yes()
+    said = await _turn("what does Vorpal keep?", "The wabberquex keys.")
+    shown = await _turn("where are the keys?", "In the box.", data={"kind": "person", "name": "vorpal quist"})
+    kept = await _turn("what is the office budget?", "4000.")
+    async with db.get_db() as c:
+        n = [(await (await c.execute(f"SELECT count(*) FROM {t}")).fetchone())[0] for t in ("inbox", "outbox")]
+    await _send(OWNER, "forget", kind="person", name="Vorpal Quist")
+    await _yes()
+    raw = b"".join(p.read_bytes() for p in tmp_path.glob("ken.db*"))
+    other.close()
+    assert b"office budget is 4000" in raw and b"wabberquex" not in raw
+    async with db.get_db() as c:
+        turns = dict(await (await c.execute("SELECT id, text FROM chat_turns")).fetchall())
+        m = [(await (await c.execute(f"SELECT count(*) FROM {t}")).fetchone())[0] for t in ("inbox", "outbox")]
+    assert turns == {said: "[forgotten]", shown: "[forgotten]", kept: "what is the office budget?"}
+    assert m[0] == n[0] + 2 and m[1] > n[1]                                   # no row went: the forget added 2
+
+
+async def test_a_write_still_queued_at_a_forget_keeps_its_text(tmp_path):
+    await _setup(tmp_path)
+    await _record("people.vorpal_quist", "keeps the keys")
+    text = json.dumps({"tool": "remember", "args": {"kind": "person", "name": "Vorpal Quist", "note": "is back"}})
+    await bus.append_action(Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.TOOL, channel="mcp:user",
+                                   text=text, at=now_ms(), principal="owner"))
+    await store.delete_structured("people.vorpal_quist")
+    ((_, queued),) = await bus.take_unhandled_actions()
+    assert queued.text == text                                                # sent after: it runs as sent
+
+
+async def test_the_forgets_from_before_leave_the_bus_once(tmp_path, monkeypatch):
+    from .test_changes_table import OWNER, _send
+
+    async def as_before(*_, **__):
+        return None
+
+    await _setup(tmp_path)
+    await _send(OWNER, "remember", kind="preference", name="tone", note="short wabberquex lines")
+    with monkeypatch.context() as m:                                          # a forget as before this version
+        m.setattr(store, "_unsay", as_before)
+        await _send(OWNER, "forget", kind="preference", name="tone")
+    old = await _turn("which tone?", "Short wabberquex lines.")               # a turn it took out of the index
+    await asyncio.sleep(0.01)
+    await _send(OWNER, "remember", kind="preference", name="tone", note="long wabberquex lines")   # a new life
+    async with db.get_db() as c:
+        await c.execute("UPDATE chat_turns SET unsearched=1 WHERE id=?", (old,))
+        await c.execute("DELETE FROM kv WHERE key='bus_unsaid'")
+        await c.commit()
+    await db.init_db()
+    async with db.get_db() as c:
+        texts = [r[0] for r in await (await c.execute("SELECT text FROM inbox ORDER BY seq")).fetchall()]
+        (turn,) = await (await c.execute("SELECT text FROM chat_turns")).fetchone()
+    assert texts[:2] == ["[forgotten]"] * 2 and "long wabberquex" in texts[2] and turn == "[forgotten]"
 
 
 async def test_an_older_database_fills_the_index_once(tmp_path, monkeypatch):

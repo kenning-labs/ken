@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- Forget: the forgotten words now also leave the raw text that Ken keeps of each write and each chat. Before,
+  a forget took them out of the search index only (#75): they stayed in `inbox.text`, `outbox.body` and the
+  Ask turns. The text becomes `[forgotten]`; every row stays, with its ids and times.
+  - Inbox: the writes in the evidence of the record's change rows (the ones that made, changed or forgot it),
+    the typed writes that name it by kind and name (also a write that a card said No to, a hydrate item, a
+    link), a `tell` message that says its name (the name rule of the Ask turns), and the answers to its cards.
+  - Outbox: the replies to those writes, and the record's cards (the ones its changes went through, the ones
+    on its key: save, update, forget, links, and the ones those writes raised). A blanked body keeps only its
+    ids and outcome.
+  - Ask: each turn that a forget takes out of the search index is blanked: question and answer
+    `[forgotten]`, no steps, data or sources. Before, a turn whose sources listed the record only lost that
+    source.
+  - A write that is still queued when the forget runs keeps its text, so a write sent after the forget runs
+    as sent.
+  - Limits: a row that tells the record's details without its name, and is not linked to it, stays (as in
+    the index). A hydrate or a `tell` that also held other records loses their raw text too; those records
+    stay. The record's key stays in `changes` and `audit` (who, when and what, as in #66), and commitments keep
+    their text and the owner name a forget gives them. An open card about the record keeps its proposal until
+    it is answered. The Dreamer's Inbox items and `read_log` keep their text.
+  - The forgets from before this version get it once at the first start (kv `bus_unsaid`): by the record's
+    key and name (their evidence is already blank), up to each record's last forget.
 - A daily cap on model calls: `llm.daily_cap`, default 1000 a local day, 0 = no cap. A runaway guard for a
   shared API key (Ken Cloud's free trials).
   - Every model call counts once: a completion (a tool loop is one call), and each OpenAI Decisions or Jev

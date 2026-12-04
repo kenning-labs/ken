@@ -1,10 +1,12 @@
 # Build your own Ken dashboard
 
-Ken Cloud has a web app. A self-hosted Ken does not. But the web app uses only the public MCP tools of the
-engine, so you can build the same thing for your own Ken. Point Claude (or any coding agent) at this file and
-your engine's MCP URL, and ask it to build the page.
+Every Ken has a web UI, self-hosted too: run `ken-mcp --http` and open http://127.0.0.1:8765 (see
+[docs/install.md](docs/install.md#4-open-the-web-ui)). You do not need this file to use Ken.
 
-This file lists what the page needs. Every call is one MCP `tools/call` to your engine
+This file is for a page of your own. Ken's public MCP tools are enough to build one. Point Claude (or any coding
+agent) at this file and your engine's MCP URL, and ask it to build the page.
+
+Below is what the page needs. Every call is one MCP `tools/call` to your engine
 (`http://localhost:<port>/mcp` with your user token as `Authorization: Bearer …`).
 
 ## The parts
@@ -56,7 +58,7 @@ After each answer, read `pending` and `inbox` again. The engine is the truth; do
 
 ## Good to have
 
-These are client behaviour. Ken Cloud has them, and your page can have them too:
+These are client behaviour. Your page can have them:
 
 - **Undo**: show the answer as done at once, and send it after 5 seconds unless the user taps Undo. Send it at
   once when the page closes (`pagehide`).

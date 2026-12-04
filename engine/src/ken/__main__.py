@@ -339,9 +339,9 @@ def _banner() -> None:
         bar = ("   ", "   ", "███", "███", "███", "   ")
         for row, b in zip(_WORDMARK, bar):
             print(f"  {_c('1', row)} {_c(_ACCENT, b)}")
-        print(f"\n  the current state of your life, for every AI you use  {_c('2', f'· v{__version__}')}\n")
+        print(f"\n  a shared ledger for your agentic systems  {_c('2', f'· v{__version__}')}\n")
     else:
-        print(f"  {_c('1', 'ken')}{_c(_ACCENT, '▮')}  the current state of your life, for every AI you use"
+        print(f"  {_c('1', 'ken')}{_c(_ACCENT, '▮')}  a shared ledger for your agentic systems"
               f"  {_c('2', f'· v{__version__}')}\n")
 
 

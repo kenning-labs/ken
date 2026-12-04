@@ -2,6 +2,7 @@
 // switcher (a select on a phone), the commitments' scopes, a "Changed by" filter, one visual per kind:
 // commitments on a board by lane, projects and people as cards, decisions as rows with what they affect,
 // rules as tiles, a kind an agent defined as a table of its fields. An entry opens its own page (ledger/Entry.tsx).
+// Your own edits open in the peek: Add a kind at the end of the switcher, Edit kind on a defined kind (KindForm).
 import { type MouseEvent, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router";
@@ -9,6 +10,7 @@ import type { Lane } from "../api";
 import { type DefinedKind, type Kind, KINDS, LANES, RECENT, type Row, type Ruling, type Task, type World, affecting, changer,
   changers, definedKinds, dueLabel, entryPath, fieldLabel, laneOf, ownerActor, person, splitWhy } from "../ledger/data";
 import { EntryPage } from "../ledger/Entry";
+import { KindForm } from "../ledger/KindForm";
 import "../ledger/ledger.css";
 import { AffectChips, Empty, FieldValue, Readers, useDone, useTasks, useWorld } from "../ledger/shared";
 import { type Actor, Boundary, Face, Icon, State } from "../parts";
@@ -31,6 +33,7 @@ function KindPage() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const world = useWorld();
+  const [form, setForm] = useState<"add" | "edit" | null>(null);
   const listed = [...KINDS, ...definedKinds(world.data)];      // the kinds agents defined come with the world
   const k = listed.find((x) => x.seg === seg);
   if (!k && !world.data) {                     // an unknown kind redirects only once the world says it is unknown
@@ -55,16 +58,24 @@ function KindPage() {
               <Icon name={x.icon} />{x.label}
             </Link>
           ))}
+          <button type="button" aria-haspopup="dialog" onClick={() => setForm("add")}><Icon name="plus" />Add a kind</button>
         </nav>
-        <select className="sel ksel" aria-label="Kind" value={k.seg} onChange={(e) => void navigate(`/ledger/${e.target.value}${keep}`)}>
+        {/* a phone: the switcher is a select, and Add a kind is its last choice */}
+        <select className="sel ksel" aria-label="Kind" value={k.seg}
+          onChange={(e) => (e.target.value === "+" ? setForm("add") : void navigate(`/ledger/${e.target.value}${keep}`))}>
           {listed.map((x) => <option key={x.seg} value={x.seg}>{x.label}</option>)}
+          <option value="+">Add a kind…</option>
         </select>
       </div>
+      {form && <KindForm edit={form === "edit" ? k.def : undefined} world={world.data} onClose={() => setForm(null)} />}
       {k.seg === "commitments" ? (
         <Boundary><Commitments scope={params.get("scope") === "open" ? "open" : ""} by={by} setBy={setBy} /></Boundary>
       ) : (
         <>
-          <div className="lfil2"><ChangedBy who={who} by={by} setBy={setBy} /></div>
+          <div className="lfil2">
+            <ChangedBy who={who} by={by} setBy={setBy} />
+            {k.def && <button type="button" className="lnk" aria-haspopup="dialog" onClick={() => setForm("edit")}><Icon name="pen" />Edit kind</button>}
+          </div>
           <Boundary>
             {world.isPending ? <State>Loading the ledger…</State>
               : world.isError ? <State retry={() => void world.refetch()}>Could not load the ledger.</State>

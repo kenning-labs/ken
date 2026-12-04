@@ -109,7 +109,8 @@ class Engine:
 
     # the typed writes an interface may post without a model turn: one capture each
     _TOOLS = frozenset({"add_task", "complete_task", "discard_task", "reschedule_task", "log_event",
-                        "remember", "forget", "hydrate", "schedule_task", "assign_task", "link_tasks", "define_kind"})
+                        "remember", "forget", "hydrate", "schedule_task", "assign_task", "link_tasks", "define_kind",
+                        "save_kind"})                   # save_kind: the owner's route only (PUT /kinds), no MCP tool
 
     async def _dispatch_tool(self, action) -> None:
         """A typed write from an interface (the MCP tools): `{"tool": name, "args": {…}}` in

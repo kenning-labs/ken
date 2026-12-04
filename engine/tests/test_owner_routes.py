@@ -13,6 +13,7 @@ AGENT = {"authorization": "Bearer agent-secret"}
 ROUTES = [("GET", "/tokens", None), ("POST", "/tokens", {"name": "coder", "rights": ["read:tasks"]}),
           ("PATCH", "/tokens/coder", {"rights": ["read"]}), ("DELETE", "/tokens/coder", None),
           ("POST", "/secret-check", {"text": "hello"}),
+          ("PUT", "/kinds/ideas", {"one": "idea", "description": "an idea", "fields": {"title": {"type": "text"}}}),
           ("POST", "/turns", {"text": "what is open?"}), ("GET", "/turns", None), ("GET", "/turns/t1", None),
           ("POST", "/turns/t1/stop", None), ("POST", "/turns/t1/thumb", {"thumb": "up"}), ("GET", "/threads", None)]
 KEY = "sk-" + "Ab3" * 12          # fictional: the shape of an API key
@@ -33,7 +34,7 @@ async def _send(c, method, path, body, headers):
 
 
 async def test_only_the_owner_may_use_them(client):
-    assert {f"{m} {p}".replace("/coder", "/{name}").replace("/t1", "/{turn_id}")
+    assert {f"{m} {p}".replace("/coder", "/{name}").replace("/t1", "/{turn_id}").replace("/ideas", "/{plural}")
             for m, p, _ in ROUTES} == mcp_server.OWNER_ROUTES   # each one is tried
     strong, _ = await principals.add("strong", list(principals.RIGHTS))     # every right is still not the owner
     for method, path, body in ROUTES:

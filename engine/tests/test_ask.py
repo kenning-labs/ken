@@ -467,6 +467,15 @@ async def test_a_failed_pick_or_save_never_leaves_a_turn_working(client, monkeyp
     assert (t["status"], t["lead"]) == ("failed", ask.FAILED)
 
 
+async def test_over_the_daily_cap_ask_says_so_and_starts_no_turn(client, monkeypatch):
+    llm = FakeLLM("Ok.")
+    _use(monkeypatch, llm)
+    monkeypatch.setattr(ask, "capped", lambda: True)
+    r = await client.post("/turns", headers=OWNER, json={"text": "hi"})
+    assert r.status_code == 503 and "Today's model limit is reached" in r.json()["error"]
+    assert llm.seen == [] and await ask.turns("chat", 5) == []
+
+
 async def test_at_most_three_turns_work_at_once(client, monkeypatch):
     hold = asyncio.Event()
     _use(monkeypatch, FakeLLM("Ok.", hold=hold))

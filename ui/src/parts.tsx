@@ -1,7 +1,7 @@
 // Shared parts for every screen: icons, faces, the peek panel, toasts and the states of a block.
 import * as Dialog from "@radix-ui/react-dialog";
 import { Component, type CSSProperties, type ReactNode, createContext, useContext, useRef, useSyncExternalStore } from "react";
-import { faceUri, hash, useFacesReady } from "./faces";
+import { type Mood, faceUri, hash, useFacesReady } from "./faces";
 
 // ── icons: 16 px, one stroke ──
 const PATHS = {
@@ -91,13 +91,15 @@ const SEALS: [ReactNode, number][] = [
 /** Each agent's platform, by name, from the tokens list (the Shell's one query). A name with no token is not in it. */
 export const Platforms = createContext<ReadonlyMap<string, string | null>>(new Map());
 
-/** `platform`: the badge; leave it out to take the agent's platform from `Platforms`, null for no badge. */
-export function Face({ actor, size = 24, platform, off = false }: { actor: Actor; size?: number; platform?: string | null; off?: boolean }) {
+/** `platform`: the badge; leave it out to take the agent's platform from `Platforms`, null for no badge.
+ *  `mood`: an agent's other look, drawn over its face in an image of class "md" that a picture fades in and out. */
+export function Face({ actor, size = 24, platform, off = false, mood }: { actor: Actor; size?: number; platform?: string | null; off?: boolean; mood?: Mood }) {
   useFacesReady();
   const known = useContext(Platforms);
   const letter = actor.name.charAt(0).toUpperCase() || "?";
   if (actor.kind === "agent") {
     const uri = faceUri("agent", actor.name);
+    const alt = mood && uri ? faceUri("agent", actor.name, mood) : null;
     const [shape, tilt] = SEALS[hash(actor.name) % SEALS.length]!;
     const badge = platformIcon(platform === undefined ? known.get(actor.name) : platform);
     return (
@@ -106,6 +108,7 @@ export function Face({ actor, size = 24, platform, off = false }: { actor: Actor
           <svg viewBox="0 0 40 40">
             <g className="seal-s" transform={`rotate(${tilt} 20 20)`}>{shape}</g>
             {uri ? <image href={uri} x="7.5" y="8" width="25" height="25" /> : <text className="seal-t" x="20" y="24.5">{letter}</text>}
+            {alt && <image className="md" href={alt} x="7.5" y="8" width="25" height="25" />}
           </svg>
         </span>
         {badge && <span className="rb"><Icon name={badge} /></span>}
@@ -192,6 +195,14 @@ export function toast(text: string) {
     toasts = toasts.filter((t) => t.id !== id);
     emit();
   }, 4000);
+}
+
+/** Copies `text`, and says so in a toast. True when it copied. */
+export function copy(text: string, what: string): Promise<boolean> {
+  return navigator.clipboard.writeText(text).then(
+    () => (toast(`Copied the ${what}.`), true),
+    () => (toast("Could not copy: select the text and copy it."), false),
+  );
 }
 
 export function Toasts() {

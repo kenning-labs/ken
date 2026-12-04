@@ -38,7 +38,8 @@ All settings sit under `llm:` in `~/.ken/config.yaml`.
 
 `api_style: chat` is for a server with no `/v1/responses` endpoint. The Claude Code provider runs
 `claude -p` for each call, so answers take a few seconds longer. Use it on your own machine or your
-own household server, not for a public service. More options are in
+own household server, not for a public service. `daily_cap` (default 1000, 0 = no cap) is the most
+model calls a local day: over it, Ken works as with no model until midnight. More options are in
 [engine/config.example.yaml](../engine/config.example.yaml).
 
 ## The MCP tools

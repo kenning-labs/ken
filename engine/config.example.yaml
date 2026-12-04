@@ -21,6 +21,10 @@ llm:
   # overrides:                    # optional — pin one job to any model
   #   Dreamer: "gpt-5.6-sol"
   # api_style: "chat"             # tool calls over /v1/chat/completions, for a host with no /v1/responses (default: responses)
+  # daily_cap: 1000               # model calls a local day (default 1000; 0 = no cap). Over it, Ken works as with
+  #                               # no model until midnight: writes go through the gate unjudged, `tell` and Ask
+  #                               # say that today's limit is reached. A tool loop counts once; so does one
+  #                               # Decisions call. Counted per process: a restart starts the count again.
 
 # No API key? Already paying for Claude? Use your own Claude Code login instead: the engine
 # runs `claude -p` (headless Claude Code) on this machine. Install Claude Code, run `claude`
@@ -81,12 +85,14 @@ llm:
 #   rate_per_minute: 60      # HTTP requests a minute for each token but yours; more answer 429
 #                            # (you: no limit). One MCP tool call is one request; a session adds ~3.
 
-# A host's addresses for the web UI (Ken Cloud's gateway sets them). Leave both unset on your own
-# machine: Plug in then shows this page's address + /mcp, and the account menu holds Log out only.
+# A host's addresses for the web UI (Ken Cloud's gateway sets them). Leave them unset on your own
+# machine: Plug in and Next steps then show this page's address + /mcp, the account menu holds
+# Next steps and Log out only, and the UI shows no line on top.
 # Each must be an absolute http(s) URL; Ken ignores any other value, with a warning at start.
 # ui:
 #   mcp_url: "https://ken.example.com/mcp"        # the MCP address in Plug in's setup text
 #   account_url: "https://ken.example.com/account" # "Account and billing" in the account menu
+#   bar_url: "https://ken.example.com/api/bar"     # the line on top: the UI GETs {text, link, url} or {}
 
 # You. get_context never reports your own name as an unknown person.
 # user:

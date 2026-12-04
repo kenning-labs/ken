@@ -10,6 +10,7 @@ import { Analytics, bins } from "./pages/Analytics";
 import { Settings } from "./pages/Settings";
 import { Face, Toasts } from "./parts";
 import { Shell, nav } from "./Shell";
+import { prompt } from "./NextSteps";
 import { isoLocal } from "./time";
 
 vi.mock("./api", async (real) => ({
@@ -36,6 +37,7 @@ function show(page: ReactNode) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.setItem("ken-next-steps", "1");   // seen: the first-open overlay is its own test
   mtok.list.mockResolvedValue([
     { id: "writer", rights: ["read", "propose"], revoked: false, platform: "Paperclip", created_at: NOW - 5 * HOUR, revoked_at: null, tokens: [] },
     { id: "grok", rights: ["propose"], revoked: false, platform: "Grok", created_at: NOW - 5 * HOUR, revoked_at: null, tokens: [] },
@@ -128,7 +130,7 @@ describe("Settings", () => {
 });
 
 describe("Shell", () => {
-  it("lists each page with its icon, keeps Settings apart, and puts only Log out in the account menu", async () => {
+  it("lists each page with its icon, keeps Settings apart, and puts Next steps and Log out in the account menu", async () => {
     show(<Shell />);
     expect(await screen.findAllByText("1 open cards")).toHaveLength(2);   // read aloud, in the sidebar and the tab bar
     const side = within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
@@ -141,7 +143,7 @@ describe("Shell", () => {
     const tops = within(screen.getByRole("navigation", { name: "More" })).getAllByRole("link");
     expect(tops.map((a) => a.getAttribute("aria-label"))).toEqual(["Analytics", "Settings"]);
     fireEvent.keyDown(screen.getByRole("button", { name: /Your ledger/ }), { key: "Enter" });   // its visible text
-    expect((await screen.findAllByRole("menuitem")).map((i) => i.textContent)).toEqual(["Log out"]);
+    expect((await screen.findAllByRole("menuitem")).map((i) => i.textContent)).toEqual(["Next steps", "Log out"]);
     expect(screen.queryByRole("menuitemradio")).toBeNull();                      // the theme is in Settings only
   });
 
@@ -152,11 +154,43 @@ describe("Shell", () => {
       show(<Shell />);
       fireEvent.keyDown(screen.getByRole("button", { name: /Your ledger/ }), { key: "Enter" });
       const items = await screen.findAllByRole("menuitem");
-      expect(items.map((i) => i.textContent)).toEqual(["Account and billing", "Log out"]);
-      expect(items[0]!.tagName).toBe("A");
-      expect(items[0]!.getAttribute("href")).toBe("https://app.kenninglabs.com/account");
+      expect(items.map((i) => i.textContent)).toEqual(["Next steps", "Account and billing", "Log out"]);
+      expect(items[1]!.tagName).toBe("A");
+      expect(items[1]!.getAttribute("href")).toBe("https://app.kenninglabs.com/account");
     } finally {
       meta.remove();
+    }
+  });
+
+  it("shows the host's line on top only with its address and a text, in a slot drawn with the page", async () => {
+    const get = vi.fn<typeof fetch>(() => Promise.resolve(new Response("{}")));
+    vi.stubGlobal("fetch", get);
+    const meta = Object.assign(document.createElement("meta"), { name: "ken-bar-url", content: "https://app.kenninglabs.com/api/bar" });
+    try {
+      show(<Shell />);                                                       // self-hosted: no slot, no request
+      await screen.findAllByText("1 open cards");
+      expect(document.querySelector(".bar")).toBeNull();
+      expect(get).not.toHaveBeenCalled();
+      cleanup();
+
+      document.head.append(meta);
+      get.mockResolvedValueOnce(new Response(JSON.stringify(
+        { text: "6 days left in your free trial", link: "Pay", url: "https://app.kenninglabs.com/start?pay=1" })));
+      show(<Shell />);
+      expect(document.querySelector("main > .bar")).not.toBeNull();           // the slot, before the line arrives
+      const pay = await screen.findByRole("link", { name: "Pay" });
+      expect(pay.getAttribute("href")).toBe("https://app.kenninglabs.com/start?pay=1");
+      expect(document.querySelector(".bar")!.textContent).toBe("6 days left in your free trial · Pay");
+      expect(get).toHaveBeenCalledWith("https://app.kenninglabs.com/api/bar", { credentials: "same-origin", headers: { "x-ken-ui": "1" } });
+      cleanup();
+
+      show(<Shell />);                                                       // {}: the slot stays empty
+      await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+      await screen.findAllByText("1 open cards");
+      expect(document.querySelector(".bar")!.textContent).toBe("");
+    } finally {
+      meta.remove();
+      vi.unstubAllGlobals();
     }
   });
 
@@ -177,6 +211,101 @@ describe("Shell", () => {
     await waitFor(() => expect(go).toHaveBeenCalledWith("/login"));
     expect(out).toHaveBeenCalledTimes(2);
     go.mockRestore();
+  });
+
+  it("shows the next steps to a new person once; Skip and Esc close them, the menu opens them again", async () => {
+    localStorage.removeItem("ken-next-steps");
+    localStorage.setItem("ken-last-visit", String(NOW - HOUR));
+    show(<Shell />);                                                                       // an owner from before: not shown
+    await screen.findAllByText("1 open cards");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    cleanup();
+    localStorage.removeItem("ken-last-visit");
+    show(<Shell />);                                                                       // a new person
+    const steps = await screen.findByRole("dialog", { name: "Next steps" });
+    await waitFor(() => expect(document.activeElement).toBe(steps));                     // the overlay, not a button
+    expect(within(steps).getByRole("heading", { name: "Paste this into your agent" })).toBeTruthy();
+    fireEvent.keyDown(steps, { key: "ArrowRight" });
+    expect(within(steps).getByRole("heading", { name: "Then it sets up your ledger" })).toBeTruthy();
+    expect(within(steps).queryByRole("button", { name: "Copy prompt" })).toBeNull();     // the slide it left is hidden
+    fireEvent.click(within(steps).getByRole("button", { name: "Skip" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    cleanup();
+    show(<Shell />);                                                                       // the next open: not again
+    await screen.findAllByText("1 open cards");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(screen.getByRole("button", { name: /Your ledger/ }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Next steps" }));
+    const again = await screen.findByRole("dialog", { name: "Next steps" });
+    expect(within(again).getByRole("button", { name: "Copy prompt" })).toBeTruthy();       // from the first slide
+    fireEvent.keyDown(again, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("gives one prompt to copy; slides 2 to 4 only tell, with no action of their own", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    localStorage.removeItem("ken-next-steps");
+    localStorage.removeItem("ken-last-visit");
+    show(<><Shell /><Toasts /></>);
+    const steps = await screen.findByRole("dialog", { name: "Next steps" });
+    const text = prompt(`${location.origin}/mcp`, false);                                  // self-hosted: this engine, another agent
+    const shown = within(steps).getByRole("group", { name: "The prompt" });
+    expect([...shown.children].map((l) => l.textContent)).toEqual(text.split("\n"));      // every line, the commands as code
+    expect(shown.querySelectorAll("code")).toHaveLength(4);
+    fireEvent.click(within(steps).getByRole("button", { name: "Copy prompt" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(text));
+    expect(await screen.findByText("Copied the prompt.")).toBeTruthy();
+    expect(within(steps).getByRole("button", { name: "Copied" })).toBeTruthy();
+    const copied = within(steps).getByRole("button", { name: "Copied" });
+    copied.focus();
+    fireEvent.keyDown(copied, { key: "ArrowRight" });                                   // the slide that hides held the focus:
+    expect(document.activeElement).toBe(steps);                                         // it goes back to the overlay
+    fireEvent.keyDown(steps, { key: "ArrowLeft" });
+    const names = () => within(steps).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    const dots = ["1: Paste this into your agent", "2: Then it sets up your ledger", "3: You decide", "4: Your first day"];
+    expect(names()).toEqual(["Skip", "Copied", ...dots, "Next"]);                         // no Back on the first slide
+    for (const [title, next] of [["Then it sets up your ledger", "Next"], ["You decide", "Next"], ["Your first day", "Done"]]) {
+      fireEvent.click(within(steps).getByRole("button", { name: "Next" }));
+      expect(within(steps).getByRole("heading", { name: title })).toBeTruthy();
+      expect(names()).toEqual(["Skip", ...dots, "Back", next]);                           // navigation only
+    }
+    fireEvent.click(within(steps).getByRole("button", { name: "Back" }));
+    expect(within(steps).getByRole("heading", { name: "You decide" })).toBeTruthy();
+    fireEvent.keyDown(steps, { key: "ArrowRight" });
+    fireEvent.click(within(steps).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("the prompt signs in by OAuth on a host; self-hosted, the token stays in KEN_TOKEN, out of the chat", () => {
+    const cloud = prompt("https://api.example.com/mcp", true);
+    expect(cloud).toContain("claude mcp add --transport http ken https://api.example.com/mcp`");
+    expect(cloud).toContain("codex mcp add ken --url https://api.example.com/mcp");
+    expect(cloud).toContain("OAuth");
+    expect(cloud).not.toContain("KEN_TOKEN");
+    const own = prompt("http://127.0.0.1:8765/mcp", false);
+    expect(own).toContain("--header 'Authorization: Bearer ${KEN_TOKEN}'");
+    expect(own).toContain('bearer_token_env_var = "KEN_TOKEN"');
+    expect(own).toContain("Bearer ${env:KEN_TOKEN}");
+    expect(own).toContain('"Plug in an agent"');
+    expect(own).toContain("never ask me for the token");
+    for (const text of [cloud, own]) {
+      expect(text).not.toContain("<token>");
+      expect(text).toContain("call `hydrate`");
+      expect(text.split("\n").length).toBeLessThanOrEqual(10);
+    }
+  });
+
+  it("with reduced motion, shows the same four slides", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce"), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+    localStorage.removeItem("ken-next-steps");
+    localStorage.removeItem("ken-last-visit");
+    show(<Shell />);
+    const steps = await screen.findByRole("dialog", { name: "Next steps" });
+    expect([...steps.querySelectorAll("h3")].map((h) => h.textContent))
+      .toEqual(["Paste this into your agent", "Then it sets up your ledger", "You decide", "Your first day"]);
+    expect(steps.querySelectorAll(".nsm")).toHaveLength(3);                                // each picture, drawn still
+    vi.unstubAllGlobals();
   });
 
   it("badges an agent's face with its platform from one tokens query, and no name without a token", async () => {

@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+- A daily cap on model calls: `llm.daily_cap`, default 1000 a local day, 0 = no cap. A runaway guard for a
+  shared API key (Ken Cloud's free trials).
+  - Every model call counts once: a completion (a tool loop is one call), and each OpenAI Decisions or Jev
+    call. The count is in memory, per process: a restart starts it again.
+  - Over the cap, Ken works as with no model until midnight. A write goes through the gate with no judge
+    (as with no model). A `tell` report answers `no_model` and says that today's limit is reached. Ask answers
+    503: "Today's model limit is reached". The Dreamer skips the night (a `dream_error` audit row) and its
+    Inbox says so. Nothing crashes, and no write is lost.
+  - The call that reaches the cap logs one warning.
+- Web UI on a host: a line on top. The new config key `ui.bar_url` (Ken Cloud's gateway sets it) reaches the
+  page as a `<meta>` tag, like `ui.mcp_url`. The UI GETs it once on load, with the session cookie and
+  `X-Ken-UI: 1`. When the answer has `text`, the main area shows one quiet line on top: the text, then a link
+  (`link`, `url`). Ken Cloud uses it for the days left in the free trial. The line has a fixed slot from the
+  first draw, so the page does not move when it arrives. With no `ui.bar_url` (self-hosted), nothing changes
+  and the UI makes no request.
+- Web UI: Next steps, a carousel over the page on the first open in a browser. 720 px wide, with one fixed
+  size on every slide (a phone: full width, the pictures stacked, and a long prompt scrolls inside its box).
+  - Slide 1 gives a prompt to paste into an agent, with three steps on top: Copy (the only action in the
+    carousel, "Copy prompt", then "Copied"), paste as the first message (the apps as faces with names), sign
+    in when it asks. The prompt shows its sentences as text and its per-app lines as code; when it is taller
+    than its box, a footer says "Scrolls · N lines". The agent connects itself, reads the ledger with `world`,
+    and calls `hydrate` when the ledger is empty.
+  - On a host (`ui.mcp_url`, Ken Cloud) the prompt gives the OAuth address and the commands for Claude Code,
+    Codex and Cursor, and asks a chat app (Claude, ChatGPT) to tell the person how to add a custom connector.
+    Self-hosted, it connects one more agent to this engine's `/mcp`. The token comes from the environment
+    variable `KEN_TOKEN` (made in Agents, "Plug in an agent"): the prompt tells the agent never to ask for the
+    token in the chat and never to print it.
+  - Slides 2 to 4 only tell what happens next, each with a small picture of the faces: the agent reads the
+    mail, chats and docs it can reach and proposes people and projects (`hydrate`), which arrive in the empty
+    ledger as one card that waits for you, then land; you say yes to a card and the ledger changes; three
+    things for the first day around Ken. Ken's own face receives; the agents' faces change their look (they
+    read, they smile when a yes lands). The motion is CSS only, runs only on the slide that shows, plays two
+    times, then rests on its last frame. With reduced motion, the last frame shows, still.
+  - Next, Back, dots, arrow keys, Skip, Esc and a click outside; focus goes to the overlay (also when the
+    slide that held the focus hides). It shows only to a new person: a browser with a last visit
+    (`ken-last-visit`) skips it. It never comes back on its own: "seen" is kept in this browser (localStorage
+    `ken-next-steps`). "Next steps" in the account menu opens it again.
 - Search: `find` reads a full-text index (SQLite FTS5) over commitments, events, records and Ask turns.
   - A word finds its other forms ("budgets" finds "budget", "studies" finds "study") and the words it starts
     ("kitch" finds "kitchen"). It finds whole words and word starts only, not text inside a word: "book" no

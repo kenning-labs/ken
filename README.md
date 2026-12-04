@@ -81,28 +81,28 @@ with everything your business knows. Done with one? Unplug it. The ledger stays,
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src=".github/assets/ui-card.webp" alt="A card: Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed by the inbox agent (n8n): launch moved to 19 January. Buttons: Yes, update; No, keep it; Discuss in Ask." width="100%"><br>
+<img src=".github/assets/ui-card-2x.webp" alt="A card: Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed by the inbox agent (n8n): launch moved to 19 January. Buttons: Yes, update; No, keep it; Discuss in Ask." width="100%"><br>
 <b>Agents propose, you decide.</b> A write from an agent waits as a card, next to what the ledger
 holds now. The agent gets <code>pending</code> back and keeps working. Your yes or no is the
 change.
 </td>
 <td width="50%" valign="top">
-<img src=".github/assets/ui-agents.webp" alt="The Agents page: six agents, each with its platform and rights. coder on Claude Code reads all and proposes all; writer on Paperclip; inbox on n8n; reviewer on Codex reads only; scout on Grok is write-only; crm on any MCP or HTTP client proposes people only." width="100%"><br>
+<img src=".github/assets/ui-agents-2x.webp" alt="Three agent cards with their rights: coder on Claude Code reads all and proposes all; scout on Grok is write-only, no reads; crm on any MCP or HTTP client proposes people only, no reads." width="100%"><br>
 <b>One token per agent, with its own rights.</b> Read only, read and propose, write-only, or one
 kind of record. A bot that reads the web can hold a token that cannot read your ledger.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src=".github/assets/ui-ledger.webp" alt="The Ledger page on Commitments: four lanes. Overdue: send Priya the data processing agreement. Today: review Mira's booking screens, send Harbor Clinic the revised estimate, two done. This week: get the holiday menu photos from Jonas, ship the booking beta to TestFlight (owner: coder). Later: four more." width="100%"><br>
+<img src=".github/assets/ui-ledger-2x.webp" alt="Two lanes of commitments. Today: review Mira's booking screens, send Harbor Clinic the revised estimate at 15:00, renew the Figma team plan (done). This week: get the holiday menu photos from Jonas (you, Mon 7 Dec), ship the booking beta to TestFlight (owner: the coder agent, Wed 9 Dec)." width="100%"><br>
 <b>The ledger.</b> Commitments (who promised what, by when, a person or an agent), projects,
 people, decisions and rules, linked. Every change keeps who made it, the card it went through and
 its evidence.
 </td>
 <td width="50%" valign="top">
-<img src=".github/assets/ui-ask.webp" alt="Ask: the question 'What is still open on the Harbor Clinic app, and who owns each part?' Ken answers: four items are open, you own three and the coder agent owns the TestFlight beta, then lists the overdue agreement, the estimate due at 3pm, and the two cards that wait for a decision." width="100%"><br>
-<b>Ask.</b> Your own chat with the ledger. Ken answers from what it holds, and tells you what
-still waits for your yes.
+<img src=".github/assets/ui-ask-2x.webp" alt="Ask: the question 'What is still open on the Harbor Clinic app, and who owns each part?' Ken answers: four items are open, you own three and the coder agent owns the TestFlight beta, due Wednesday. Then it names the overdue agreement for Priya and the estimate due today at 3pm. Source: the harbor clinic app record." width="100%"><br>
+<b>Ask.</b> Your own chat with the ledger. Ken answers from what it holds and names the records
+it used.
 </td>
 </tr>
 </table>

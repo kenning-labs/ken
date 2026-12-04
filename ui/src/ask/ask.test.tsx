@@ -320,7 +320,9 @@ describe("a card thread", () => {
     const head = (await screen.findByText("Add nina?", { selector: ".cth .q" })).closest(".cth") as HTMLElement;
     const bar = within(head).getByRole("button", { name: "Add nina?" });
     expect(bar.getAttribute("aria-expanded")).toBe("false");
-    expect(within(head).getByRole("button", { name: "Yes, add" })).toBeTruthy();   // the answers stay in the line
+    const yes = within(head).getByRole("button", { name: "Yes, add" });   // the answers stay in the line
+    // a narrow phone shows the short word; the name and the title keep the card's own label
+    expect([yes.title, yes.querySelector(".lf")?.textContent, yes.querySelector(".ls")?.textContent]).toEqual(["Yes, add", "Yes, add", "Yes"]);
     expect(document.querySelector(".cthx")).toBeNull();
     fireEvent.click(bar);
     const whole = document.querySelector(".cthx") as HTMLElement;

@@ -106,8 +106,11 @@ export function CardHead({ t, now }: { t: ReturnType<typeof useThreadCard>; now:
   const done = said && saidText(card, said);
   const answers = (
     <>
-      <button type="button" className="btn sm" disabled={busy} onClick={() => answer(true)}>{card.show.yes}</button>
-      <button type="button" className="btn sm" disabled={busy} onClick={() => answer(false)}>{card.show.no}</button>
+      {/* a phone shows the short word, so the question keeps the line; the name is the card's own label */}
+      <button type="button" className="btn sm" disabled={busy} aria-label={card.show.yes} title={card.show.yes}
+        onClick={() => answer(true)}><span className="lf">{card.show.yes}</span><span className="ls">Yes</span></button>
+      <button type="button" className="btn sm" disabled={busy} aria-label={card.show.no} title={card.show.no}
+        onClick={() => answer(false)}><span className="lf">{card.show.no}</span><span className="ls">No</span></button>
     </>
   );
   const retry = (

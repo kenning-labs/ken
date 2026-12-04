@@ -252,6 +252,7 @@ button.pk:hover { text-decoration-color: var(--ink); }
 .cthb[aria-expanded="true"] > .si:last-child { transform: rotate(180deg); }
 .cta { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
 .cta .btn { min-width: 72px; }
+.cta .ls { display: none; }
 .cthx {   /* with .ctxm: the context's own headings and notes */
   position: absolute; left: 40px; right: 40px; top: calc(100% - 4px); max-height: min(60vh, 520px); overflow-y: auto;
   box-shadow: var(--shadow);
@@ -304,6 +305,13 @@ button.pk:hover { text-decoration-color: var(--ink); }
   .mkn > .mb > :first-child:is(.lead) { grid-column: 2; }
   .pcard { flex-direction: column; gap: 12px; }
   .dfx { grid-template-columns: 1fr; }
+}
+/* a narrow phone: the answers say "Yes" / "No" and the type icon goes, so the question keeps most of the line */
+@media (max-width: 480px) {
+  .cta .lf, .cthb > .si:first-child { display: none; }
+  .cta .ls { display: inline; }
+  .cta .btn { padding-inline: 12px; }
+  .cth { gap: 6px; padding-left: 12px; }
 }
 @media (max-width: 600px) {
   .tbl thead { display: none; }

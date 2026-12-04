@@ -11,6 +11,19 @@
     503: "Today's model limit is reached". The Dreamer skips the night (a `dream_error` audit row) and its
     Inbox says so. Nothing crashes, and no write is lost.
   - The call that reaches the cap logs one warning.
+- Web UI on a host: a line on top. The new config key `ui.bar_url` (Ken Cloud's gateway sets it) reaches the
+  page as a `<meta>` tag, like `ui.mcp_url`. The UI GETs it once on load, with the session cookie and
+  `X-Ken-UI: 1`. When the answer has `text`, the main area shows one quiet line on top: the text, then a link
+  (`link`, `url`). Ken Cloud uses it for the days left in the free trial. The line has a fixed slot from the
+  first draw, so the page does not move when it arrives. With no `ui.bar_url` (self-hosted), nothing changes
+  and the UI makes no request.
+- Web UI: Next steps, a short carousel over the page on the first open in a browser. Four slides, each with
+  a picture, one line and one action that goes there and closes it: connect your agent (the MCP address
+  with Copy: `ui.mcp_url` on a host such as Ken Cloud, else this engine's `/mcp`), tell Ken one thing (Ask),
+  answer what Ken asks (Needs you on Home), and see your ledger. Next, dots, arrow keys, Skip, Esc and a
+  click outside; focus stays inside while it is open. It shows only to a new person: a browser with a last
+  visit (`ken-last-visit`) skips it. It never comes back on its own: "seen" is kept in this browser
+  (localStorage `ken-next-steps`). "Next steps" in the account menu opens it again.
 - Search: `find` reads a full-text index (SQLite FTS5) over commitments, events, records and Ask turns.
   - A word finds its other forms ("budgets" finds "budget", "studies" finds "study") and the words it starts
     ("kitch" finds "kitchen"). It finds whole words and word starts only, not text inside a word: "book" no

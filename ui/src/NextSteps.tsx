@@ -53,15 +53,24 @@ const ken = (rows: ReactNode) => (
 );
 
 // the pictures, drawn still as their last frame: what reduced motion shows, and where the motion (app.css) rests
+// hydrate: the agent reads what it can reach (mail, chats, docs), then sends one batch; into an empty ledger
+// the batch is one card, and it lands when the person says yes
 const SETUP = (
   <span className="nsm m2">
-    <span className="who">{agent("writer", "Claude Code", 56, "read")}</span>
+    <span className="who">
+      {agent("writer", "Claude Code", 56, "read")}
+      <span className="src">{(["inbox", "chat", "asset"] as const).map((i, n) => (
+        <span key={i} style={{ "--n": n } as CSSProperties}><Icon name={i} /></span>
+      ))}</span>
+    </span>
     <span className="way"><i /></span>
     {ken(<span className="nsrw">
       <span className="none">Empty</span>
-      {row("person", "Mira, designer", " new")}
-      {row("commitment", "Send the deck by Friday", " new")}
-      {row("rule", "No calls before 10", " new")}
+      <span className="bt">
+        {row("person", "Mira, designer")}
+        {row("project", "Harbor launch")}
+        <span className="ok"><Icon name="check" /></span>
+      </span>
     </span>)}
   </span>
 );
@@ -177,7 +186,7 @@ export function NextSteps({ open, onOpenChange }: { open: boolean; onOpenChange:
         : "Connect another agent. It needs a token from Agents, Plug in an agent.",
       art: <Paste cloud={own !== undefined} text={text} />,
     },
-    { title: "Then it sets up your ledger", line: "It asks you a few questions, then proposes your people, commitments and rules.", art: SETUP },
+    { title: "Then it sets up your ledger", line: "It reads the mail, chats and docs it can reach, then proposes people and projects on a card.", art: SETUP },
     { title: "You decide", line: "A change to your ledger waits on Home, under Needs you. Your yes makes the change.", art: DECIDE },
     { title: "Your first day", art: DAY },
   ];

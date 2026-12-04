@@ -316,41 +316,51 @@ a.chip:hover { text-decoration: underline; }
 }
 .nsr .si { width: 14px; height: 14px; color: var(--muted); }
 
-/* 2: the agent thinks (eyes down), asks, then sends three proposals; they land in the empty ledger as
-   dashed rows that wait for you */
+/* 2: the agent reads what it can reach (its eyes down, the sources light in turn), then sends one batch. It
+   arrives in the empty ledger as one dashed card that waits for you; a check, then it lands as plain rows */
+.m2 .who { position: relative; }
+.m2 .src { position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
+.m2 .src .si { width: 14px; height: 14px; color: var(--faint); }
 .m2 .way { position: relative; flex: 0 1 160px; height: 56px; }
 .m2 .way::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1.5px dashed var(--faint); }
-.m2 .way i { position: absolute; top: calc(50% - 3px); left: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); opacity: 0; }
-.m2 .nsrw { position: relative; display: flex; flex-direction: column; gap: 6px; padding-top: 6px; }
-.m2 .none { position: absolute; top: 12px; left: 4px; color: var(--muted); font-size: 13px; opacity: 0; }
-.nsr.new { height: 28px; padding: 0 10px; border: 1px dashed var(--accent); border-radius: var(--r-pill); color: var(--accent-deep); }
-.nsr.new .si { color: var(--accent-deep); }
+.m2 .way i { position: absolute; top: calc(50% - 3px); left: calc(100% - 6px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); opacity: 0; }
+.m2 .nsrw { position: relative; padding-top: 6px; }
+.m2 .none { position: absolute; top: 14px; left: 4px; color: var(--muted); font-size: 13px; opacity: 0; }
+.m2 .bt { position: relative; display: flex; flex-direction: column; border: 1px dashed transparent; border-radius: var(--r-md); }
+.m2 .bt .ok { position: absolute; top: calc(50% - 10px); right: 8px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: var(--on-accent); opacity: 0; }
+.m2 .bt .ok .si { width: 12px; height: 12px; color: inherit; }
 .nss:not(.off) .m2 .who .md { animation: ns2-think var(--t) ease-in-out 2 forwards; }
-.nss:not(.off) .m2 .who { animation: ns2-send var(--t) ease-in-out 2 forwards; }
+.nss:not(.off) .m2 .src > span { animation: ns2-src var(--t) ease-in-out 2 forwards; animation-delay: calc(var(--n) * 0.4s); }
+.nss:not(.off) .m2 .who .fc { animation: ns2-send var(--t) ease-in-out 2 forwards; }
 .nss:not(.off) .m2 .way i { animation: ns2-dot var(--t) linear 2 forwards; }
 .nss:not(.off) .m2 .none { animation: ns2-none var(--t) ease 2 forwards; }
-.nss:not(.off) .m2 .new:nth-child(2) { animation: ns2-r1 var(--t) ease-out 2 forwards; }
-.nss:not(.off) .m2 .new:nth-child(3) { animation: ns2-r2 var(--t) ease-out 2 forwards; }
-.nss:not(.off) .m2 .new:nth-child(4) { animation: ns2-r3 var(--t) ease-out 2 forwards; }
+.nss:not(.off) .m2 .bt { animation: ns2-card var(--t) ease-out 2 forwards; }
+.nss:not(.off) .m2 .bt .nsr { animation: ns2-row var(--t) ease-out 2 forwards; }
+.nss:not(.off) .m2 .bt .nsr .si { animation: ns2-icon var(--t) ease-out 2 forwards; }
+.nss:not(.off) .m2 .bt .ok { animation: ns2-ok var(--t) ease-out 2 forwards; }
 .nss:not(.off) .m2 .kn { animation: ns2-take var(--t) ease-out 2 forwards; }
-@keyframes ns2-think { 0%, 4% { opacity: 0; } 9%, 24% { opacity: 1; } 29%, 100% { opacity: 0; } }
-@keyframes ns2-send {
-  0%, 28% { transform: none; } 31% { transform: translateX(4px) rotate(5deg); } 35%, 40% { transform: none; }
-  43% { transform: translateX(4px) rotate(5deg); } 47%, 52% { transform: none; } 55% { transform: translateX(4px) rotate(5deg); }
-  59%, 100% { transform: none; }
-}
+@keyframes ns2-think { 0%, 4% { opacity: 0; } 9%, 28% { opacity: 1; } 33%, 100% { opacity: 0; } }
+@keyframes ns2-src { 0%, 6% { color: var(--faint); } 10%, 14% { color: var(--accent); } 20%, 100% { color: var(--faint); } }
+@keyframes ns2-send { 0%, 30% { transform: none; } 33% { transform: translateX(4px) rotate(5deg); } 38%, 100% { transform: none; } }
 @keyframes ns2-dot {
-  0%, 29% { left: 0; opacity: 0; } 30% { left: 0; opacity: 1; } 35% { left: calc(100% - 6px); opacity: 1; } 36%, 41% { left: 0; opacity: 0; }
-  42% { left: 0; opacity: 1; } 47% { left: calc(100% - 6px); opacity: 1; } 48%, 53% { left: 0; opacity: 0; }
-  54% { left: 0; opacity: 1; } 59% { left: calc(100% - 6px); opacity: 1; } 60%, 100% { left: calc(100% - 6px); opacity: 0; }
+  0%, 31% { left: 0; opacity: 0; } 32% { left: 0; opacity: 1; } 39% { left: calc(100% - 6px); opacity: 1; }
+  40%, 100% { left: calc(100% - 6px); opacity: 0; }
 }
-@keyframes ns2-none { 0%, 26% { opacity: 1; } 32%, 100% { opacity: 0; } }
-@keyframes ns2-r1 { 0%, 35% { opacity: 0; transform: translateY(-4px); } 40%, 100% { opacity: 1; transform: none; } }
-@keyframes ns2-r2 { 0%, 47% { opacity: 0; transform: translateY(-4px); } 52%, 100% { opacity: 1; transform: none; } }
-@keyframes ns2-r3 { 0%, 59% { opacity: 0; transform: translateY(-4px); } 64%, 100% { opacity: 1; transform: none; } }
+@keyframes ns2-none { 0%, 34% { opacity: 1; } 39%, 100% { opacity: 0; } }
+@keyframes ns2-card {
+  0%, 39% { opacity: 0; transform: translateY(-4px); border-color: var(--accent); }
+  45%, 68% { opacity: 1; transform: none; border-color: var(--accent); }
+  76%, 100% { opacity: 1; transform: none; border-color: transparent; }
+}
+@keyframes ns2-row {
+  0%, 68% { color: var(--accent-deep); border-bottom-color: transparent; }
+  76%, 100% { color: var(--ink); border-bottom-color: var(--line); }
+}
+@keyframes ns2-icon { 0%, 68% { color: var(--accent-deep); } 76%, 100% { color: var(--muted); } }
+@keyframes ns2-ok { 0%, 58% { opacity: 0; transform: scale(0.6); } 62%, 68% { opacity: 1; transform: none; } 74%, 100% { opacity: 0; transform: none; } }
 @keyframes ns2-take {
-  0%, 35% { transform: none; } 38% { transform: scale(1.05); } 42%, 47% { transform: none; } 50% { transform: scale(1.05); }
-  54%, 59% { transform: none; } 62% { transform: scale(1.05); } 66%, 100% { transform: none; }
+  0%, 40% { transform: none; } 43% { transform: scale(1.05); } 47%, 70% { transform: none; } 73% { transform: scale(1.05); }
+  77%, 100% { transform: none; }
 }
 
 /* 3: a card waits; Yes is pressed, the agent smiles, the ledger row takes the new value. The card is drawn
@@ -429,7 +439,7 @@ a.chip:hover { text-decoration: underline; }
   .nsst li { flex-direction: row; align-items: center; justify-content: space-between; }
   .nsst li:nth-child(2) { flex-direction: column; align-items: flex-start; }
   .m2, .m3, .m4 { flex-direction: column; align-items: center; gap: 8px; }
-  .m2 .way { flex: none; width: 40px; height: 12px; margin: 14px 0; transform: rotate(90deg); }
+  .m2 .way { flex: none; width: 40px; height: 12px; margin: 36px 0 16px; transform: rotate(90deg); }
   .m3 .arr { transform: rotate(90deg); }
   .nss:not(.off) .m3 .arr { animation: none; }
   .rcv { flex-direction: column; gap: 8px; width: 100%; }

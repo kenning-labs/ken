@@ -29,8 +29,9 @@
     Self-hosted, it connects one more agent to this engine's `/mcp`. The token comes from the environment
     variable `KEN_TOKEN` (made in Agents, "Plug in an agent"): the prompt tells the agent never to ask for the
     token in the chat and never to print it.
-  - Slides 2 to 4 only tell what happens next, each with a small picture of the faces: the agent sets up an
-    empty ledger (its rows arrive as "waits for you"); you say yes to a card and the ledger changes; three
+  - Slides 2 to 4 only tell what happens next, each with a small picture of the faces: the agent reads the
+    mail, chats and docs it can reach and proposes people and projects (`hydrate`), which arrive in the empty
+    ledger as one card that waits for you, then land; you say yes to a card and the ledger changes; three
     things for the first day around Ken. Ken's own face receives; the agents' faces change their look (they
     read, they smile when a yes lands). The motion is CSS only, runs only on the slide that shows, plays two
     times, then rests on its last frame. With reduced motion, the last frame shows, still.

@@ -4,12 +4,15 @@
 // then less often, and not while the tab is hidden.
 //   /ask              the thread "chat"
 //   /ask?thread=<key> another thread
-//   /ask?card=<id>    a thread about one card, the card pinned on top (Home's "Discuss in Ask")
+//   /ask?card=<id>    a thread about one card, the card pinned on top (Home's "Discuss in Ask"); read-only
+//                     once the card is closed
 //   /ask?about=<key>  a new thread, the box filled with a question about that record; nothing is sent
 //   /ask + state.ask  the box filled with a question from Home's all clear (never from the URL); nothing is sent
+// "Chats" by the title lists the threads (GET /threads): the main chat first, then the newest.
+import * as Popover from "@radix-ui/react-popover";
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useLocation, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { Unauthorized } from "../api";
 import { CardHead, useThreadCard } from "../ask/CardHead";
 import { HttpError, POLL, type Turn, turns } from "../ask/client";
@@ -21,7 +24,8 @@ import { TurnView } from "../ask/Turn";
 import "../ask/ask.css";
 import { Context } from "../home/NeedsYou";
 import { KEN } from "../home/model";
-import { Boundary, Face, KenCharacter, Peek, State, toast } from "../parts";
+import { Boundary, Face, Icon, KenCharacter, Peek, State, toast } from "../parts";
+import { ago, parseLocal } from "../time";
 
 const HINT = "Ken answers from your ledger: commitments, people, decisions, rules.";
 const key = (thread: string) => ["turns", thread];
@@ -64,7 +68,7 @@ export function Ask() {
   const [stopping, setStopping] = useState(false);
   const working = items.find((t) => t.status === "working");
   // the list must be in first: a send before it would be overwritten by it, then refused (409)
-  const busy = !!pending || !!working || loading;
+  const busy = !!pending || !!working || loading || tc.ended;
   const first = !card && !loading && !items.length && !pending;
 
   const send = useCallback((text: string): Promise<boolean> => {
@@ -80,7 +84,11 @@ export function Ask() {
       },
       (e: unknown) => {
         // another tab works in this thread: read it, so its turn shows
-        if (e instanceof HttpError && e.status === 409) void qc.invalidateQueries({ queryKey: key(th) });
+        // (a card thread: or its card closed, so read the cards too, and the thread turns read-only)
+        if (e instanceof HttpError && e.status === 409) {
+          void qc.invalidateQueries({ queryKey: key(th) });
+          if (card) void qc.invalidateQueries({ queryKey: ["pending"] });
+        }
         toast(`Not sent: ${failed(e)}`);
         return false;
       },
@@ -195,14 +203,14 @@ export function Ask() {
   return (
     <PeekCtx.Provider value={peek}>
       <div className={first ? "askp first" : "askp"}>
-        <h1>Ask</h1>
+        <div className="ph"><h1>Ask</h1><span className="sp" /><Chats current={thread} now={now} /></div>
         {first && (
           <div className="aemp">
             <KenCharacter />
             <p className="hint">{HINT}</p>
           </div>
         )}
-        {!first && card && <CardHead t={tc} now={now} />}
+        {!first && card && <CardHead key={card} t={tc} now={now} />}
         {!first && (
           <div className="thread" ref={body}>
             {tc.card && (
@@ -230,8 +238,9 @@ export function Ask() {
         )}
         {!first && <div className="aend" ref={end} />}
         {/* one place in the tree in both layouts, so the box keeps your words when the thread starts */}
-        <Composer prefill={prefill} onSend={send} onStop={stop} working={!!working} canSend={!busy}
-          canStop={!!working && !stopping} placeholder={card ? "Ask about this card" : "Ask about your ledger"} />
+        {tc.ended ? <div className="dock"><p className="cro">This card is closed. The chat is read-only.</p></div>
+          : <Composer prefill={prefill} onSend={send} onStop={stop} working={!!working} canSend={!busy}
+            canStop={!!working && !stopping} placeholder={card ? "Ask about this card" : "Ask about your ledger"} />}
         {first && <Hints busy={busy} onSend={send} />}
       </div>
       <Peek open={!!top} onOpenChange={(o) => !o && setStack([])} title={title}
@@ -255,5 +264,47 @@ function Hints({ busy, onSend }: { busy: boolean; onSend: (text: string) => Prom
         <button key={q} type="button" className="btn sm" disabled={busy} onClick={() => void onSend(q)}><span>{q}</span></button>
       ))}
     </div>
+  );
+}
+
+/** The list of chats, behind a quiet link: the main chat first, then the newest threads. A closed card's
+ * thread is muted. It reads the list each time it opens. */
+function Chats({ current, now }: { current: string; now: number }) {
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button type="button" className="lnk achats"><Icon name="chat" />Chats</button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content className="pop chs" side="bottom" align="end" sideOffset={6} collisionPadding={16} aria-label="Chats">
+          <ChatList current={current} now={now} />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+function ChatList({ current, now }: { current: string; now: number }) {
+  const q = useQuery({ queryKey: ["threads"], queryFn: turns.threads });
+  if (q.isPending) return <State>Loading the chats…</State>;
+  if (q.isError) return <State retry={() => void q.refetch()}>Could not load the chats.</State>;
+  const main = q.data.find((t) => t.thread === "chat");
+  const list = [{ thread: "chat", title: "Main chat", at: main?.at ?? null, card_id: null, open: null },
+    ...q.data.filter((t) => t.thread !== "chat")];
+  return (
+    <ul className="chl">
+      {list.map((t) => (
+        <li key={t.thread}>
+          <Popover.Close asChild>
+            <Link to={t.thread === "chat" ? "/ask" : t.card_id ? `/ask?card=${encodeURIComponent(t.card_id)}` : `/ask?thread=${encodeURIComponent(t.thread)}`}
+              className={t.open === false ? "dim" : undefined} aria-current={t.thread === current ? "page" : undefined}>
+              {t.card_id && <small>Card</small>}
+              <span>{t.title}</span>
+              {t.at && <time>{ago(parseLocal(t.at), now)}</time>}
+            </Link>
+          </Popover.Close>
+        </li>
+      ))}
+    </ul>
   );
 }

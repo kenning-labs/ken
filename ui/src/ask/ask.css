@@ -9,7 +9,18 @@
 /* the shell's column, widened to 760 px of content, and tall enough to dock the box at the window's foot */
 .page:has(> .askp) { max-width: 840px; display: flex; flex-direction: column; padding-bottom: 0; }
 .askp { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-.askp > h1 { margin: 0 0 24px; }
+/* the list of chats: a quiet link by the title; the main chat first, then the newest */
+.ph .achats { color: var(--muted); }
+.chs { width: 320px; padding: 6px; gap: 0; max-height: min(70vh, 480px); overflow-y: auto; }
+.chl { list-style: none; margin: 0; padding: 0; }
+.chl a {
+  display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 10px; border-radius: var(--r-sm);
+  color: var(--ink); font-size: 13px; line-height: 18px; text-decoration: none;
+}
+.chl a:hover, .chl a[aria-current="page"] { background: var(--soft); }
+.chl a > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chl small, .chl time { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chl a.dim { color: var(--muted); }
 /* an empty thread: Ken's character, one line, the box and the questions, in the middle of the page */
 .aemp { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 12px; padding-bottom: 24px; text-align: center; }
 .aemp .hint { margin: 0; font-size: 14px; line-height: 20px; color: var(--muted); }
@@ -228,22 +239,33 @@ button.pk:hover { text-decoration-color: var(--ink); }
 .sendb .si { width: 16px; height: 16px; stroke-width: 2; }
 .sendb .sq { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
 
-/* the card thread: the card stays pinned on top while you talk about it */
+/* the card thread: one line stays pinned on top while you talk about it, the question and its answers. The
+   question opens the whole card over the thread (absolute: nothing below moves); a second tap closes it. */
 .cthw { position: sticky; top: 0; z-index: 6; margin: -12px -40px 8px; padding: 12px 40px; background: var(--paper); }
-.cth { padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; box-shadow: var(--shadow-sm); }
-.cth .q { margin: 0; font: 600 16px/22px var(--font); overflow-wrap: anywhere; }
-.cnp { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 2px 0 0; font-size: 13px; line-height: 18px; color: var(--muted); }
-.cnp .si { width: 14px; height: 14px; }
-.cnp b { font-weight: 500; color: var(--ink); padding: 1px 8px; border-radius: 6px; background: var(--soft); overflow-wrap: anywhere; }
-.cnp b.pn { padding: 0 7px; background: none; border: 1px dashed var(--accent); color: var(--accent-deep); }
-.cta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 36px; margin-top: 4px; }
+.cth { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 6px 8px 6px 14px; box-shadow: var(--shadow-sm); }
+.cthb {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; align-self: stretch; padding: 0; border: 0;
+  background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+}
+.cthb .si { flex: none; width: 14px; height: 14px; color: var(--muted); }
+.cthb .q { min-width: 0; font: 600 14px/20px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cthb[aria-expanded="true"] > .si:last-child { transform: rotate(180deg); }
+.cta { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
 .cta .btn { min-width: 72px; }
-.cta .bkn, .cthm .bkn { margin-left: auto; }
+.cthx {   /* with .ctxm: the context's own headings and notes */
+  position: absolute; left: 40px; right: 40px; top: calc(100% - 4px); max-height: min(60vh, 520px); overflow-y: auto;
+  box-shadow: var(--shadow);
+}
+.cthx .q { margin: 0; font: 600 16px/22px var(--font); overflow-wrap: anywhere; }
+/* a closed card's thread: the old turns, and this line where the box was */
+.cro {
+  position: absolute; left: 0; right: 0; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); margin: 0;
+  text-align: center; font-size: 13px; line-height: 18px; color: var(--muted);
+}
 .cdone { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; line-height: 18px; color: var(--ok-ink); font-weight: 500; }
 .cdone.el { color: var(--muted); }
 .cdone .si, .cerr .si { width: 14px; height: 14px; }
 .cerr { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; line-height: 18px; color: var(--alarm); font-weight: 500; }
-.cthm { display: none; }
 .ctxm { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
 .ctxm h3 { margin: 0; font: 600 12px/16px var(--font); color: var(--muted); }
 .ctxm .note { margin: 0; font-size: 14px; line-height: 20px; }
@@ -257,10 +279,10 @@ button.pk:hover { text-decoration-color: var(--ink); }
 }
 @media (max-width: 860px), (pointer: coarse) {
   .tb { width: 40px; height: 40px; }
-  .cta { min-height: 44px; }
 }
 @media (max-width: 720px) {
   .cthw { top: var(--topbar); margin-inline: -16px; padding-inline: 16px; }   /* pinned under the top bar */
+  .cthx { left: 16px; right: 16px; }
   .dock::before { left: -16px; right: -16px; }
   /* the box sits above the tab bar */
   .page:has(> .askp) { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
@@ -270,25 +292,11 @@ button.pk:hover { text-decoration-color: var(--ink); }
   .cbox { bottom: 12px; }
   body:has(.askp):not(:has(.peek)) .toasts { bottom: calc(var(--cbh, 54px) + 85px + env(safe-area-inset-bottom, 0px)); }
 }
-/* a phone: the card pins as one 56 px line; the Ken mark moves into the lead line, so the element gets the
-   full width; a table row stacks */
+/* a phone: the Ken mark moves into the lead line, so the element gets the full width; a table row stacks */
 @media (max-width: 600px) {
   .mu { max-width: 92%; }
-  .cth { display: none; }
   .cthw { padding-block: 8px; margin-top: -8px; }
-  .cthm {
-    display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 8px 0 14px; background: var(--card);
-    border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-sm);
-  }
-  .cthb {
-    flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 100%; padding: 0; border: 0;
-    background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
-  }
-  .cthb .tyl { flex: none; }
-  .cthb b { min-width: 0; font: 600 14px/20px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .cthb b.ok { color: var(--ok-ink); font-weight: 500; }
-  .cthb > .si { flex: none; width: 14px; height: 14px; color: var(--ok-ink); }
-  .cthm .bkn { flex: none; }
+  .cta .btn { min-width: 0; }
   .mkn { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px 8px; align-items: start; }
   .mkn > .fc { --s: 24px !important; }
   .mkn > .mb { display: contents; }

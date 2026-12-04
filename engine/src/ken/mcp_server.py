@@ -2256,6 +2256,13 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         thread = request.query_params.get("thread") or "chat"
         return JSONResponse({"thread": thread, "turns": await ask.turns(thread)})
 
+    @srv.custom_route("/threads", methods=["GET"])
+    async def turns_threads(request: Request) -> JSONResponse:
+        """-> {threads: [{thread, title, at, card_id, open}]}: the newest 30 threads, newest first."""
+        if no := await not_ask(request):
+            return no
+        return JSONResponse({"threads": await ask.threads()})
+
     @srv.custom_route("/turns/{turn_id}", methods=["GET"])
     async def turns_one(request: Request) -> JSONResponse:
         if no := await not_ask(request):

@@ -279,7 +279,9 @@ flowchart LR
   too; `said` keeps the tool's own words for the model's next turn.
 - **Threads.** `thread` is `chat` or a key the client picks. A card thread (`card_id`) has the key
   `card:<card_id>`; the open card goes to the model as a delimited data block in the first user
-  message, never in the system prompt. The owner answers it with the card's own Yes and No. `GET /turns?thread=<key>` reads one thread, oldest first.
+  message, never in the system prompt. The owner answers it with the card's own Yes and No. Once the card
+  is answered or replaced, its thread is read-only: a new turn gets 409. `GET /turns?thread=<key>` reads one
+  thread, oldest first; `GET /threads` lists the newest 30 (key, first question, last time, card open).
 - **Thumbs.** `POST /turns/{id}/thumb` `{thumb: up | down | null}`: one per turn, kept with `jev`.
   The rows with a thumb are Jev's eval set. When the owner forgets a record, the turns that
   showed it or say its whole name are blanked (`[forgotten]`, no data, no sources); the row stays.

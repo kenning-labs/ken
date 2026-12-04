@@ -14,7 +14,7 @@ ROUTES = [("GET", "/tokens", None), ("POST", "/tokens", {"name": "coder", "right
           ("PATCH", "/tokens/coder", {"rights": ["read"]}), ("DELETE", "/tokens/coder", None),
           ("POST", "/secret-check", {"text": "hello"}),
           ("POST", "/turns", {"text": "what is open?"}), ("GET", "/turns", None), ("GET", "/turns/t1", None),
-          ("POST", "/turns/t1/stop", None), ("POST", "/turns/t1/thumb", {"thumb": "up"})]
+          ("POST", "/turns/t1/stop", None), ("POST", "/turns/t1/thumb", {"thumb": "up"}), ("GET", "/threads", None)]
 KEY = "sk-" + "Ab3" * 12          # fictional: the shape of an API key
 
 
@@ -193,8 +193,8 @@ async def test_with_no_token_anywhere_no_caller_is_the_owner_of_these_routes(tmp
                          content=json.dumps({"name": "evil", "rights": ["read", "as-owner"]}))
         assert r.status_code == 403 and "ken token add" in r.json()["error"]
         for method, path, body in ROUTES:
-            if path.startswith("/turns"):     # Ask is open here, as /mcp is, but a simple post is not JSON
-                want = 200 if method == "GET" and path == "/turns" else 404 if method == "GET" else 415
+            if path.startswith(("/turns", "/threads")):   # Ask is open here, as /mcp is, but a simple post is not JSON
+                want = 200 if method == "GET" and path in ("/turns", "/threads") else 404 if method == "GET" else 415
                 assert (await _send(c, method, path, body, {"content-type": "text/plain"})).status_code == want, path
                 continue
             assert (await _send(c, method, path, body, {})).status_code == 403, path

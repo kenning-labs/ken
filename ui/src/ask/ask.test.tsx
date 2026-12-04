@@ -14,7 +14,7 @@ import { hints } from "./hints";
 
 vi.mock("./client", async (real) => ({
   ...(await real<typeof import("./client")>()),
-  turns: { start: vi.fn(), get: vi.fn(), stop: vi.fn(), thumb: vi.fn(), thread: vi.fn() },
+  turns: { start: vi.fn(), get: vi.fn(), stop: vi.fn(), thumb: vi.fn(), thread: vi.fn(), threads: vi.fn() },
 }));
 vi.mock("../api", async (real) => ({
   ...(await real<typeof import("../api")>()),
@@ -68,6 +68,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   Object.assign(POLL, { first: 5, max: 20, grow: 1.5 });
   T.thread.mockResolvedValue([]);
+  T.threads.mockResolvedValue([]);
   A.pending.mockResolvedValue([]);
   A.tasks.mockResolvedValue({ tasks: [], open_questions: 0 });
   CT.mockImplementation(async (name: string) => (name === "reads" ? { since: "2026-11-03T00:00", agents: [] } : {}) as never);
@@ -308,6 +309,38 @@ describe("a card thread", () => {
     expect(T.start).not.toHaveBeenCalled();
     expect(await within(head).findByText(/^Added nina · \d\d:\d\d$/)).toBeTruthy();
     expect(within(head).getByRole("link", { name: "Back to Needs you (1)" }).getAttribute("href")).toBe("/");
+    expect(screen.getByText("This card is closed. The chat is read-only.")).toBeTruthy();   // the box is gone
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("pins one line, collapsed; the question opens the whole card over the thread and closes it again", async () => {
+    A.pending.mockResolvedValue([{ ...card, note: "Met at the print fair" }]);
+    A.whoIs.mockResolvedValue({ known: false, name: "nina" });
+    renderAsk("/ask?card=c1");
+    const head = (await screen.findByText("Add nina?", { selector: ".cth .q" })).closest(".cth") as HTMLElement;
+    const bar = within(head).getByRole("button", { name: "Add nina?" });
+    expect(bar.getAttribute("aria-expanded")).toBe("false");
+    const yes = within(head).getByRole("button", { name: "Yes, add" });   // the answers stay in the line
+    // a narrow phone shows the short word; the name and the title keep the card's own label
+    expect([yes.title, yes.querySelector(".lf")?.textContent, yes.querySelector(".ls")?.textContent]).toEqual(["Yes, add", "Yes, add", "Yes"]);
+    expect(document.querySelector(".cthx")).toBeNull();
+    fireEvent.click(bar);
+    const whole = document.querySelector(".cthx") as HTMLElement;
+    expect(bar.getAttribute("aria-expanded")).toBe("true");
+    expect(within(whole).getByText("Did not add nina.", { exact: false })).toBeTruthy();
+    expect(within(whole).getByText("Asked by")).toBeTruthy();
+    fireEvent.click(bar);
+    expect(document.querySelector(".cthx")).toBeNull();
+  });
+
+  it("shows a closed card's thread read-only: the old turns, no box", async () => {
+    A.pending.mockResolvedValue([]);
+    T.thread.mockResolvedValue([turn({ thread: "card:c9", card_id: "c9", text: "who is she?", lead: "A designer." })]);
+    renderAsk("/ask?card=c9");
+    expect(await screen.findByText("This card is closed. The chat is read-only.")).toBeTruthy();
+    expect(screen.getByText("who is she?")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(T.start).not.toHaveBeenCalled();
   });
 
   it("keeps the card open when Ken asks again, and reads the cards again", async () => {
@@ -363,6 +396,24 @@ describe("a card thread", () => {
     fireEvent.keyDown(box(), { key: "Enter" });
     expect(T.start).toHaveBeenCalledWith("who is she?", "card:c1", "c1");
     expect(A.decide).not.toHaveBeenCalled();
+  });
+});
+
+describe("the list of chats", () => {
+  it("lists the main chat first, then the newest; a closed card's thread is muted", async () => {
+    T.threads.mockResolvedValue([
+      { thread: "card:c1", title: "is this right?", at: "2026-12-03T10:00", card_id: "c1", open: false },
+      { thread: "venue", title: "about the venue", at: "2026-12-03T09:00", card_id: null, open: null },
+      { thread: "chat", title: "what is open?", at: "2026-12-02T09:00", card_id: null, open: null },
+    ]);
+    T.thread.mockResolvedValue([turn({ thread: "venue" })]);
+    renderAsk("/ask?thread=venue");
+    expect(T.threads).not.toHaveBeenCalled();   // read only when it opens
+    fireEvent.click(screen.getByRole("button", { name: "Chats" }));
+    const links = await screen.findAllByRole("link", { name: /chat|right|venue/ });
+    expect(links.map((a) => [a.getAttribute("href"), a.className, a.getAttribute("aria-current")])).toEqual([
+      ["/ask", "", null], ["/ask?card=c1", "dim", null], ["/ask?thread=venue", "", "page"]]);
+    expect(links[0]!.textContent).toMatch(/^Main chat/);
   });
 });
 

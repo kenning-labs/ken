@@ -1589,7 +1589,7 @@ ROUTE_REQUIRES = {"POST /": "propose:any", "GET /today": "read:tasks", "GET /pen
 OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "PATCH /tokens/{name}", "DELETE /tokens/{name}",
                           "POST /secret-check",
                           "POST /turns", "GET /turns", "GET /turns/{turn_id}", "POST /turns/{turn_id}/stop",
-                          "POST /turns/{turn_id}/thumb"})
+                          "POST /turns/{turn_id}/thumb", "GET /threads"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
 _AS_OF = (" `as_of` (a token that may decide): a local ISO date or datetime (a date alone: the end of that day); "
           "the answer as the ledger stood then, with times relative to then. A forgotten record never comes back. "
@@ -2255,6 +2255,13 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
             return no
         thread = request.query_params.get("thread") or "chat"
         return JSONResponse({"thread": thread, "turns": await ask.turns(thread)})
+
+    @srv.custom_route("/threads", methods=["GET"])
+    async def turns_threads(request: Request) -> JSONResponse:
+        """-> {threads: [{thread, title, at, card_id, open}]}: the newest 30 threads, newest first."""
+        if no := await not_ask(request):
+            return no
+        return JSONResponse({"threads": await ask.threads()})
 
     @srv.custom_route("/turns/{turn_id}", methods=["GET"])
     async def turns_one(request: Request) -> JSONResponse:

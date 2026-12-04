@@ -57,6 +57,15 @@ export interface Turn {
   done_at: string | null;
 }
 
+/** One thread in the list of chats (GET /threads): a card thread carries its card and whether it is open. */
+export interface Thread {
+  thread: string;
+  title: string; // the first question, cut short
+  at: string | null; // the last turn
+  card_id: string | null;
+  open: boolean | null;
+}
+
 /** The engine said no: its status (409: a turn works in this thread) and its words. */
 export class HttpError extends Error {
   constructor(readonly status: number, message: string) {
@@ -89,6 +98,7 @@ export const turns = {
   thumb: (id: string, thumb: "up" | "down" | null) => call<Turn>(`${one(id)}/thumb`, { thumb }),
   thread: (thread: string) =>
     call<{ turns: Turn[] }>(`/turns?thread=${encodeURIComponent(thread)}`).then((r) => r.turns),
+  threads: () => call<{ threads: Thread[] }>("/threads").then((r) => r.threads),
 };
 
 /** How often a working turn is read: soon at first, then less often, up to `max` ms. */

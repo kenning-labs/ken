@@ -27,6 +27,7 @@ from typing import NamedTuple
 from . import config, db, filters, principals
 from .contracts import NOUN
 from .decisions import build_decisions
+from .llm import capped
 from .tools.base import Tool
 from .util import new_id, now_ms
 
@@ -542,6 +543,8 @@ async def start(srv, text, thread="", card_id="") -> tuple[int, dict]:
         return 409, {"error": "Ken is still answering in this thread: wait for it, or stop it"}
     if len(working) >= MAX_RUNNING:
         return 429, {"error": f"Ken is answering {MAX_RUNNING} questions already. Wait for one to end, then ask again."}
+    if capped():
+        return 503, {"error": "Today's model limit is reached, so Ken cannot answer until tomorrow."}
     turn_id = new_id()
     _RUNNING[turn_id] = (thread, None)            # holds the thread from here, before any await
     try:

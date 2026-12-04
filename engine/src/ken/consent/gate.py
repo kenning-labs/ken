@@ -29,6 +29,7 @@ from ..contracts import (
     orient,
 )
 from ..conversation import bus
+from ..llm import capped
 from ..memory import store
 from ..principals import id_of_channel
 from ..util import (
@@ -175,8 +176,8 @@ async def apply(proposal, *, conversation_id: str, author: str,
     a task, `details['deadline']`) so the caller can report the surviving entry's
     REAL time honestly, even when the collapse was fuzzy (target text ≠ proposal text).
 
-    With no judge (the maintainer / non-interactive path — out of Phase-1 scope) the
-    write applies directly, exactly as before. Returns the outcome token:
+    With no judge (the maintainer / non-interactive path — out of Phase-1 scope), or over
+    `llm.daily_cap`, the write applies directly, exactly as before. Returns the outcome token:
     'applied' | 'pending' | 'task' | 'task_exists' | 'event' | 'collapsed'
     | 'conflict' | 'judge_error' | 'retired' | 'absent' | 'denied'
     | 'completed' | 'rescheduled' | 'task_absent' | 'reschedule_invalid'
@@ -330,7 +331,7 @@ async def _apply_routed(proposal, *, conversation_id: str, author: str, judge, m
                                      "context": f"{who} reports a new time: {when}. Yes moves it there, No leaves it where it is."})
             return await _apply_routed(act, conversation_id=conversation_id, author="kip",
                                        judge=None, message=message, details=details)
-    if judge is None:
+    if judge is None or capped():                   # over llm.daily_cap: as with no model
         return await _apply(proposal, conversation_id=conversation_id, author=author)
     return await _judged_apply(proposal, conversation_id=conversation_id,
                                author=author, judge=judge, message=message, details=details)
@@ -350,6 +351,8 @@ async def _judged_apply(proposal, *, conversation_id, author, judge, message,
     try:
         decision = await judge(proposal, message=message, existing=existing)
     except Exception as exc:  # noqa: BLE001 — ANY judge failure is loud, never a write
+        if capped():                                  # the cap came during the check: as with no model
+            return await _apply(proposal, conversation_id=conversation_id, author=author)
         await _error(conversation_id,
                      "I could not check that safely, so I did not save it.")
         await _db.audit("judge_error", proposal.intent, repr(exc))

@@ -127,23 +127,33 @@ The index is contentless: it holds no copy of the text. `search_rows` maps each 
 and id. Triggers on the four tables add, change and remove a row's words in the write's own transaction; a
 change removes the old words with FTS5's `delete` command and the row's old values. The index is in
 secure-delete mode, and every connection sets `PRAGMA secure_delete`: a forget leaves none of the record's
-words in the index or in the file, and a checkpoint (`db.checkpoint`) right after it empties `-wal`. A
-forget also sets `unsearched` on each Ask turn whose data showed the record, and for a person or a project on
-each turn that says its name (`store._said`: the title, the subject and, for a person, each name part of 3
-letters or more; never a shorter or a common word). A trigger takes its words out, and it has no `search_rows`
-row, so no edit and no fill adds it back. Then the turn is blanked: its question and answer say
-`[forgotten]`, and its steps, data and sources are empty. The row stays. A turn that tells the record's
+words in the index or in the file, and a checkpoint (`db.checkpoint`) right after it empties `-wal` (it tries
+again a few times while a reader holds an older snapshot, then logs an error; the next forget's checkpoint
+empties it).
+
+A forget blanks each Ask turn that shows the record or says its whole name. A turn shows it when its data or
+its sources hold a ref `{kind, name}` that gives the record's key (`store._shows`): a person called Atlas is
+not the project atlas. A bare string counts only when it is the record's whole name and a name `store._said`
+would match (3 letters or more, not a common word): a row's name, a commitment's owner. A person's view
+(type `person`) names a person. A turn whose question or answer says the whole name (the title or the subject,
+any case or accent, any script) is blanked too, but only for a person or a project. The turn leaves the
+search index for good (`unsearched`: a trigger takes its words out, and it has no `search_rows` row, so no
+edit and no fill adds it back), then its question and answer say `[forgotten]`, and its steps, data and
+sources are empty. The row stays. For a person, a turn that says only a part of the name ("Ruth", 3 letters
+or more) leaves the index but keeps its text: another Ruth may be meant. A turn that tells the record's
 details without its name stays as it is, searchable.
 
 A forget also blanks the bus (`store._unsay`): the inbox and the outbox keep each write, card, answer and
 reply as it came. The text of these rows becomes `[forgotten]` (an outbox body keeps only its ids and
 outcome); the rows stay. In the inbox: the actions in the evidence of the record's change rows (the writes
-that made, changed or forgot it), the typed writes whose arguments name it by kind and name (also a write a
-card said No to, a hydrate item, a link), a message (`tell`) that says its name (`store._said`), and the
-answers to its cards. In the outbox: the replies to those actions, and its cards (the ones its change rows
-went through, the ones on its key, the ones those actions raised). An action still queued keeps its text,
-so a write sent after the forget runs as sent. The forgets from before this get it once at the first start
-(kv `bus_unsaid`), by key and name only, up to each record's last forget.
+that made, changed or forgot it), the typed writes whose arguments hold a ref to it (also a write a card
+said No to, a hydrate item, a link), a message (`tell`) that says its whole name, and the answers to its
+cards. In the outbox: the replies to those actions, and its cards (the ones its change rows went through,
+the ones on its key, the ones those actions raised). Only actions that ran: the pump runs the inbox in
+order and sets `db.RUN` to the seq it runs, so every action sent before the forget ran before it, also in
+the same batch before the ack. An action sent after the forget keeps its text and runs as sent. The forgets
+from before this get it once at the first start (kv `bus_unsaid`, then a checkpoint), by key and title only,
+up to each record's last forget.
 The first start fills the index once (`db._fill_search`, kv `search_filled`), in one transaction.
 
 A SQLite with no FTS5, or older than 3.42 (no secure-delete): `db.fts5()` logs one error, the start removes
@@ -272,7 +282,7 @@ flowchart LR
   message, never in the system prompt. The owner answers it with the card's own Yes and No. `GET /turns?thread=<key>` reads one thread, oldest first.
 - **Thumbs.** `POST /turns/{id}/thumb` `{thumb: up | down | null}`: one per turn, kept with `jev`.
   The rows with a thumb are Jev's eval set. When the owner forgets a record, the turns that
-  showed it or say its name are blanked (`[forgotten]`, no data, no sources); the row stays.
+  showed it or say its whole name are blanked (`[forgotten]`, no data, no sources); the row stays.
 
 ## The pieces
 

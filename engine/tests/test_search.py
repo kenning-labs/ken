@@ -44,11 +44,13 @@ async def _task(text: str, **kw) -> str:
     return (await store.add_task(text, Provenance.USER_STATED, **kw))[0]
 
 
-async def _turn(text: str, reply: str | None, status: str = "done", at: int | None = None, data=None) -> str:
+async def _turn(text: str, reply: str | None, status: str = "done", at: int | None = None, data=None,
+                sources=None, type: str | None = None) -> str:
     tid = new_id()
     async with db.get_db() as c:
-        await c.execute("INSERT INTO chat_turns (id, thread, text, status, reply, at, data) VALUES (?,?,?,?,?,?,?)",
-                        (tid, "chat", text, status, reply, at or now_ms(), data and json.dumps(data)))
+        await c.execute("INSERT INTO chat_turns (id, thread, text, status, reply, at, data, sources, type) "
+                        "VALUES (?,?,?,?,?,?,?,?,?)", (tid, "chat", text, status, reply, at or now_ms(),
+                                                       data and json.dumps(data), sources and json.dumps(sources), type))
         await c.commit()
     return tid
 
@@ -225,8 +227,9 @@ async def test_a_forget_leaves_no_word_in_the_inbox_the_outbox_or_ask(tmp_path):
     await _yes(edited="moved the wabberquex keys")                            # the answer holds the words
     await _send(OWNER, "remember", kind="fact", name="budget", note="The office budget is 4000.")
     await _yes()
-    said = await _turn("what does Vorpal keep?", "The wabberquex keys.")
+    said = await _turn("what does Vorpal Quist keep?", "The wabberquex keys.")
     shown = await _turn("where are the keys?", "In the box.", data={"kind": "person", "name": "vorpal quist"})
+    part = await _turn("did Vorpal call?", "Not yet.")                      # a part of the name: another Vorpal?
     kept = await _turn("what is the office budget?", "4000.")
     async with db.get_db() as c:
         n = [(await (await c.execute(f"SELECT count(*) FROM {t}")).fetchone())[0] for t in ("inbox", "outbox")]
@@ -238,19 +241,73 @@ async def test_a_forget_leaves_no_word_in_the_inbox_the_outbox_or_ask(tmp_path):
     async with db.get_db() as c:
         turns = dict(await (await c.execute("SELECT id, text FROM chat_turns")).fetchall())
         m = [(await (await c.execute(f"SELECT count(*) FROM {t}")).fetchone())[0] for t in ("inbox", "outbox")]
-    assert turns == {said: "[forgotten]", shown: "[forgotten]", kept: "what is the office budget?"}
+    assert turns == {said: "[forgotten]", shown: "[forgotten]", part: "did Vorpal call?", kept: "what is the office budget?"}
     assert m[0] == n[0] + 2 and m[1] > n[1]                                   # no row went: the forget added 2
 
 
-async def test_a_write_still_queued_at_a_forget_keeps_its_text(tmp_path):
+async def test_a_forget_blanks_the_writes_sent_before_it_not_after(tmp_path):
+    """The pump runs the inbox in order: a write sent before the forget ran before it, so the forget wins and
+    blanks it, even in the same batch (not handled yet). A write sent after the forget runs as sent."""
     await _setup(tmp_path)
-    await _record("people.vorpal_quist", "keeps the keys")
-    text = json.dumps({"tool": "remember", "args": {"kind": "person", "name": "Vorpal Quist", "note": "is back"}})
-    await bus.append_action(Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.TOOL, channel="mcp:user",
-                                   text=text, at=now_ms(), principal="owner"))
-    await store.delete_structured("people.vorpal_quist")
-    ((_, queued),) = await bus.take_unhandled_actions()
-    assert queued.text == text                                                # sent after: it runs as sent
+    await principals.add("coder", ["read", "propose"])
+    await _record("preferences.tone", "short lines")
+    for who, args in (("coder", {"tool": "remember", "args": {"kind": "preference", "name": "tone",
+                                                             "note": "short wabberquex lines"}}),   # a card, no change
+                      ("owner", {"tool": "forget", "args": {"kind": "preference", "name": "tone"}}),
+                      ("owner", {"tool": "remember", "args": {"kind": "preference", "name": "tone", "note": "long lines"}})):
+        await bus.append_action(Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.TOOL,
+                                       channel="mcp:agent:coder" if who == "coder" else "mcp:user", text=json.dumps(args),
+                                       at=now_ms(), principal=who))
+    await Engine().pump_inbox()                                               # one batch
+    async with db.get_db() as c:
+        texts = [r[0] for r in await (await c.execute("SELECT text FROM inbox ORDER BY seq")).fetchall()]
+    assert texts[:2] == ["[forgotten]"] * 2 and "long lines" in texts[2]
+    assert [e.content for e in await store.get_structured("preferences.")] == ["long lines"]
+
+
+async def test_a_forget_blanks_the_turns_of_that_record_only(tmp_path):
+    await _setup(tmp_path)
+    await _record("projects.atlas", "the launch")
+    await _record("people.al", "fixes the barn")
+    friend = {"kind": "person", "name": "Atlas"}                              # another record with the same name
+    person = await _turn("who is my new friend?", "Your friend from Leeds.", data={"name": "Atlas", "note": "a friend"},
+                         sources=[friend], type="person")
+    bare = await _turn("who fixed the barn?", "He did.", data={"rows": [{"name": "al"}]})   # 2 letters: no name
+    shown = await _turn("how is the launch?", "On time.", data={"project": {"kind": "project", "name": "atlas"}})
+    await store.delete_structured("projects.atlas")
+    await store.delete_structured("people.al")
+    async with db.get_db() as c:
+        turns = dict(await (await c.execute("SELECT id, text FROM chat_turns")).fetchall())
+    assert turns == {person: "who is my new friend?", bare: "who fixed the barn?", shown: "[forgotten]"}
+
+
+async def test_a_forget_blanks_a_name_in_any_script(tmp_path):
+    await _setup(tmp_path)
+    await _record("people.олена_коваль", "веде бюджет")
+    shown = await _turn("хто веде бюджет?", "Вона.", data={"kind": "person", "name": "Олена Коваль"})
+    said = await _turn("Що робить Олена Коваль?", "Бюджет.")
+    part = await _turn("Олена дзвонила?", "Ні.")                              # a part of the name only
+    await store.delete_structured("people.олена_коваль")
+    async with db.get_db() as c:
+        turns = dict(await (await c.execute("SELECT id, text FROM chat_turns")).fetchall())
+    assert turns == {shown: "[forgotten]", said: "[forgotten]", part: "Олена дзвонила?"}
+
+
+async def test_a_checkpoint_that_a_reader_blocks_logs_an_error(tmp_path, caplog):
+    await _setup(tmp_path)
+    await _task("one")
+    keep, reader = sqlite3.connect(tmp_path / "ken.db"), sqlite3.connect(tmp_path / "ken.db")
+    keep.execute("SELECT count(*) FROM kv").fetchone()                       # the other process: -wal stays
+    reader.execute("BEGIN")
+    reader.execute("SELECT count(*) FROM tasks").fetchone()                  # holds a snapshot
+    await _task("two")
+    with caplog.at_level(logging.ERROR, logger="ken.db"):
+        await db.checkpoint(tries=1)
+    assert "the next forget empties it" in caplog.text
+    reader.close()
+    await db.checkpoint()
+    assert (tmp_path / "ken.db-wal").stat().st_size == 0
+    keep.close()
 
 
 async def test_the_forgets_from_before_leave_the_bus_once(tmp_path, monkeypatch):
@@ -261,21 +318,28 @@ async def test_the_forgets_from_before_leave_the_bus_once(tmp_path, monkeypatch)
 
     await _setup(tmp_path)
     await _send(OWNER, "remember", kind="preference", name="tone", note="short wabberquex lines")
+    shown = await _turn("which tone?", "Short wabberquex lines.", data={"kind": "preference", "name": "tone"})
+    other = await _turn("which tone for Mira?", "Warm.")                    # says "tone": no name, no data
     with monkeypatch.context() as m:                                          # a forget as before this version
         m.setattr(store, "_unsay", as_before)
+        m.setattr(store, "_unchat", as_before)
         await _send(OWNER, "forget", kind="preference", name="tone")
-    old = await _turn("which tone?", "Short wabberquex lines.")               # a turn it took out of the index
     await asyncio.sleep(0.01)
     await _send(OWNER, "remember", kind="preference", name="tone", note="long wabberquex lines")   # a new life
     async with db.get_db() as c:
-        await c.execute("UPDATE chat_turns SET unsearched=1 WHERE id=?", (old,))
         await c.execute("DELETE FROM kv WHERE key='bus_unsaid'")
         await c.commit()
+    keep = sqlite3.connect(tmp_path / "ken.db")                               # the other process: -wal stays
+    keep.execute("SELECT count(*) FROM kv").fetchone()
     await db.init_db()
+    raw = b"".join(p.read_bytes() for p in tmp_path.glob("ken.db*"))
+    keep.close()
+    assert b"short wabberquex" not in raw and b"long wabberquex" in raw
     async with db.get_db() as c:
         texts = [r[0] for r in await (await c.execute("SELECT text FROM inbox ORDER BY seq")).fetchall()]
-        (turn,) = await (await c.execute("SELECT text FROM chat_turns")).fetchone()
-    assert texts[:2] == ["[forgotten]"] * 2 and "long wabberquex" in texts[2] and turn == "[forgotten]"
+        turns = dict(await (await c.execute("SELECT id, text FROM chat_turns")).fetchall())
+    assert texts[:2] == ["[forgotten]"] * 2 and "long wabberquex" in texts[2]
+    assert turns == {shown: "[forgotten]", other: "which tone for Mira?"}
 
 
 async def test_an_older_database_fills_the_index_once(tmp_path, monkeypatch):

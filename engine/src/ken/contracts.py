@@ -77,7 +77,7 @@ _REL_ENDS = {"member": (("people",), ("projects",)),
              "client": (("people", "projects"), ("projects",)),
              "affects": (("decisions", "preferences"), ("projects", "people", "assets", "preferences", "facts"))}
 NOUN = {"people": "person", "projects": "project", "preferences": "preference", "facts": "fact",
-        "assets": "asset", "decisions": "decision", "patterns": "note"}
+        "assets": "asset", "decisions": "decision", "patterns": "note", "kinds": "kind"}
 
 
 def orient(a: str, b: str, rel: str) -> tuple[str, str, str] | None:

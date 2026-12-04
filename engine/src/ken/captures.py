@@ -8,11 +8,13 @@ that raised it, and the engine attaches `gate.cards_for(action_id)` to the reply
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime
 
 from . import db as _db
+from . import kinds as _kinds
 from .contracts import NOUN, RELS, Evidence, Proposal, Provenance
 from .memory import store
 from .util import (
@@ -50,6 +52,11 @@ _NS = {"preference": "preferences", "preferences": "preferences", "fact": "facts
        "person": "people", "people": "people", "project": "projects", "projects": "projects",
        "asset": "assets", "assets": "assets", "decision": "decisions", "decisions": "decisions"}
 _KINDS = "person, project, preference, fact, asset or decision"
+
+
+def _kinds_list(defined: dict) -> str:
+    """The kinds a remember or a forget takes: the built-in ones, then the defined ones (kinds.defined)."""
+    return _KINDS + (f"; defined: {', '.join(sorted(d['one'] for d in defined.values()))}" if defined else "")
 _ME = {"", "me", "i", "you", "user", "the user", "myself", "self"}
 
 
@@ -124,6 +131,12 @@ class Captures:
         if p is None or allowed(p, f"propose:{kind}" if kind else "propose"):
             return None
         return CaptureResult(f"this caller may not propose {kind or 'every kind'}", "forbidden")
+
+    def _reads_all(self) -> bool:
+        """The caller may read every kind (plain `read`), or it is Ken's own pass."""
+        from .principals import allowed
+        p = getattr(self.ctx, "principal", None)
+        return p is None or allowed(p, "read")
 
     def _prov(self, default: Provenance) -> Provenance:
         return self.provenance or default
@@ -545,16 +558,26 @@ class Captures:
                 notes.append(f"link to '{name}' dropped: no such {NOUN.get(ns, ns)} yet — remember it first")
         return out, notes
 
-    async def remember(self, kind: str, name: str, note: str, links=None, url: str = "", at: str = "") -> CaptureResult:
-        """kind: preference, fact, person, project, asset, decision. A new record in the user's own words is
-        saved at once; a change to one, or an agent's words, is a confirm card. `name` is
-        the topic or the entity; `note` is the COMPLETE statement to store. `links` =
-        [{kind, name, rel}] to records that exist; `url` for an asset."""
-        ns = _NS.get(str(kind).lower().strip())
+    async def remember(self, kind: str, name: str, note: str = "", links=None, url: str = "", at: str = "",
+                       fields=None) -> CaptureResult:
+        """kind: preference, fact, person, project, asset, decision, or a kind an agent defined (define_kind).
+        A new record in the user's own words is saved at once; a change to one, or an agent's words, is a
+        confirm card. `name` is the topic or the entity; `note` is the COMPLETE statement to store. `links` =
+        [{kind, name, rel}] to records that exist; `url` for an asset. A defined kind takes `fields` instead
+        (the fields to set, null clears one), merged onto the record's own; the gate checks them."""
+        ns, defined = _NS.get(str(kind).lower().strip()), {}
         if ns is None:
-            return CaptureResult(f"unknown kind {kind!r}: use {_KINDS}", "invalid")
+            defined = await _kinds.defined()
+            ns = _kinds.ns_of(kind, defined)
+        if ns is None:
+            return CaptureResult(f"unknown kind {kind!r}: use {_kinds_list(defined if self._reads_all() else {})}", "invalid")
         if no := self._may(ns):
             return no
+        if ns in defined:
+            if str(note or "").strip() or links or url:
+                return CaptureResult(f"a {defined[ns]['one']} takes `fields` only, no note, links or url", "invalid")
+        elif fields:
+            return CaptureResult(f"`fields` are for a defined kind; a {kind} takes a note", "invalid")
         kind_id = f"{ns}.{slug(name)}"
         had = next((e for e in await store.get_structured(ns + ".") if e.kind == kind_id), None)
         at_ms, bad = _parse_at(at)
@@ -562,6 +585,8 @@ class Captures:
             return bad
         if stale := await self._stale_record(had, at_ms):
             return stale
+        if ns in defined:
+            return await self._remember_fields(kind_id, had, fields, at_ms, defined[ns])
         resolved, notes = await self._resolve_links(links)
         meta = {"links": resolved} if resolved else {}
         if url:
@@ -584,10 +609,69 @@ class Captures:
         return CaptureResult(f"stale: '{_title_of(had)}' was updated later ({_iso(had.updated_at)}) than this "
                              f"({_iso(at)}), so nothing changed — it stays: {had.content}", "stale")
 
+    async def _remember_fields(self, kind_id: str, had, fields, at_ms: int | None, kind: dict) -> CaptureResult:
+        """A record of a defined kind: the given fields merged onto the stored ones (null clears one), as the
+        JSON the gate checks against the definition. A stored field the kind no longer has leaves on this write
+        (its history keeps it). A refusal says why, in field words only."""
+        if isinstance(fields, str):
+            try:
+                fields = json.loads(fields)
+            except ValueError:
+                fields = None
+        if not isinstance(fields, dict) or not fields:
+            return CaptureResult("fields must be a JSON object of the fields to set (null clears one)", "invalid")
+        try:
+            held = json.loads(had.content) if had else {}
+        except ValueError:
+            held = {}
+        held = {k: v for k, v in held.items() if k in kind["fields"]} if isinstance(held, dict) else {}
+        merged = {k: v for k, v in {**held, **fields}.items() if v is not None}
+        details: dict = {}
+        blind = _kinds.BLIND.set(not self._reads_all())
+        try:
+            with _db.at(at_ms):
+                out = await self._propose(f"structured:{kind_id}", json.dumps(merged, ensure_ascii=False, sort_keys=True),
+                                          details=details)
+        finally:
+            _kinds.BLIND.reset(blind)
+        if out == "invalid":
+            return CaptureResult(f"refused: {details.get('error')}; nothing changed", out)
+        return CaptureResult(OUTCOME.get(out, "couldn't save that"), out)
+
+    async def define_kind(self, name: str, fields=None, description: str = "", plural: str = "") -> CaptureResult:
+        """Propose a record kind, or a change to one (the same name again). Always a card, whoever asks: a kind
+        changes what agents may write, so it exists only on the owner's yes. `name` = the noun (idea),
+        `plural` = its namespace (default name + 's'), `fields` = {field: {type, required?, values?, to?}}."""
+        if no := self._may(None):                  # a kind is a namespace: only a caller that may propose every kind
+            return no
+        if isinstance(fields, str):
+            try:
+                fields = json.loads(fields)
+            except ValueError:
+                return CaptureResult("fields must be a JSON object {field: {type, required?, values?, to?}}", "invalid")
+        one = str(name or "").strip().lower()
+        plural = str(plural or "").strip().lower() or one + "s"
+        content = json.dumps({"one": one, "description": str(description or ""), "fields": fields}, ensure_ascii=False)
+        details: dict = {}
+        out = await self.ctx.propose.capture(
+            Proposal(intent=f"structured:kinds.{plural}", content=content, evidence=self.evidence, meta=self._meta() or None,
+                     provenance=Provenance.WORLD if self.provenance is Provenance.WORLD else Provenance.AGENT_INFERRED),
+            judge=None, message=self.message, details=details)
+        if out == "invalid":
+            return CaptureResult(f"refused: {details.get('error')}; nothing changed", out)
+        return CaptureResult({"pending": f"not defined yet — a card asks the owner to approve the kind '{one}'",
+                              "collapsed": f"the kind '{one}' is already defined like this — nothing to change"}
+                             .get(out, OUTCOME.get(out, "couldn't propose that")), out)
+
     async def forget(self, kind: str, name: str, at: str = "") -> CaptureResult:
-        ns = _NS.get(str(kind).lower().strip())
+        if str(kind).lower().strip() in ("kind", "kinds"):
+            return CaptureResult("a kind stays once defined: call define_kind with the same name to change it", "invalid")
+        ns, defined = _NS.get(str(kind).lower().strip()), {}
         if ns is None:
-            return CaptureResult(f"unknown kind {kind!r}: use {_KINDS}", "invalid")
+            defined = await _kinds.defined()
+            ns = _kinds.ns_of(kind, defined)
+        if ns is None:
+            return CaptureResult(f"unknown kind {kind!r}: use {_kinds_list(defined if self._reads_all() else {})}", "invalid")
         if no := self._may(ns):
             return no
         at_ms, bad = _parse_at(at)

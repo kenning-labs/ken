@@ -15,6 +15,32 @@
     (its first question, cut to 80 characters), the time of its last turn, and for a card thread its card id
     and whether the card is open. From `chat_turns`, no new table. "Chats" by the Ask title opens the list:
     the main chat first, then the newest; a closed card's thread is muted.
+- Kinds that agents define. The new MCP tool `define_kind` proposes a record kind: a noun, a plural (its
+  namespace), a description and up to 20 typed fields (`text`, `url`, `date`, `enum` with its values, `ref` to
+  a record of a kind). It is always a card, also from the owner's token. Only a yes makes the kind, as the
+  record `kinds.<plural>`. The same name again is an "Update kind" card. `forget` refuses a kind.
+  - `remember(kind, name, fields)` writes a record of a defined kind: the fields that change, `null` clears
+    one. The record keeps its fields as JSON in `content`, so history, search, `as_of` and forget work as for
+    any record.
+  - The gate checks each write against the definition: an unknown field, a wrong type, a bad url, date or
+    enum value, a missing required field, a ref to a record that does not exist. A bad write is `invalid`, with
+    the reason, and no card. No judge runs on these writes, because the key is exact. An agent's write is a
+    card, as for any kind. A value the record already holds stays as it is, so a ref to a record forgotten
+    since never blocks a later write.
+  - Your yes checks the card again, against the ledger as it is then (another kind took the name, the record of
+    a ref was forgotten): a card that no longer holds fails, and nothing is saved. A bad edit keeps the card open.
+  - A write-only token now gets the reason of an `invalid` typed write. The reason names fields and types
+    only; a bad ref names only the field. For a token without plain `read`, Ken does not look up a ref (so the
+    answer never tells whether a record exists), and an unknown kind lists only the built-in kinds. Your yes
+    checks the ref.
+  - Rights: plain `read` and `propose` cover the defined kinds. A token with rights for some kinds
+    (`read:people`) never sees or writes them. `define_kind` needs plain `propose`.
+  - Reads: `who_is` (also with `kind="idea"`), `find` and `get_context` give a record's `fields`. `world` has
+    `kinds`: each defined kind, its fields and its newest 50 records, each text cut like a note (`counts` has
+    them all).
+  - Web UI: the Ledger shows each defined kind in its switcher, as a table with a column for each field, and
+    an entry page with the fields. A ref links to its record.
+
 - Forget: the forgotten words now also leave the raw text that Ken keeps of each write and each chat. Before,
   a forget took them out of the search index only (#75): they stayed in `inbox.text`, `outbox.body` and the
   Ask turns. The text becomes `[forgotten]`; every row stays, with its ids and times.

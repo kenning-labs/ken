@@ -6,13 +6,15 @@ import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 
 import { useNavigate } from "react-router";
 import { hosted } from "./api";
 import { Face, Icon, KenCharacter, copy } from "./parts";
+import { VISIT } from "./time";
 import "./screens.css";
 
 // ponytail: "seen" is per browser (localStorage), so a new browser or device shows the steps once more.
 // Keep it on the engine when that bothers an owner.
 const SEEN = "ken-next-steps";
-/** True until this browser has shown the next steps once. */
-export const firstOpen = () => !localStorage.getItem(SEEN);
+/** True for a new person: this browser has not shown the next steps, and has no last visit (an owner from
+ *  before Next steps has one). */
+export const firstOpen = () => !localStorage.getItem(SEEN) && !localStorage.getItem(VISIT);
 
 const tile = (icon: "inbox" | "ledger", badge?: string) => (
   <span className="nst">
@@ -23,7 +25,7 @@ const tile = (icon: "inbox" | "ledger", badge?: string) => (
 
 export function NextSteps({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [at, setAt] = useState(0);
-  const next = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const go = useNavigate();
   useEffect(() => {
     if (open) localStorage.setItem(SEEN, "1");
@@ -70,7 +72,9 @@ export function NextSteps({ open, onOpenChange }: { open: boolean; onOpenChange:
       <Dialog.Portal>
         <Dialog.Overlay className="scrim" />
         <Dialog.Content className="nsteps" aria-describedby={undefined} onKeyDown={keys}
-          onOpenAutoFocus={(e) => (e.preventDefault(), next.current?.focus())}>
+          ref={box}
+          // focus the overlay itself, not a button: no focus ring until the person uses the keyboard
+          onOpenAutoFocus={(e) => (e.preventDefault(), box.current?.focus())}>
           <div className="nsh">
             <Dialog.Title>Next steps</Dialog.Title>
             <Dialog.Close className="lnk">Skip</Dialog.Close>
@@ -95,7 +99,7 @@ export function NextSteps({ open, onOpenChange }: { open: boolean; onOpenChange:
                   onClick={() => setAt(n)} />
               ))}
             </span>
-            <button ref={next} type="button" className="btn sm" onClick={() => (at < last ? setAt(at + 1) : close(false))}>
+            <button type="button" className="btn sm" onClick={() => (at < last ? setAt(at + 1) : close(false))}>
               {at < last ? "Next" : "Done"}
             </button>
           </div>

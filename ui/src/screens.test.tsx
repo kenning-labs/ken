@@ -180,10 +180,17 @@ describe("Shell", () => {
     go.mockRestore();
   });
 
-  it("shows the next steps on the first open only; Skip and Esc close them, the menu opens them again", async () => {
+  it("shows the next steps to a new person once; Skip and Esc close them, the menu opens them again", async () => {
     localStorage.removeItem("ken-next-steps");
-    show(<Shell />);
+    localStorage.setItem("ken-last-visit", String(NOW - HOUR));
+    show(<Shell />);                                                                       // an owner from before: not shown
+    await screen.findAllByText("1 open cards");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    cleanup();
+    localStorage.removeItem("ken-last-visit");
+    show(<Shell />);                                                                       // a new person
     const steps = await screen.findByRole("dialog", { name: "Next steps" });
+    await waitFor(() => expect(document.activeElement).toBe(steps));                     // the overlay, not a button
     expect(within(steps).getByRole("button", { name: "Plug in an agent" })).toBeTruthy();
     expect(within(steps).getByText(`${location.origin}/mcp`)).toBeTruthy();                // self-hosted: this engine
     fireEvent.click(within(steps).getByRole("button", { name: "Next" }));

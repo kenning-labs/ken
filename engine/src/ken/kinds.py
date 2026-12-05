@@ -15,7 +15,7 @@ from datetime import date
 
 from .contracts import NOUN
 from .memory import store
-from .util import slug
+from .util import display_name, slug
 
 TYPES = ("text", "url", "date", "enum", "ref")
 MAX_FIELDS = 20
@@ -49,6 +49,31 @@ async def defined() -> dict[str, dict]:
             out[e.kind.split(".", 1)[1]] = d
     NOUN.update({ns: str(d.get("one") or ns) for ns, d in out.items()})
     return out
+
+
+def plain(kind: str, content: str | None, kinds: dict[str, dict]) -> str | None:
+    """A definition (kinds.<plural>) or a record of a defined kind as words, for a card that a person or an
+    agent reads: 'Kind "idea" (Ideas): ... Fields: title (text, required); ...' or 'title: Agents forget;
+    status: new'. The stored content stays JSON. Any other content, or one that does not parse, is as it was."""
+    ns = kind.split(".", 1)[0]
+    if content is None or ":" in kind or (ns != "kinds" and ns not in kinds):
+        return content
+    try:
+        d = json.loads(content)
+    except ValueError:
+        return content
+    if not isinstance(d, dict):
+        return content
+    if ns == "kinds":
+        def spec(s: dict) -> str:
+            t = {"ref": f"ref to {s.get('to')}", "enum": "enum: " + " | ".join(map(str, s.get("values") or []))}
+            return t.get(s.get("type"), str(s.get("type"))) + (", required" if s.get("required") else "")
+        fields = d.get("fields") if isinstance(d.get("fields"), dict) else {}
+        return (f'Kind "{d.get("one")}" ({display_name(kind)}): {str(d.get("description") or "").rstrip(". ")}. '
+                "Fields: " + "; ".join(f"{f} ({spec(s if isinstance(s, dict) else {})})" for f, s in fields.items()) + ".")
+    order = [f for f in kinds[ns]["fields"] if f in d] + [f for f in d if f not in kinds[ns]["fields"]]
+    ref = {f for f, s in kinds[ns]["fields"].items() if s.get("type") == "ref"}
+    return "; ".join(f"{f}: {display_name(str(d[f])) if f in ref else d[f]}" for f in order)
 
 
 def ns_of(word: str, kinds: dict[str, dict]) -> str | None:

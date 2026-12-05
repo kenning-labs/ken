@@ -48,6 +48,7 @@ from .consent import gate
 from .contracts import NOUN, Action, ActionKind, RenderableKind, link_sentence
 from .conversation import bus
 from .kinds import defined as kinds_defined
+from .kinds import plain as plain_kind
 from .memory import store
 from .util import GLUE as _GLUE
 from .util import (
@@ -435,6 +436,14 @@ async def pending_count(conversation_id: str = bus.MAIN) -> int:
         return int((await cur.fetchone())[0])
 
 
+def _parsed(content: str | None):
+    """Stored JSON content as data; None when there is none or it does not parse."""
+    try:
+        return json.loads(content) if content else None
+    except ValueError:
+        return None
+
+
 async def pending_cards(conversation_id: str = bus.MAIN, *, channel: str | None = None) -> list[dict]:
     """The open cards, oldest first. `channel` (an agent token's caller tag): only the cards that channel's
     own writes raised; None: every card (the user's view)."""
@@ -445,8 +454,7 @@ async def pending_cards(conversation_id: str = bus.MAIN, *, channel: str | None 
             + (" AND raised_by=?" if channel is not None else "") + " ORDER BY created_at",
             (conversation_id, *((channel,) if channel is not None else ())))
         rows = await cur.fetchall()
-    if rows:
-        await kinds_defined()                                # a card about an idea says "Save idea"
+    defined = await kinds_defined() if rows else {}          # a card about an idea says "Save idea"
     held = {e.kind: e.content for e in await store.get_structured()} if rows else {}
     out = []
     for r in rows:
@@ -462,9 +470,10 @@ async def pending_cards(conversation_id: str = bus.MAIN, *, channel: str | None 
         # so a card about a person is never an anonymous description on any surface
         title, derived = gate._card_label(kind, current if plain else existing)
         who = principals.id_of_channel(r["raised_by"]) or "ken"   # as `who` in changes(): 'ken' = Ken itself
-        card = {"card_id": r["ask_id"], "question": r["content"], "kind": kind, "title": title,
-                "type": r["ask_type"] or "belief", "raised_by": r["author"], "existing": existing,
-                "who": who, "current": current,
+        # a definition or a record of a defined kind is stored as JSON: the card says it in words
+        card = {"card_id": r["ask_id"], "question": plain_kind(kind, r["content"], defined), "kind": kind, "title": title,
+                "type": r["ask_type"] or "belief", "raised_by": r["author"], "existing": plain_kind(about, existing, defined),
+                "who": who, "current": plain_kind(about, current, defined),
                 "links": [{"rel": lk.get("rel"), "name": lk.get("name") or lk.get("dst")} for lk in meta.get("links") or []
                           if _can_record(str(lk.get("dst") or ""))],   # never the name of a record it may not read
                 "url": meta.get("url"),
@@ -476,6 +485,8 @@ async def pending_cards(conversation_id: str = bus.MAIN, *, channel: str | None 
                 "at": _iso(r["created_at"]),
                 "answer": "decide(card_id, approved=true|false, edited='')"}
         card["show"] = card_show(kind, card["subject"], current if plain else existing)
+        if plain and kind.split(".", 1)[0] in ("kinds", *defined):   # the JSON too, parsed: to show it, or to edit it
+            card["json"] = {"proposed": _parsed(r["content"]), "current": _parsed(current)}
         if who not in ("ken", principals.OWNER_ID):         # the agent that asked reads the answer in its events
             card["show"]["effect"][1] += f"; {who} is told"
         if r["ask_type"] == "batch":
@@ -1985,7 +1996,9 @@ def build_server():
         "(the record the card names: a person, a project, a topic), `question`, `who` (the "
         "principal whose write raised it, as in changes(); 'ken' = Ken itself), `current` (the value in the ledger "
         "that a yes would change; for a retire: or links: card, the record it names; null = a new record, or a "
-        "record this caller may not read), and the evidence [{ref, source}]: show the "
+        "record this caller may not read), `json` on a card about a kind or a record of a defined kind "
+        "({proposed, current}: the JSON as stored, which an edit takes; `question` and `current` say it in words), "
+        "and the evidence [{ref, source}]: show the "
         "user where a card came from (the source tag, the ref as a link when it is a URL) before they decide. "
         "`show` = {question, yes, no, done: [if yes, if no], effect: [a yes does, a no does]}: the card in plain "
         "words, button labels that name the action, what each answer does (present tense) and the receipt it "

@@ -171,6 +171,49 @@ describe("Needs you", () => {
   });
 });
 
+describe("a card about a kind", () => {
+  const POST = {
+    url: { type: "url", required: true }, ref_tag: { type: "text", required: true },
+    format: { type: "enum", values: ["thread", "single"] }, idea: { type: "ref", to: "ideas" },
+  };
+  const kindCard: Card = {
+    card_id: "k1", kind: "kinds.x_posts", title: "Save kind", subject: "X posts", at: isoLocal(NOW - 60_000), who: "writer",
+    question: 'Kind "x_post" (X posts): A post published on X. Fields: url (url, required); ...', current: null,
+    json: { proposed: { one: "x_post", description: "A post published on X.", fields: POST }, current: null },
+    show: { question: "Save this about X posts?", yes: "Yes, save it", no: "No, skip it", done: ["Saved it", "Skipped it"] },
+  };
+
+  it("shows what the kind is and its fields, not its JSON", async () => {
+    mock.pending.mockResolvedValue([kindCard]);
+    renderHome();
+    const fields = await screen.findByRole("list", { name: "Fields" });
+    expect(within(fields).getAllByRole("listitem").map((li) => li.textContent)).toEqual(
+      ["urlurl · required", "ref_tagtext · required", "formatone of thread, single", "idearef to ideas"]);
+    expect(screen.getByText("A post published on X.")).toBeTruthy();
+    expect(document.querySelector(".nslot")!.textContent).not.toMatch(/[{}]/);
+  });
+
+  it("shows a record of a defined kind as its fields, now and proposed", async () => {
+    vi.mocked(callTool).mockImplementation(async (name: string) => (name === "world"
+      ? { kinds: [{ kind: "x_posts", one: "x_post", description: "A post", fields: POST, rows: [] },
+          { kind: "ideas", one: "idea", description: "An idea", fields: { title: { type: "text" } }, rows: [] }] }
+      : {}) as never);
+    mock.pending.mockResolvedValue([{
+      ...kindCard, kind: "x_posts.x_1205", title: "Update x_post", subject: "X 1205",
+      question: "url: https://x.com/a/1; format: single; idea: Agents forget", current: "url: https://x.com/a/1; format: thread",
+      json: { proposed: { format: "single", idea: "ideas.agents_forget", url: "https://x.com/a/1" },
+        current: { format: "thread", url: "https://x.com/a/1" } },
+    }]);
+    renderHome();
+    const both = await screen.findByRole("group", { name: "Now and proposed" });
+    await waitFor(() => expect(within(both).getByRole("link", { name: "agents forget" })).toBeTruthy());   // a ref is a chip
+    const [now, proposed] = [...both.querySelectorAll("dl.kfs")].map((dl) =>
+      [...dl.querySelectorAll("div")].map((d) => `${d.querySelector("dt")!.textContent}=${d.querySelector("dd")!.textContent}`));
+    expect(now).toEqual(["Url=x.com/a/1", "Format=thread"]);
+    expect(proposed).toEqual(["Url=x.com/a/1", "Format=single", "Idea=agents forget"]);
+  });
+});
+
 describe("Since you left", () => {
   it("always shows your lane, empty or not", async () => {
     const lanes = buildLanes({ changes: [], cards: [], tasks: [], session: EMPTY, since: NOW - 1e6, now: NOW });

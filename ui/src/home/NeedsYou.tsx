@@ -10,7 +10,8 @@ import { type Card, api } from "../api";
 import { useHints } from "../ask/hints";
 import { Face, Icon, type IconName, KenCharacter, Peek, State } from "../parts";
 import { dayKey, hm, parseLocal, shortDate } from "../time";
-import { Readers, useAgents } from "../ledger/shared";
+import { type Field, fieldLabel } from "../ledger/data";
+import { FieldValue, Readers, useAgents, useWorld } from "../ledger/shared";
 import { type Answer, actorOf, askerOf, cardLabel, iconOf } from "./model";
 
 interface Props {
@@ -283,6 +284,8 @@ function NowProposed({ card }: { card: Card }) {
             </li>
           ))}
         </ul>
+      ) : card.json?.proposed ? (
+        <KindValue card={card} v={card.json.proposed} />
       ) : (
         <b className={`mv${long ? " long" : ""}`}>{card.question}</b>
       )}
@@ -296,11 +299,42 @@ function NowProposed({ card }: { card: Card }) {
     <div className="ba" role="group" aria-label="Now and proposed">
       <div className="mini">
         <span className="ml">Now</span>
-        <b className={`mv${long ? " long" : ""}`}>{now}</b>
+        {card.json?.current ? <KindValue card={card} v={card.json.current} /> : <b className={`mv${long ? " long" : ""}`}>{now}</b>}
       </div>
       <span className="vs" aria-hidden="true"><Icon name="arrow" /></span>
       {proposed}
     </div>
+  );
+}
+
+/** A card about a kind: what it is and its fields (type, required, values, what a ref points to). A card about a
+ *  record of a defined kind: its fields, as its Ledger page shows them. Never the JSON Ken stores. */
+function KindValue({ card, v }: { card: Card; v: Record<string, unknown> }) {
+  const world = useWorld();
+  if (card.kind.startsWith("kinds.")) {
+    const fields = (v.fields ?? {}) as Record<string, Field>;
+    return (
+      <>
+        {typeof v.description === "string" && <span className="kd">{v.description}</span>}
+        <ul className="kfs" aria-label="Fields">
+          {Object.entries(fields).map(([f, s]) => (
+            <li key={f}>
+              <b>{f}</b>
+              <span>{[s.type === "ref" ? `ref to ${s.to}` : s.type === "enum" ? `one of ${s.values?.join(", ")}` : s.type,
+                s.required && "required"].filter(Boolean).join(" · ")}</span>
+            </li>
+          ))}
+        </ul>
+      </>
+    );
+  }
+  const spec = world.data?.kinds?.find((k) => k.kind === card.kind.split(".", 1)[0])?.fields ?? {};
+  return (
+    <dl className="kfs">
+      {Object.keys({ ...spec, ...v }).filter((f) => v[f] != null).map((f) => (
+        <div key={f}><dt>{fieldLabel(f)}</dt><dd><FieldValue f={spec[f] ?? { type: "text" }} v={String(v[f])} world={world.data} /></dd></div>
+      ))}
+    </dl>
   );
 }
 
@@ -361,8 +395,8 @@ export function Context({ card, now, bare }: { card: Card; now: number; bare?: b
           )}
         </>
       ) : <dl className="pkf">
-        {held(card) != null && <div className="w"><dt>Now</dt><dd>{held(card)}</dd></div>}
-        <div className="w"><dt>Proposed</dt><dd>{card.question}</dd></div>
+        {held(card) != null && <div className="w"><dt>Now</dt><dd>{card.json?.current ? <KindValue card={card} v={card.json.current} /> : held(card)}</dd></div>}
+        <div className="w"><dt>Proposed</dt><dd>{card.json?.proposed ? <KindValue card={card} v={card.json.proposed} /> : card.question}</dd></div>
         {card.note && <div className="w"><dt>Why</dt><dd>{card.note}</dd></div>}
         <div><dt>Asked by</dt><dd><Face actor={asker} size={20} />{asker.name}</dd></div>
         {card.at && <div><dt>When</dt><dd>{when(card.at, now)}</dd></div>}

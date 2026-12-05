@@ -1,6 +1,6 @@
 // The Ledger's reads and its light writes, over the same MCP tools as every agent. Pure helpers too: the
 // kinds, a closed commitment's lane, who changed a row, who read an entry.
-import { type Commitment, type Evidence, type Lane, type Outcome, callTool } from "../api";
+import { type Commitment, type Evidence, type Lane, type Outcome, callTool, ownerRoute } from "../api";
 import { YOU, actorOf } from "../home/model";
 import type { Actor, IconName } from "../parts";
 import { DAY, dateOnly, dayKey, dayLabel, hm, parseLocal } from "../time";
@@ -93,6 +93,10 @@ export const ledger = {
   entry: (name: string, kind: string) => callTool<Entry>("who_is", { name, kind }),
   reschedule: (task_id: string, deadline: string) => callTool<Outcome>("reschedule_task", { task_id, deadline, ...mine }),
   assign: (task_id: string, owner: string) => callTool<Outcome>("assign_task", { task_id, owner, ...mine }),
+  /** Your own kind, new or changed: saved at once with no card (an owner-only route, as /tokens). A bad one throws
+   *  the engine's reason. `new`: a kind that exists is refused, never changed. outcome: applied, collapsed, queued. */
+  saveKind: (plural: string, body: { one: string; description: string; fields: Record<string, Field>; new?: true }) =>
+    ownerRoute<{ kind: string; outcome: string }>("PUT", `/kinds/${encodeURIComponent(plural)}`, body),
 };
 
 // ── the kinds: the URL segment, the namespace, the words; a defined kind also has its definition ──

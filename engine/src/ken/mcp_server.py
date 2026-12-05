@@ -1623,7 +1623,7 @@ REQUIRES = {
 ROUTE_REQUIRES = {"POST /": "propose:any", "GET /today": "read:tasks", "GET /pending": "read:any"}
 # the routes only the owner principal may call (http_app's not_owner); every HTTP route is here or above
 OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "PATCH /tokens/{name}", "DELETE /tokens/{name}",
-                          "POST /secret-check",
+                          "POST /secret-check", "PUT /kinds/{plural}",
                           "POST /turns", "GET /turns", "GET /turns/{turn_id}", "POST /turns/{turn_id}/stop",
                           "POST /turns/{turn_id}/thumb", "GET /threads"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
@@ -2282,6 +2282,25 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         if body is None or not isinstance(body.get("text"), str):
             return JSONResponse({"error": 'send JSON: {"text": "..."}'}, 400)
         return JSONResponse({"secret": filters.secret(body["text"])})
+
+    @srv.custom_route("/kinds/{plural}", methods=["PUT"])
+    async def kinds_save(request: Request) -> JSONResponse:
+        """{one, description, fields, new?} -> {kind, outcome}: the owner's own kind (the Ledger's form), a new one
+        or a change, saved at once with no card after define_kind's check. A bad one is 400 with the reason, and
+        nothing is saved. With `"new": true`, a kind that exists is refused (409), never changed."""
+        if no := await not_owner():
+            return no
+        body = await json_body(request)
+        if body is None or set(body) - {"one", "description", "fields", "new"}:
+            return JSONResponse({"error": 'send JSON: {"one": "idea", "description": "...", "fields": {...}, "new": true}'}, 400)
+        plural = request.path_params["plural"]
+        if body.get("new") is True and plural in await kinds_defined():
+            return JSONResponse({"error": f"the kind {plural} exists: change it from its page"}, 409)
+        out = json.loads(await typed("save_kind", {"plural": plural, "name": body.get("one"), "fields": body.get("fields"),
+                                                   "description": body.get("description")}, source="web UI", provenance="user"))
+        if out.get("outcome") in ("applied", "collapsed", "queued"):
+            return JSONResponse({"kind": plural, "outcome": out["outcome"]}, 202 if out["outcome"] == "queued" else 200)
+        return JSONResponse({"error": out.get("text") or out.get("outcome")}, 400)
 
     # Ask (ask.py): the owner's chat with Ken. Not MCP tools, for the reason above: every OAuth app acts as
     # the owner, and a tool would put Ken's own model loop in every connected app's tool list. A turn runs in

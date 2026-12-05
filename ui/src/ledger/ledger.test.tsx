@@ -19,7 +19,7 @@ vi.mock("../api", async (real) => ({
 }));
 vi.mock("./data", async (real) => ({
   ...(await real<typeof import("./data")>()),
-  ledger: { world: vi.fn(), tasks: vi.fn(), reads: vi.fn(), entry: vi.fn(), reschedule: vi.fn(), assign: vi.fn() },
+  ledger: { world: vi.fn(), tasks: vi.fn(), reads: vi.fn(), entry: vi.fn(), reschedule: vi.fn(), assign: vi.fn(), saveKind: vi.fn() },
 }));
 const mapi = vi.mocked(api);
 const mock = vi.mocked(ledger);
@@ -270,6 +270,97 @@ describe("a kind an agent defined", () => {
     expect(within(idea).getByRole("link", { name: "agents forget" }).getAttribute("href")).toBe("/ledger/ideas/agents%20forget");
     expect(screen.getByText("Posted").nextElementSibling!.textContent).toBe("5 Dec");
     expect(screen.getByRole("link", { name: "X posts" }).getAttribute("href")).toBe("/ledger/x_posts");
+  });
+});
+
+describe("your own kind: Add a kind and Edit kind, in the peek", () => {
+  const type = (dlg: HTMLElement, label: string, value: string) => fireEvent.change(within(dlg).getByLabelText(label), { target: { value } });
+
+  it("adds and removes field rows, sends the definition, then goes to the new kind", async () => {
+    mock.world.mockResolvedValue({ ...WORLD, kinds: [POSTS] });
+    mock.saveKind.mockImplementation(() => {
+      mock.world.mockResolvedValue({ ...WORLD, kinds: [POSTS, IDEAS] });
+      return Promise.resolve({ kind: "ideas", outcome: "applied" });
+    });
+    open("/ledger/commitments");
+    const kinds = await screen.findByRole("navigation", { name: "Kinds" });
+    await within(kinds).findByRole("link", { name: "X posts" });
+    fireEvent.click(within(kinds).getByRole("button", { name: "Add a kind" }));
+    const dlg = await screen.findByRole("dialog", { name: "Add a kind" });
+    type(dlg, "Name", "Idea");
+    expect((within(dlg).getByLabelText("Plural") as HTMLInputElement).value).toBe("ideas");   // filled from the name
+    type(dlg, "What it is", "A post idea");
+    type(dlg, "Field 1 name", "title");
+    fireEvent.click(within(dlg).getAllByRole("checkbox", { name: "Required" })[0]!);
+    const add = within(dlg).getByRole("button", { name: "Add a field" });
+    for (let i = 0; i < 3; i++) fireEvent.click(add);
+    type(dlg, "Field 2 name", "status");
+    type(dlg, "Field 2 type", "enum");
+    type(dlg, "Field 2 values", "new, used , ");
+    type(dlg, "Field 3 name", "gone");
+    type(dlg, "Field 4 name", "post");
+    type(dlg, "Field 4 type", "ref");
+    expect(within(within(dlg).getByLabelText("Field 4 points to")).getAllByRole("option").map((o) => o.textContent))
+      .toEqual(["Points to…", "People", "Projects", "Decisions", "Rules", "Assets", "Facts", "X posts"]);
+    type(dlg, "Field 4 points to", "x_posts");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Remove field 3" }));
+    expect(within(dlg).queryByDisplayValue("gone")).toBeNull();
+    expect(within(dlg).getByLabelText("Field 3 name")).toHaveProperty("value", "post");   // the rows close up
+    fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mock.saveKind).toHaveBeenCalledWith("ideas", {
+      one: "idea", description: "A post idea", new: true,
+      fields: { title: { type: "text", required: true }, status: { type: "enum", values: ["new", "used"] }, post: { type: "ref", to: "x_posts" } },
+    }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("Saved the kind idea.")).toBeTruthy();
+    const ideas = await within(kinds).findByRole("link", { name: "Ideas" });
+    await waitFor(() => expect(ideas.getAttribute("aria-current")).toBe("page"));
+    expect(await screen.findByRole("table")).toBeTruthy();
+  });
+
+  it("shows the engine's reason above Save and keeps the peek open; two fields with one name never go out", async () => {
+    mock.saveKind.mockRejectedValue(new Error("reserved name: people"));
+    open("/ledger/commitments");
+    fireEvent.change(await screen.findByLabelText("Kind"), { target: { value: "+" } });   // a phone: the select's last choice
+    const dlg = await screen.findByRole("dialog", { name: "Add a kind" });
+    type(dlg, "Name", "person");
+    type(dlg, "Plural", "people");
+    type(dlg, "Field 1 name", "role");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    expect((await within(dlg).findByRole("alert")).textContent).toBe("Ken did not take it: reserved name: people");
+    expect(mock.saveKind).toHaveBeenCalledWith("people", expect.objectContaining({ one: "person" }));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Add a field" }));
+    type(dlg, "Field 2 name", "Role");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    expect((await within(dlg).findByRole("alert")).textContent).toBe("Two fields are called role.");
+    expect(mock.saveKind).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("opens Edit kind filled in on a defined kind, never on a built-in one", async () => {
+    mock.world.mockResolvedValue({ ...WORLD, kinds: [IDEAS, POSTS] });
+    mock.saveKind.mockResolvedValue({ kind: "ideas", outcome: "applied" });
+    open("/ledger/projects");
+    await screen.findByText("launch");
+    expect(screen.queryByRole("button", { name: "Edit kind" })).toBeNull();
+    cleanup();
+    open("/ledger/ideas");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit kind" }));
+    const dlg = await screen.findByRole("dialog", { name: "Edit kind" });
+    const name = within(dlg).getByLabelText("Name") as HTMLInputElement;
+    expect([name.value, name.disabled, (within(dlg).getByLabelText("Plural") as HTMLInputElement).value]).toEqual(["idea", true, "ideas"]);
+    expect(within(dlg).getByLabelText("What it is")).toHaveProperty("value", "a post idea from the owner");
+    expect([1, 2, 3, 4].map((n) => (within(dlg).getByLabelText(`Field ${n} name`) as HTMLInputElement).value)).toEqual(["title", "status", "source", "post"]);
+    expect(within(dlg).getAllByRole("checkbox", { name: "Required" }).map((c) => (c as HTMLInputElement).checked)).toEqual([true, false, false, false]);
+    expect(within(dlg).getByLabelText("Field 2 values")).toHaveProperty("value", "new, used, dropped");
+    expect(within(dlg).getByLabelText("Field 4 points to")).toHaveProperty("value", "x_posts");
+    fireEvent.click(within(dlg).getByRole("button", { name: "Remove field 3" }));
+    fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(mock.saveKind).toHaveBeenCalledWith("ideas", {
+      one: "idea", description: "a post idea from the owner",
+      fields: { title: { type: "text", required: true }, status: { type: "enum", values: ["new", "used", "dropped"] }, post: { type: "ref", to: "x_posts" } },
+    }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });
 

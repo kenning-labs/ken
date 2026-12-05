@@ -2,8 +2,12 @@
 owner's yes; the gate checks every write to a defined kind against its definition, with no judge, and
 says why it refuses one; plain rights cover the defined kinds, scoped ones never; the reads show the
 fields. The data is invented."""
+import asyncio
 import json
 from datetime import datetime, timedelta
+
+import httpx
+import pytest
 
 from ken import db, mcp_server, principals
 from ken.consent import gate
@@ -265,3 +269,76 @@ async def test_reads_show_a_defined_kind(tmp_path):
     tid, _ = await store.add_task("draft a post from agents forget", gate.Provenance.USER_STATED)
     rel = (await _as(WRITER, "get_context", task_id=tid))["related"]
     assert rel[0]["kind"] == "idea" and rel[0]["fields"]["status"] == "used"
+
+
+# ── the owner's own kind: PUT /kinds/<plural> (the Ledger's form), saved at once with no card ──
+
+async def _put(c, plural, body, token="owner-secret"):
+    """PUT /kinds/<plural> while an engine runs the inbox (the route waits for the engine's answer)."""
+    eng = Engine()
+    eng.judge = _NoJudge()
+    req = asyncio.create_task(c.put(f"/kinds/{plural}", headers={"authorization": f"Bearer {token}"}, json=body))
+    while not req.done():
+        await eng.pump_inbox()
+        await asyncio.sleep(0.02)
+    return req.result()
+
+
+@pytest.fixture
+async def http(tmp_path):
+    await _fresh(tmp_path)
+    app = mcp_server.http_app("owner-secret")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        yield c
+
+
+def _kind(fields, one="idea", **kw):
+    return {"one": one, "description": f"a {one} for the X loop", "fields": fields, **kw}
+
+
+async def test_the_owner_saves_a_kind_at_once_and_changes_it(http):
+    idea = {k: v for k, v in IDEA.items() if k != "post"}
+    r = await _put(http, "ideas", _kind(idea, new=True))
+    assert (r.status_code, r.json()) == (200, {"kind": "ideas", "outcome": "applied"})
+    assert await mcp_server.pending_cards() == []                          # no card: the owner's own edit
+    w = json.loads(await mcp_server.world())
+    assert [(k["kind"], k["one"], list(k["fields"])) for k in w["kinds"]] == [("ideas", "idea", list(idea))]
+    (row,) = await store.history("structured", "kinds.ideas", 5)
+    assert (row["principal"], row["provenance"]) == ("owner", "user_instructed")
+    r = await _put(http, "ideas", _kind({**idea, "pillar": {"type": "text"}}))   # a change: no card either
+    assert r.json()["outcome"] == "applied" and await mcp_server.pending_cards() == []
+    assert "pillar" in json.loads(await mcp_server.world())["kinds"][0]["fields"]
+    assert (await _put(http, "ideas", _kind({**idea, "pillar": {"type": "text"}}))).json()["outcome"] == "collapsed"
+    r = await _put(http, "ideas", _kind(idea, new=True))                   # Add a kind never changes one that exists
+    assert r.status_code == 409 and "exists" in r.json()["error"]
+    assert "pillar" in json.loads(await mcp_server.world())["kinds"][0]["fields"]
+    # a ref to another kind, then a ref to this one
+    r = await _put(http, "x_posts", _kind({**POST, "idea": {"type": "ref", "to": "ideas"}}, one="x_post"))
+    assert r.json()["outcome"] == "applied"
+    assert (await _put(http, "ideas", _kind(IDEA))).json()["outcome"] == "applied"
+
+
+async def test_a_bad_kind_says_why_and_saves_nothing(http):
+    bad = [("people", _kind(IDEA, one="person"), "reserved name: people"),           # a built-in kind never changes
+           ("tasks", _kind(IDEA, one="task"), "reserved name: tasks"),
+           ("ideas", _kind({"x": {"type": "number"}}), "x: type must be one of"),
+           ("ideas", _kind({"s": {"type": "enum", "values": []}}), "an enum needs `values`"),
+           ("ideas", _kind({"p": {"type": "ref", "to": "ghosts"}}), "p: a ref needs `to`"),
+           ("ideas", _kind({}), "fields: a JSON object")]
+    for plural, body, why in bad:
+        r = await _put(http, plural, body)
+        assert r.status_code == 400 and why in r.json()["error"], (plural, r.json())
+    r = await http.put("/kinds/ideas", headers={"authorization": "Bearer owner-secret"}, json={**_kind(IDEA), "x": 1})
+    assert r.status_code == 400 and "send JSON" in r.json()["error"]
+    assert not await store.get_structured("kinds.") and await mcp_server.pending_cards() == []
+
+
+async def test_only_the_owner_saves_a_kind_at_once(http):
+    reader, _ = await principals.add("reader", ["read"])
+    agent, _ = await principals.add("agent", ["read", "propose", "as-owner"])
+    for tok in (reader, agent):
+        r = await http.put("/kinds/ideas", headers={"authorization": f"Bearer {tok}"}, json=_kind(IDEA))
+        assert r.status_code == 403
+    out = await _write("save_kind", {"plural": "ideas", "name": "idea", "fields": IDEA, "description": "x"}, who="writer")
+    assert out["outcome"] == "forbidden"                                   # the engine refuses it too
+    assert not await store.get_structured("kinds.")

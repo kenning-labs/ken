@@ -334,7 +334,7 @@ function useEdit(onClose: () => void) {
   return { busy, err, run };
 }
 
-function Buttons({ busy, ok, err, onSave, onCancel }: { busy: boolean; ok: boolean; err: string; onSave: () => void; onCancel: () => void }) {
+export function Buttons({ busy, ok, err, onSave, onCancel }: { busy: boolean; ok: boolean; err: string; onSave: () => void; onCancel: () => void }) {
   return (
     <>
       {err && <p className="perr" role="alert">{err}</p>}

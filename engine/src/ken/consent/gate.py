@@ -730,7 +730,10 @@ async def _apply(proposal, *, conversation_id: str, author: str) -> str:
         own_new = proposal.provenance in (Provenance.USER_INSTRUCTED, Provenance.USER_STATED) \
             and not any(e.kind == kind for e in await store.get_structured(kind)) \
             and not await _open_ask_for(conversation_id, kind)
-        if consent_level(kind) == "fast_track" or own_new:
+        # the owner's own kind (save_kind, the Ledger's form) lands at once, a change too. Only save_kind sends a
+        # definition with a user provenance: define_kind always sends an agent's, so an agent's kind is a card.
+        own_kind = kind.startswith("kinds.") and proposal.provenance is Provenance.USER_INSTRUCTED
+        if consent_level(kind) == "fast_track" or own_new or own_kind:
             # untrusted content must never fast-track silently, even into a fast-track
             # namespace: a WORLD-provenance preference/pattern cards like any other WORLD
             # write. KEEP is the only structured verdict that writes a new value here

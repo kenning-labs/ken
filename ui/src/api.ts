@@ -209,7 +209,7 @@ export interface Principal {
   tokens: { id: string; revoked: boolean; last_used_at: number | null }[];
 }
 
-async function ownerRoute<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function ownerRoute<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
     credentials: "same-origin",

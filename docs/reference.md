@@ -82,7 +82,10 @@ with no MCP (a phone Shortcut, a script, an n8n flow). Each takes the same token
 | `/turns` | Ask, below | the owner only |
 
 The owner's routes for agents and their tokens (`/tokens`) take the web UI's session only, so no
-agent can make tokens.
+agent can make tokens. So does `PUT /kinds/<plural>` `{one, description, fields, new?}`, the Ledger's "Add a
+kind" and "Edit kind": your own kind, saved at once with no card after the same check as `define_kind`. A bad
+one is 400 with the reason, and nothing is saved. With `"new": true`, a kind that exists is 409. A built-in
+kind's name is reserved, so it never changes.
 
 ## Ask: your chat with Ken
 

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Add a kind: you define and change record kinds yourself, in the Ledger. "Add a kind" (with a plus, at the end
+  of the kind switcher; on a phone, the last choice of its select) opens a form in the peek: the name, the
+  plural (filled from the name), one sentence on what it is, and a row per field (name, type, required; the
+  values of an enum, comma-separated; the kind a ref points to). Save goes to the new kind. A defined kind's
+  page has "Edit kind": the same form, filled in; its name and plural stay. A built-in kind has no form.
+  - `PUT /kinds/<plural>` `{one, description, fields, new?}`, an owner-only route (as `/tokens`): your own
+    kind, saved at once with no card, as your other own edits (Mark done, Change deadline). It runs the same
+    check as `define_kind` (reserved names, types, enum values, ref targets) and answers 400 with the reason
+    on a bad one, and nothing is saved. With `"new": true`, a kind that exists is 409, never changed. Agent
+    and reader tokens get 403.
+  - An agent's `define_kind` is as before: always a card.
+
 - Ask: three fixes to card threads and threads.
   - A card thread pins one line: the card's question and its answers (or what you said). A tap on the
     question opens the whole card (what each answer does, Now and Proposed, who asked, the evidence) over the

@@ -160,6 +160,43 @@ async def test_a_good_write_is_a_card_then_merges_clears_and_refs(tmp_path):
     assert (await _write("forget", {"kind": "idea", "name": "agents forget"}, who="owner"))["outcome"] in ("pending", "retired")
 
 
+async def test_a_card_says_a_kind_and_a_record_in_words(tmp_path):
+    await _fresh(tmp_path)
+    await _yes(await _define("idea", {k: v for k, v in IDEA.items() if k != "post"}))
+    body = await _define("x_post", POST)
+    (c,) = await mcp_server.pending_cards()
+    assert c["question"] == ('Kind "x_post" (X posts): a x_post for the X loop. '
+                             "Fields: url (url, required); posted (date); idea (ref to ideas).")
+    assert c["json"] == {"proposed": {"one": "x_post", "description": "a x_post for the X loop",
+                                      "fields": {**POST, "idea": {"type": "ref", "to": "ideas"}}}, "current": None}
+    await _yes(body)
+    await _define("idea", IDEA)                          # a change: the kind it replaces, in words too
+    (c,) = await mcp_server.pending_cards()
+    assert c["title"] == "Update kind" and c["current"].startswith('Kind "idea" (Ideas): a idea for the X loop. Fields: ')
+    assert "status (enum: new | used | dropped, required)" in c["current"] and "post (ref to x_posts)" in c["question"]
+    await _yes({"outcome": "pending", "cards": [c["card_id"]]})
+    # a record: its fields in the kind's order, a ref by its record's name
+    await _yes(await _write("remember", {"kind": "idea", "name": "agents forget", "fields": GOOD}))
+    await _write("remember", {"kind": "idea", "name": "agents forget", "fields": {"status": "used"}})
+    await _write("remember", {"kind": "x_post", "name": "x-1205", "fields": {"url": "https://x.com/a/1", "idea": "agents forget"}})
+    idea, post = await mcp_server.pending_cards()
+    assert idea["current"] == "title: Agents forget; angle: a brain for your agents; status: new"
+    assert idea["question"] == "title: Agents forget; angle: a brain for your agents; status: used"
+    assert idea["json"]["proposed"] == {**GOOD, "status": "used"} and idea["json"]["current"] == GOOD
+    assert post["question"] == "url: https://x.com/a/1; idea: Agents forget"
+    assert "] title: Agents forget; angle: " in mcp_server.render_card(idea)          # `ken cards` and the digest too
+
+
+async def test_a_card_on_a_built_in_kind_is_as_it_was(tmp_path):
+    await _fresh(tmp_path)
+    await _kinds_ready()
+    async def keep(proposal, *, message, existing):
+        return _judge.keep()
+    await _write("remember", {"kind": "person", "name": "ruth", "note": '{"title": "Ruth runs ops"}'}, judge=keep)
+    (c,) = await mcp_server.pending_cards()
+    assert c["question"] == '{"title": "Ruth runs ops"}' and "json" not in c
+
+
 async def test_a_built_in_kind_still_takes_an_empty_note(tmp_path):
     await _fresh(tmp_path)
     async def keep(proposal, *, message, existing):

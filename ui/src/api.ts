@@ -46,6 +46,8 @@ export interface Card {
   links?: { rel: string; name: string }[];
   evidence?: Evidence[];
   items?: { kind: string; name: string; note: string }[];
+  // a card about a kind (kinds.<plural>) or a record of a defined kind: the JSON as stored, parsed
+  json?: { proposed: Record<string, unknown> | null; current: Record<string, unknown> | null };
   // done: the receipt after each answer (past tense); effect: what each answer does (present tense)
   show: { question: string; yes: string; no: string; done: [string, string]; effect?: [string, string] };
 }

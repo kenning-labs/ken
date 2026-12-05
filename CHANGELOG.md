@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- A card about a kind, or about a record of a defined kind, says it in words, not as the JSON Ken stores.
+  - The card API (`pending`, `cards`, `card`, `answer`; also `ken cards` and the digest): `question`,
+    `current` and `existing` read 'Kind "x_post" (X posts): A post published on X. Fields: url (url,
+    required); idea (ref to ideas); ...' or 'title: Agents forget; status: new' (the kind's field order, a ref
+    by its record's name). The new key `json` = `{proposed, current}` keeps the JSON as stored, parsed: an
+    edit still takes JSON. Storage does not change, and a card about a built-in kind is as before.
+  - Home and Ask: Now and Proposed show a kind's description and its fields (type, required, enum values,
+    what a ref points to), and a record's fields as label and value, as its Ledger page shows them.
+
 - Add a kind: you define and change record kinds yourself, in the Ledger. "Add a kind" (with a plus, at the end
   of the kind switcher; on a phone, the last choice of its select) opens a form in the peek: the name, the
   plural (filled from the name), one sentence on what it is, and a row per field (name, type, required; the

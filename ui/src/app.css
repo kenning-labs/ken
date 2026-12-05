@@ -242,6 +242,15 @@ a.chip:hover { text-decoration: underline; }
 }
 .pkf dd .chip { white-space: normal; height: auto; padding-block: 5px; }
 .pkf dd .chip > span { overflow: visible; overflow-wrap: anywhere; }
+/* a card about a kind or a record of one: its fields, never its JSON */
+.kd { display: block; width: 100%; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.kfs { width: 100%; list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 18px; }
+.kfs > * { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.kfs b { flex: none; font-weight: 600; }
+.kfs dt { flex: none; min-width: 64px; font-size: inherit; color: var(--muted); }
+.kfs > li > span { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.kfs dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.kfs .chip { height: auto; padding-block: 2px; white-space: normal; }
 .pkl { list-style: none; margin: 0; padding: 0; }
 .pkl > li {
   display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line);

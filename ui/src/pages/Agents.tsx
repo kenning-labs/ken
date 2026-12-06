@@ -1,15 +1,17 @@
 // Agents: each agent with its own token, its rights and what it did this week. Tokens live here:
-// Plug in makes one (PlugIn.tsx), Revoke stops one. The data: GET /tokens (owner only), changes(since
-// Monday) for the writes and the yes count, reads(since Monday), and pending for what waits.
+// Plug in makes one (PlugIn.tsx), Replace the token makes a new one for a lost one, Revoke stops the agent.
+// The data: GET /tokens (owner only), changes(since Monday) for the writes and the yes count, reads(since
+// Monday), and pending for what waits.
 import * as Popover from "@radix-ui/react-popover";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { type Card, type Change, type Principal, api, tokens } from "../api";
 import { RightsGrid, WEB_READ, canRead, rightsLine, toggle, type Verb } from "../agents/rights";
-import { Face, Icon, State, toast } from "../parts";
+import { Face, Icon, Peek, State, toast } from "../parts";
 import { kindOfNoun } from "../ledger/data";
 import { ago, dayLabel, dayKey, hm, isoLocal, parseLocal, shortDate, weekStart } from "../time";
+import { Setup, TokenRow, platOf } from "./PlugIn";
 import "../screens.css";
 
 const agent = (id: string) => ({ key: id, kind: "agent" as const, name: id });
@@ -274,6 +276,7 @@ export function AgentPage() {
           {waits > 0 && <><dt>Waiting</dt><dd><Link to="/">{waits} {waits === 1 ? "needs" : "need"} you</Link></dd></>}
         </dl>
         <div className="act2">
+          <Replace p={p} />
           <Revoke p={p} />
         </div>
       </aside>
@@ -283,6 +286,67 @@ export function AgentPage() {
 
 function Back() {
   return <Link className="back" to="/agents"><Icon name="go" />Agents</Link>;
+}
+
+/** Replace the token, for a token that is lost: one new token with the same rights, then every other live token
+ *  of this agent stops. The confirm and the new token (shown once, with its setup) float over the page. */
+function Replace({ p }: { p: Principal }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [made, setMade] = useState<string | null>(null);
+  const [show, setShow] = useState(false);
+  const [plat, label] = platOf(p.platform);
+  const btn = useRef<HTMLButtonElement>(null);
+  const go = async () => {
+    setBusy(true);
+    try {
+      const r = await tokens.add({ name: p.id });
+      setOpen(false);
+      btn.current?.focus();   // the confirm goes: the peek opens from this button, and gives the focus back to it
+      setMade(r.token);       // it exists now: show it, also when an old token could not be stopped
+      try {
+        const mine = (await tokens.list()).find((x) => x.id === p.id)?.tokens ?? [];
+        await Promise.all(mine.filter((t) => !t.revoked && t.id !== r.id).map((t) => tokens.revoke(p.id, t.id)));
+        toast(`Replaced the token of ${p.id}. The old token does not work now.`);
+      } catch (e) {
+        toast(`An old token of ${p.id} still works: ${(e as Error).message}. Replace the token again.`);
+      }
+    } catch (e) {
+      toast(`Could not replace the token of ${p.id}: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+      void qc.invalidateQueries({ queryKey: ["tokens"] });
+    }
+  };
+  const close = () => { setMade(null); setShow(false); };
+  return (
+    <>
+      <Popover.Root open={open} onOpenChange={setOpen}>
+        <Popover.Trigger asChild>
+          <button ref={btn} type="button" className={p.revoked ? "btn off" : "btn"} disabled={p.revoked}
+            aria-hidden={p.revoked}>Replace the token</button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content className="pop confirm" role="alertdialog" aria-label={`Replace the token of ${p.id}`} side="bottom"
+            align="start" sideOffset={8} collisionPadding={16}>
+            <p>The old token stops at once. Ken shows the new token one time.</p>
+            <div className="inl">
+              <button type="button" className="btn sm pri" disabled={busy} onClick={() => void go()}>Replace</button>
+              <Popover.Close className="btn sm">Keep</Popover.Close>
+            </div>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+      <Peek open={made !== null} onOpenChange={(o) => !o && close()} kicker="Token" title={`New token for ${p.id}`}
+        footer={<button type="button" className="btn sm" onClick={close}>Done</button>}>
+        <p className="note">Shown once: Ken keeps only a fingerprint. Copy it now. Put it where {p.id} runs, in place of the old token.</p>
+        <TokenRow token={made} show={show} onShow={setShow} />
+        <h3>{label} setup</h3>
+        <Setup plat={plat} name={p.id} token={made} show={show} />
+      </Peek>
+    </>
+  );
 }
 
 /** Revoke, with a confirm that floats over the page: a click never moves anything. */

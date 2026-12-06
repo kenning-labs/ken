@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Agents: you can use a revoked name again, and a lost token has a fix.
+  - Plug in accepts the name of a revoked agent. The agent is live again, with the rights and the platform you
+    pick, one new token and a new "Plugged in" date. Its old tokens stay revoked. `ken token add NAME --rights ...`
+    does the same. Before, Ken refused a revoked name for ever: `POST /tokens` with `"new": true` answered 409,
+    and `ken token add` said "choose another name". A live name is still refused (409). The `token_added` audit
+    row of a name that was revoked has `"revived": true`.
+  - An agent's page has "Replace the token". After you confirm, Ken makes one new token with the same rights,
+    stops the other tokens of that agent, and shows the new token one time with the setup for its platform. The
+    agent keeps its name, its rights and its history.
+
 - Plug in and an agent's page: you decide the rights of a bot that reads the web (Grok). Every preset and every
   switch works for it, as for any platform. Grok still starts Write-only, the safe choice. While a Grok agent
   has a read right, one line under its rights says the risk: a post on the web can tell it to copy what it

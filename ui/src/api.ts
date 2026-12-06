@@ -227,10 +227,13 @@ export async function ownerRoute<T>(method: string, path: string, body?: unknown
 export const tokens = {
   list: () => ownerRoute<{ principals: Principal[] }>("GET", "/tokens").then((r) => r.principals),
   /** The token is in this answer only: Ken keeps its sha256. */
-  /** `new`: a name in use is refused (409), never a second token for it. */
-  add: (body: { name: string; rights: string[]; platform: string; new: true }) =>
+  /** `new`: a live name is refused (409), never a second token for it; a revoked name is live again. Only a
+   *  `name`: one more token for that live agent, with its rights. */
+  add: (body: { name: string; rights?: string[]; platform?: string; new?: true }) =>
     ownerRoute<{ name: string; id: string; token: string }>("POST", "/tokens", body),
   setRights: (name: string, rights: string[]) =>
     ownerRoute<{ name: string; rights: string[] }>("PATCH", `/tokens/${encodeURIComponent(name)}`, { rights }),
-  revoke: (name: string) => ownerRoute<{ revoked: boolean }>("DELETE", `/tokens/${encodeURIComponent(name)}`),
+  /** The agent and all its tokens; with `token` (a short id), that one token only. */
+  revoke: (name: string, token?: string) =>
+    ownerRoute<{ revoked: boolean }>("DELETE", `/tokens/${encodeURIComponent(name)}${token ? `?token=${token}` : ""}`),
 };

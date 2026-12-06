@@ -162,7 +162,7 @@ def any_token_sync() -> bool:
 
 
 class NameInUse(ValueError):
-    """POST /tokens with "new": the name already has a principal (live or revoked)."""
+    """POST /tokens with "new": the name already has a live principal."""
 
 
 async def _audit(kind: str, name: str, **reason) -> None:
@@ -182,8 +182,10 @@ def _check_rights(rights) -> None:
 
 
 async def add(name: str, rights: list[str] | None, platform: str = "", *, new: bool = False) -> tuple[str, str]:
-    """A new token for principal `name` (created with `rights` and `platform` when new; an existing
-    principal keeps them unless `rights` is given). With `new`, an existing name is refused (NameInUse).
+    """A new token for principal `name` (created with `rights` and `platform` when new; a live
+    principal keeps them unless `rights` is given). With `new`, a live name is refused (NameInUse).
+    A revoked name becomes live again, as a new one: `rights` and `platform` from this call, a new
+    `created_at`, and this one token. Its old tokens stay revoked.
     Returns (the token, shown once; its short id)."""
     if not _NAME.match(name or ""):
         raise ValueError("a name is 1-40 characters: a-z, 0-9 and '-', starting with a letter or digit")
@@ -194,22 +196,27 @@ async def add(name: str, rights: list[str] | None, platform: str = "", *, new: b
     now = now_ms()
     async with _db.get_db() as c:
         row = await (await c.execute("SELECT revoked_at, rights FROM principals WHERE id=?", (name,))).fetchone()
-        if row is not None and new:
+        revived = row is not None and bool(row["revoked_at"])
+        if row is not None and new and not revived:
             raise NameInUse(f"'{name}' is in use; choose another name")
-        if row is not None and row["revoked_at"]:
-            raise ValueError(f"'{name}' is revoked; choose another name")
         was = None if row is None else json.loads(row["rights"])
-        if row is None:
+        if row is None or revived:
             if not rights:
-                raise ValueError("a new principal needs --rights")
-            await c.execute("INSERT INTO principals (id, rights, created_at, platform) VALUES (?,?,?,?)",
+                raise ValueError("a new principal needs --rights" if row is None
+                                 else f"'{name}' is revoked; give --rights to make it live again")
+            await c.execute("INSERT INTO principals (id, rights, created_at, platform) VALUES (?,?,?,?) "
+                            "ON CONFLICT(id) DO UPDATE SET rights=excluded.rights, created_at=excluded.created_at, "
+                            "platform=excluded.platform, revoked_at=NULL",
                             (name, json.dumps(sorted(set(rights))), now, platform or None))
+            # a token of the name's earlier life never works again (revoke() stamped each one; this makes sure)
+            await c.execute("UPDATE tokens SET revoked_at=? WHERE principal=? AND revoked_at IS NULL", (now, name))
         elif rights:
             await c.execute("UPDATE principals SET rights=? WHERE id=?", (json.dumps(sorted(set(rights))), name))
         await c.execute("INSERT INTO tokens (hash, principal, created_at) VALUES (?,?,?)", (_hash(token), name, now))
         await c.commit()
     await _audit("token_added", name, token=_hash(token)[:8], platform=platform or None,
-                 to=sorted(set(rights)) if rights else was, **({"from": was} if was is not None else {}))
+                 to=sorted(set(rights)) if rights else was, **({"from": was} if was is not None else {}),
+                 **({"revived": True} if revived else {}))
     return token, _hash(token)[:8]
 
 

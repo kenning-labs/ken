@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { type Card, type Change, type Principal, api, tokens } from "../api";
-import { RightsGrid, rightsLine, toggle, type Verb } from "../agents/rights";
+import { RightsGrid, WEB_READ, canRead, rightsLine, toggle, type Verb } from "../agents/rights";
 import { Face, Icon, State, toast } from "../parts";
 import { kindOfNoun } from "../ledger/data";
 import { ago, dayLabel, dayKey, hm, isoLocal, parseLocal, shortDate, weekStart } from "../time";
@@ -197,6 +197,7 @@ export function AgentPage() {
   const myReads = reads.data?.agents.find((a) => a.who === name)?.reads ?? 0;
   const writes = week.data?.counts?.by_who?.[name] ?? 0;
   const live = p.tokens.filter((t) => !t.revoked).length;
+  const warn = canRead(p.rights) && !p.revoked;
 
   const flip = (verb: Verb, kind: string) => {
     const next = toggle(p.rights, verb, kind);
@@ -257,6 +258,7 @@ export function AgentPage() {
           <span className={p.revoked ? "off" : undefined} aria-hidden={p.revoked}>A change counts at once, for every token of this agent.</span>
           <span className={p.revoked ? undefined : "off"} aria-hidden={!p.revoked}>Revoked: its rights no longer count.</span>
         </p>
+        {/grok/i.test(p.platform ?? "") && <p className="rgn stk"><span className={warn ? "late" : "late off"} aria-hidden={!warn}>{WEB_READ}</span></p>}
       </div>
 
       <aside className="props" aria-labelledby="h-props">

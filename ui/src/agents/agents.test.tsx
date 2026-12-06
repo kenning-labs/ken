@@ -231,18 +231,34 @@ describe("Plug in an agent", () => {
     }
   });
 
-  it("gives a bot that reads the web no read right", async () => {
+  it("starts a bot that reads the web Write-only, and warns when you give it Read", async () => {
     show("/agents/new");
-    fireEvent.click(screen.getByRole("button", { name: "Grok" }));
-    expect(screen.getByRole("button", { name: "Write-only" })).toHaveProperty("ariaPressed", "true");
-    expect(screen.getByRole("button", { name: "Read only" })).toHaveProperty("disabled", true);
-    expect(screen.getByRole("button", { name: "Read + propose" })).toHaveProperty("disabled", true);
+    const warned = () => !screen.getByText(/^Grok reads the web\./).closest(".off");
+    for (const grok of ["Grok Bot", "Grok Build"]) {
+      fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+      fireEvent.click(screen.getByRole("button", { name: grok }));
+      expect(screen.getByRole("button", { name: "Write-only" })).toHaveProperty("ariaPressed", "true");
+      expect(warned()).toBe(false);
+      fireEvent.click(screen.getByRole("button", { name: "Read + propose" }));    // the owner decides
+      expect(screen.getByRole("button", { name: "Read + propose" })).toHaveProperty("ariaPressed", "true");
+      expect(warned()).toBe(true);
+    }
+    expect(document.querySelector(".snips > :not(.off) pre")!.textContent).toContain("grok mcp add --transport http ken");
+    fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+    expect(warned()).toBe(false);                                              // only for Grok
+  });
+
+  it("warns on a Grok agent's page while it may read", async () => {
+    mtok.list.mockResolvedValue([agent("grok", { platform: "Grok Bot", rights: ["read:people", "propose"] })]);
+    show("/agents/grok");
+    expect(await screen.findByText(/^Grok reads the web\./)).toBeTruthy();
+    expect(screen.getByText(/^Grok reads the web\./).classList.contains("off")).toBe(false);
   });
 
   it("keeps every platform's setup in one cell, so a switch never changes the height", () => {
     show("/agents/new");
     const cell = document.querySelector(".snips")!;
-    expect(cell.children).toHaveLength(6);
+    expect(cell.children).toHaveLength(7);
     const shown = () => [...cell.children].filter((c) => !c.classList.contains("off"));
     expect(shown()).toHaveLength(1);
     expect(shown()[0]!.textContent).toContain("claude mcp add");

@@ -19,6 +19,9 @@ export type Verb = "read" | "propose";
 export const has = (rights: string[], verb: Verb, kind: string) => rights.includes(verb) || rights.includes(`${verb}:${kind}`);
 export const canRead = (rights: string[]) => rights.some((r) => r === "read" || r.startsWith("read:"));
 
+/** A bot that reads the web (Grok) may get a read right: the owner decides. This line says the risk. */
+export const WEB_READ = "Grok reads the web. A post on the web can tell it to copy what it reads in Ken. Give it a read right only if you accept this risk.";
+
 /** The rights with one switch flipped. Every kind on is plain `read` (or `propose`), so it also covers a kind added later. */
 export function toggle(rights: string[], verb: Verb, kind: string): string[] {
   const on = KINDS.filter((k) => has(rights, verb, k.key) !== (k.key === kind));

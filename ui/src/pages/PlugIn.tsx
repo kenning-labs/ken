@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { hosted, tokens } from "../api";
-import { RightsGrid, rightsLine, toggle } from "../agents/rights";
+import { RightsGrid, WEB_READ, canRead, rightsLine, toggle } from "../agents/rights";
 import { Icon, Peek, copy, toast } from "../parts";
 import { hm } from "../time";
 import "../screens.css";
@@ -14,7 +14,8 @@ import "../screens.css";
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 export const PLATFORMS = [
-  ["claude", "Claude Code"], ["paperclip", "Paperclip"], ["grok", "Grok"], ["codex", "Codex"], ["n8n", "n8n"], ["mcp", "Any MCP / HTTP"],
+  ["claude", "Claude Code"], ["paperclip", "Paperclip"], ["grok-bot", "Grok Bot"], ["grok-build", "Grok Build"], ["codex", "Codex"],
+  ["n8n", "n8n"], ["mcp", "Any MCP / HTTP"],
 ] as const;
 type Plat = (typeof PLATFORMS)[number][0];
 
@@ -37,9 +38,11 @@ export function snippet(p: Plat, url: string, t: string, name: string): [string,
     case "paperclip":
       return ["Add this to the agent's MCP config. Then move the token to Paperclip's secret store.",
         `{\n  "mcpServers": {\n    "ken": {\n      "type": "http",\n      "url": "${url}",\n      "headers": {\n        "Authorization": "Bearer ${t}"\n      }\n    }\n  }\n}`];
-    case "grok":
-      return ["In Grok: add a remote MCP server with this URL and header. A bot that reads the web gets Write-only.",
+    case "grok-bot":
+      return ["In the Grok app: open the bot's connector settings. Add a remote MCP server with this URL and header.",
         `URL     ${url}\nHeader  Authorization: Bearer ${t}`];
+    case "grok-build":
+      return ["Run this once in a terminal.", `grok mcp add --transport http ken \\\n  ${url} \\\n  --header "Authorization: Bearer ${t}"`];
     case "codex":
       return ["Add this to ~/.codex/config.toml.", `[mcp_servers.ken]\nurl = "${url}"\nhttp_headers = { Authorization = "Bearer ${t}" }`];
     case "n8n":
@@ -87,7 +90,7 @@ export function PlugIn() {
   const label = PLATFORMS.find((p) => p[0] === plat)![1];
   const ok = NAME.test(name);
   const preset = PRESETS.findIndex((p) => same(p.rights, rights));   // -1: customized
-  const web = plat === "grok";                                         // a bot that reads the web: no read right
+  const warn = plat.startsWith("grok") && canRead(rights);           // a bot that reads the web, with a read right
   const tok = made && show ? made.token : MASK;
 
   // the first call: the new token's last_used_at, read every 3 s until it is set
@@ -131,7 +134,7 @@ export function PlugIn() {
         <div className="seg" role="group" aria-labelledby="lb-plat">
           {PLATFORMS.map(([k, l]) => (
             <button key={k} type="button" aria-pressed={plat === k} disabled={made !== null && plat !== k}
-              onClick={() => { setPlat(k); if (k === "grok") setRights(["propose"]); }}>{l}</button>
+              onClick={() => { setPlat(k); if (k.startsWith("grok")) setRights(["propose"]); }}>{l}</button>
           ))}
         </div>
       </Step>
@@ -139,7 +142,7 @@ export function PlugIn() {
       <Step n={3} done={made !== null} title={<span id="lb-pre">Rights</span>}>
         <div className="seg" role="group" aria-labelledby="lb-pre">
           {PRESETS.map((p, i) => (
-            <button key={p.key} type="button" aria-pressed={preset === i} disabled={made !== null || (web && p.rights.some((r) => r === "read"))}
+            <button key={p.key} type="button" aria-pressed={preset === i} disabled={made !== null}
               onClick={() => setRights([...p.rights])}>{p.label}</button>
           ))}
         </div>
@@ -149,6 +152,7 @@ export function PlugIn() {
             <button type="button" className="lnk in" aria-haspopup="dialog" disabled={made !== null} onClick={() => setPeek(true)}>Customize</button>
           </small>
         ))} />
+        <Stack on={warn ? 1 : 0} parts={[null, <small className="late">{WEB_READ}</small>]} />
       </Step>
 
       <Step n={4} done={made !== null} title="Token">
@@ -209,7 +213,6 @@ export function PlugIn() {
         footer={<button type="button" className="btn sm" onClick={() => setPeek(false)}>Done</button>}>
         <p className="note">Read lets it see a kind. Propose lets it suggest a change; you answer each one on a card.</p>
         <RightsGrid name={n} rights={rights} onToggle={(verb, kind) => {
-          if (web && verb === "read") return toast("A bot that reads the web gets no read right: it proposes only.");
           const next = toggle(rights, verb, kind);
           if (!next.length) return toast("Keep at least one right on.");
           setRights(next);

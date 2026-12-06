@@ -150,6 +150,7 @@ section.gone li a:hover b { text-decoration: underline; }
 .pstep input[aria-invalid="true"] { border-color: var(--alarm); }
 .pstep input:disabled { color: var(--muted); }
 .pstep small { display: block; margin-top: 8px; font-size: 13px; line-height: 18px; color: var(--muted); }
+.pstep small.late { color: var(--alarm); }
 .pstep small .lnk { vertical-align: baseline; }
 .tok { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 44px; margin-top: 4px; }
 .tok code {

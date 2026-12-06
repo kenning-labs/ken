@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Plug in and an agent's page: you decide the rights of a bot that reads the web (Grok). Every preset and every
+  switch works for it, as for any platform. Grok still starts Write-only, the safe choice. While a Grok agent
+  has a read right, one line under its rights says the risk: a post on the web can tell it to copy what it
+  reads in Ken. Nothing blocks. The engine did not block it before either.
+  - Plug in has two Grok platforms: Grok Bot (the Grok app: a remote MCP server in the bot's connector
+    settings) and Grok Build (the `grok` CLI: `grok mcp add --transport http ken <url> --header ...`). An agent
+    plugged in as "Grok" before shows as before.
+  - A Plug in hint in red (this warning, a bad name, a refused token) now shows red: a step's grey text
+    style hid the red before.
+
 - A card about a kind, or about a record of a defined kind, says it in words, not as the JSON Ken stores.
   - The card API (`pending`, `cards`, `card`, `answer`; also `ken cards` and the digest): `question`,
     `current` and `existing` read 'Kind "x_post" (X posts): A post published on X. Fields: url (url,

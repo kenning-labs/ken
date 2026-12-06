@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Agents, an agent's page, Revoke and Plug in, with the engine's tools and token routes mocked.
+// Agents, an agent's page, Replace the token, Revoke and Plug in, with the engine's tools and token routes mocked.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
@@ -152,6 +152,35 @@ describe("An agent's page", () => {
     await waitFor(() => expect(mtok.revoke).toHaveBeenCalledWith("writer"));
     expect(await screen.findByText(/Revoked writer/)).toBeTruthy();
     await waitFor(() => expect(screen.getByRole("button", { name: "Read commitments" })).toHaveProperty("disabled", true));
+    expect(screen.queryByRole("button", { name: "Replace the token" })).toBeNull();   // a revoked agent: Plug in again
+  });
+
+  it("replaces a lost token after the confirm: one new token, the old one stops, the new one shows once", async () => {
+    const tokensOf = [{ id: "old11111", revoked: false, last_used_at: NOW - 60_000 }, { id: "old00000", revoked: true, last_used_at: null }];
+    mtok.list.mockResolvedValueOnce([agent("notes", { platform: "Paperclip", tokens: tokensOf })])
+      .mockResolvedValue([agent("notes", { platform: "Paperclip", tokens: [...tokensOf, { id: "new22222", revoked: false, last_used_at: null }] })]);
+    mtok.add.mockResolvedValue({ name: "notes", id: "new22222", token: TOKEN });
+    mtok.revoke.mockResolvedValue({ revoked: true });
+    show("/agents/notes");
+    fireEvent.click(await screen.findByRole("button", { name: "Replace the token" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Replace the token of notes" });
+    expect(within(confirm).getByText(/^The old token stops at once\./)).toBeTruthy();
+    expect(mtok.add).not.toHaveBeenCalled();
+    fireEvent.click(within(confirm).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(mtok.revoke).toHaveBeenCalledWith("notes", "old11111"));
+    expect(mtok.add).toHaveBeenCalledWith({ name: "notes" });                // no rights and no `new`: its own rights
+    expect(mtok.revoke).toHaveBeenCalledTimes(1);                            // never the new token, never the agent
+    const peek = within(await screen.findByRole("dialog", { name: "New token for notes" }));
+    const code = peek.getByLabelText("The new token");
+    expect(code.textContent).toBe("•".repeat(43));                           // masked, as in Plug in
+    fireEvent.click(peek.getByRole("button", { name: "Show" }));
+    expect(code.textContent).toBe(TOKEN);
+    const setup = peek.getByText(/Then move the token to Paperclip's secret store/).closest(".snip")!;   // its platform's setup
+    expect(setup.querySelector("pre")!.textContent).toContain(`"Authorization": "Bearer ${TOKEN}"`);
+    fireEvent.click(peek.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByText(TOKEN)).toBeNull();                            // shown once
+    expect(screen.getByRole("button", { name: "Read commitments" })).toHaveProperty("disabled", false);   // still live
   });
 
   it("keeps the agent when a revoke fails", async () => {
@@ -282,6 +311,28 @@ describe("Plug in an agent", () => {
     } finally {
       meta.remove();
     }
+  });
+
+  it("takes the name of a revoked agent as a new name, and the agent is live again", async () => {
+    const old = { id: "old11111", revoked: true, last_used_at: null };
+    mtok.list.mockResolvedValueOnce([agent("notes", { revoked: true, revoked_at: NOW - 60_000, tokens: [old] })])
+      .mockResolvedValue([agent("notes", { tokens: [old, { id: "ab12cd34", revoked: false, last_used_at: null }] })]);
+    mtok.add.mockResolvedValue({ name: "notes", id: "ab12cd34", token: TOKEN });
+    show("/agents");
+    expect(within(await screen.findByRole("region", { name: /Revoked/ })).getByText("notes")).toBeTruthy();
+    fireEvent.click(screen.getByRole("link", { name: /Plug in an agent/ }));
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "notes" } });
+    const make = screen.getByRole("button", { name: "Make the token" }) as HTMLButtonElement;
+    expect(make.disabled).toBe(false);                                        // no check here refuses the name
+    fireEvent.click(make);
+    await waitFor(() => expect(mtok.add).toHaveBeenCalledWith({ name: "notes", rights: ["read", "propose"], platform: "Claude Code", new: true }));
+    expect(await screen.findByText("Waiting for the first call…")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "Agents" }));
+    const card = (await screen.findByText("notes")).closest("a")!;
+    expect(card.className).toContain("acard");                                // in the live list again
+    expect(within(card).getByText("Not used yet")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /Revoked/ })).toBeNull();
   });
 
   it("says why when the engine refuses the name", async () => {

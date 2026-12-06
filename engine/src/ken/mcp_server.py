@@ -2235,7 +2235,8 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
     async def tokens_add(request: Request) -> JSONResponse:
         """{name, rights: [...], platform?, new?} -> 201 {name, id, token}: the token is in this answer only (Ken
         keeps its sha256). `platform` (where it runs, up to 40 characters) is kept for a new name only. With
-        `"new": true` (the web UI's Plug in), a name that exists is refused (409), never a second token for it."""
+        `"new": true` (the web UI's Plug in), a live name is refused (409), never a second token for it. A revoked
+        name counts as a new one: it becomes live again with these rights, and its old tokens stay revoked."""
         if no := await not_owner():
             return no
         body = await json_body(request)

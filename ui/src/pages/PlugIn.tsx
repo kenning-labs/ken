@@ -65,6 +65,36 @@ function Stack({ parts, on, className = "" }: { parts: ReactNode[]; on: number; 
   );
 }
 
+/** The platform of an agent's label ("Claude Code"). A label that is not in the list gets the general setup. */
+export const platOf = (label: string | null) => PLATFORMS.find((p) => p[1] === label) ?? PLATFORMS.at(-1)!;
+
+/** A new token with Show and Copy: dots until you pick Show. `token` is null before it is made. Plug in and
+ *  Replace the token (an agent's page) show it with this, and its setup with `Setup`. */
+export function TokenRow({ token, show, onShow }: { token: string | null; show: boolean; onShow: (show: boolean) => void }) {
+  return (
+    <div className="tok">
+      <code aria-label="The new token">{token && show ? token : MASK}</code>
+      <button type="button" className="btn sm" aria-pressed={show} disabled={!token} onClick={() => onShow(!show)}>{show ? "Hide" : "Show"}</button>
+      <button type="button" className="btn sm" disabled={!token} onClick={() => token && copy(token, "token")}>Copy</button>
+    </div>
+  );
+}
+
+/** One platform's setup with the token in it (dots until Show), and Copy for the whole text. */
+export function Setup({ plat, name, token, show }: { plat: Plat; name: string; token: string | null; show: boolean }) {
+  const url = hosted("ken-mcp-url") ?? `${location.origin}/mcp`;   // a host (Ken Cloud) gives its own address
+  const [how, text] = snippet(plat, url, MARK, name);
+  return (
+    <div className="card snip">
+      <div className="top">
+        <b>{how}</b>
+        <button type="button" className="btn sm" disabled={!token} onClick={() => token && copy(snippet(plat, url, token, name)[1], "setup")}>Copy</button>
+      </div>
+      <pre>{text.split(MARK).flatMap((x, i) => (i ? [<span key={i} className="tk">{token && show ? token : MASK}</span>, x] : [x]))}</pre>
+    </div>
+  );
+}
+
 function Step(props: { n: number; done: boolean; todo?: boolean; title: ReactNode; children: ReactNode }) {
   return (
     <section className={`pstep${props.done ? " ok" : props.todo ? " todo" : ""}`}>
@@ -86,12 +116,10 @@ export function PlugIn() {
   const [show, setShow] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const url = hosted("ken-mcp-url") ?? `${location.origin}/mcp`;   // a host (Ken Cloud) gives its own address
   const label = PLATFORMS.find((p) => p[0] === plat)![1];
   const ok = NAME.test(name);
   const preset = PRESETS.findIndex((p) => same(p.rights, rights));   // -1: customized
   const warn = plat.startsWith("grok") && canRead(rights);           // a bot that reads the web, with a read right
-  const tok = made && show ? made.token : MASK;
 
   // the first call: the new token's last_used_at, read every 3 s until it is set
   const list = useQuery({
@@ -166,29 +194,15 @@ export function PlugIn() {
             </small>
           </>,
           <>
-            <div className="tok">
-              <code aria-label="The new token">{tok}</code>
-              <button type="button" className="btn sm" aria-pressed={show} disabled={!made} onClick={() => setShow(!show)}>{show ? "Hide" : "Show"}</button>
-              <button type="button" className="btn sm" disabled={!made} onClick={() => made && copy(made.token, "token")}>Copy</button>
-            </div>
+            <TokenRow token={made?.token ?? null} show={show} onShow={setShow} />
             <small>Shown once: Ken keeps only a fingerprint. Copy it now.</small>
           </>,
         ]} />
       </Step>
 
       <Step n={5} done={!!first} todo={!made} title={`${label} setup`}>
-        <Stack className="snips" on={PLATFORMS.findIndex((p) => p[0] === plat)} parts={PLATFORMS.map(([k]) => {
-          const [how, text] = snippet(k, url, MARK, name);
-          return (
-            <div className="card snip">
-              <div className="top">
-                <b>{how}</b>
-                <button type="button" className="btn sm" disabled={!made} onClick={() => made && copy(snippet(k, url, made.token, name)[1], "setup")}>Copy</button>
-              </div>
-              <pre>{text.split(MARK).flatMap((x, i) => (i ? [<span key={i} className="tk">{tok}</span>, x] : [x]))}</pre>
-            </div>
-          );
-        })} />
+        <Stack className="snips" on={PLATFORMS.findIndex((p) => p[0] === plat)}
+          parts={PLATFORMS.map(([k]) => <Setup plat={k} name={name} token={made?.token ?? null} show={show} />)} />
         <div className={first ? "live ok" : "live"} role="status">
           {first ? (
             <>

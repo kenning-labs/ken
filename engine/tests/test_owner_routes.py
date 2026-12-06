@@ -128,16 +128,49 @@ async def test_patch_refuses_bad_rights_an_unknown_name_and_an_agent(client):
     assert r.status_code == 404                                              # a revoked name stays revoked
 
 
-async def test_plug_in_refuses_a_name_in_use_and_never_makes_a_second_token(client):
+async def test_plug_in_refuses_a_live_name_and_never_makes_a_second_token(client):
     await client.post("/tokens", headers=OWNER, json={"name": "writer", "rights": ["read"]})
     r = await client.post("/tokens", headers=OWNER, json={"name": "writer", "rights": ["read"], "new": True})
     assert r.status_code == 409 and r.json()["error"] == "'writer' is in use; choose another name" and "token" not in r.json()
-    await client.delete("/tokens/writer", headers=OWNER)
-    r = await client.post("/tokens", headers=OWNER, json={"name": "writer", "rights": ["read"], "new": True})
-    assert r.status_code == 409                                              # a revoked name too
     (writer,) = (await client.get("/tokens", headers=OWNER)).json()["principals"]
     assert len(writer["tokens"]) == 1
     assert (await client.post("/tokens", headers=OWNER, json={"name": "fresh", "rights": ["read"], "new": True})).status_code == 201
+
+
+async def test_a_revoked_name_is_plugged_in_again_and_its_old_tokens_stay_revoked(client):
+    first = (await client.post("/tokens", headers=OWNER, json={"name": "notes", "rights": ["read", "propose"],
+                                                               "platform": "Claude Code", "new": True})).json()
+    was = (await client.get("/tokens", headers=OWNER)).json()["principals"][0]["created_at"]
+    await client.delete("/tokens/notes", headers=OWNER)
+    r = await client.post("/tokens", headers=OWNER, json={"name": "notes", "new": True})
+    assert r.status_code == 400 and await principals.resolve("notes") is None   # rights are required, as for a new name
+    r = await client.post("/tokens", headers=OWNER, json={"name": "notes", "rights": ["propose"], "platform": "Grok Bot",
+                                                          "new": True})          # the web UI's Plug in
+    assert r.status_code == 201, r.text
+    second = r.json()
+    (notes,) = (await client.get("/tokens", headers=OWNER)).json()["principals"]
+    assert (notes["revoked"], notes["revoked_at"], notes["rights"], notes["platform"]) == (False, None, ["propose"], "Grok Bot")
+    assert notes["created_at"] >= was
+    assert {t["id"]: t["revoked"] for t in notes["tokens"]} == {first["id"]: True, second["id"]: False}
+    assert (await principals.by_token(second["token"])).rights == frozenset({"propose"})
+    assert await principals.by_token(first["token"]) is None                    # the old token: still no rights
+    assert (await client.get("/today", headers={"authorization": f"Bearer {first['token']}"})).status_code == 401
+    r = await client.post("/tokens", headers=OWNER, json={"name": "notes", "rights": ["propose"], "new": True})
+    assert r.status_code == 409                                                 # live again: in use, as any live name
+
+    await principals.revoke("notes")                                            # and again, as `ken token add` does it
+    with pytest.raises(ValueError, match="give --rights"):
+        await principals.add("notes", None)
+    third, tid = await principals.add("notes", ["read"])
+    assert (await principals.by_token(third)).rights == frozenset({"read"})
+    assert await principals.by_token(first["token"]) is None and await principals.by_token(second["token"]) is None
+    async with db.get_db() as c:
+        rows = [json.loads(r["reason"]) for r in await (await c.execute(
+            "SELECT reason FROM audit WHERE kind='token_added' AND ref='notes' ORDER BY rowid")).fetchall()]
+    assert rows == [                                                            # the history tells the lives apart
+        {"token": first["id"], "platform": "Claude Code", "to": ["propose", "read"]},
+        {"token": second["id"], "platform": "Grok Bot", "from": ["propose", "read"], "to": ["propose"], "revived": True},
+        {"token": tid, "platform": None, "from": ["propose"], "to": ["read"], "revived": True}]
 
 
 async def test_each_change_to_who_may_call_leaves_an_audit_row(client):

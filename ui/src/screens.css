@@ -125,7 +125,8 @@ section.gone li a:hover b { text-decoration: underline; }
 .props dt { color: var(--muted); }
 .props dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .props hr { grid-column: 1 / -1; width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--line); }
-.props .act2 { margin-top: 24px; }
+.props .act2 { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+.props .act2 > .off { order: 1; visibility: hidden; }   /* a revoked agent: no Replace the token. Its space stays, after "Revoked" */
 .props .act2 .stk { justify-items: start; align-items: center; }
 .confirm p { margin: 0; font-size: 13px; line-height: 18px; }
 .confirm .inl { display: flex; gap: 8px; }

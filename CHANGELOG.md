@@ -27,6 +27,19 @@
     apart, and shows the gap that the threshold must sit in. The threshold is `DURABLE_MIN` in
     `consent/judge.py` (0.3: the judge must give the text less than a 30% chance to stay true).
   - An agent that reads outcomes: `volatile` is new, and it means "not saved", as `secret_blocked` does.
+- The author tag of Ken's own writes is now `ken`: the reader of `tell` reports (the reconciler), a typed write,
+  the gate's own cards and the maintainer. A client that reads the tag must change.
+  - `raised_by` of a card (`pending`, `cards`, `card`, `answer`) says `ken` for a card that Ken itself proposed.
+    A record's save note (`detail` in the `history` of `who_is`) says "proposed by ken", a line of `ken activity`
+    says "by ken: added", and `ken eval` has the row `ken`.
+  - A database is migrated at its first open, one time (kv `author_retagged`): `pending.author`, the `via` of an
+    act card's `pending.meta`, `outbox.author`, `audit.reason` (the tag at its fixed place in a line, and `author`
+    in a `card_outcome` row), `changes.note`, the notes in the old `structured.changelog`, and what the agents
+    inside the engine left before they went (`audit.ref` of their error rows, two `stats` rows). It changes only
+    the tag, only where the engine wrote it: never the text of a record, a card, a message or an Ask turn. An Ask
+    turn keeps what it showed. Stop the old engine before the new one opens the database: a card that the old
+    engine raises after the migration keeps the old tag.
+  - The web UI reads the tag as it is in the data and shows it as "Ken" in a record's history.
 
 - Agents: you can use a revoked name again, and a lost token has a fix.
   - Plug in accepts the name of a revoked agent. The agent is live again, with the rights and the platform you
@@ -315,7 +328,7 @@
     09:00. `tasks` and `get_context` send it as a date (`2026-12-04`), and the web UI shows no time for it.
   - A card that an agent reads names only the linked records that the agent may read.
   - `who_is` with an unknown `kind` gives an error. Before, it looked in every kind.
-  - Kip does not write an `affects` link yet.
+  - The reconciler does not write an `affects` link yet.
   - `tasks(status="all")` gives each row `who` and `by`: who changed it last, as in `changes()`.
   - `reads` keys each looked-up name as Ken keys a record ("Post-Format" and "post format" are one key).
     It no longer gives `world` and `kinds`: they counted reads that did not name the entry.
@@ -362,7 +375,7 @@
     page height. A line links to Home when a card about the entry waits there.
 - A `decisions` kind (`remember(kind="decision")`), and an `affects` link from a decision or a
   preference to a project, person, asset, preference or fact. The `read:decisions` right reads it.
-  Kip does not propose `affects` links yet.
+  The reconciler does not propose `affects` links yet.
 - `world` gives each row its `id` and who changed it last (`who`, `by`, as in `changes()`; hidden
   from an agent that may not see other principals). It lists `decisions`, and each decision and
   preference gives `affects` and its `owner`. Neither list is cut by the size budget.
@@ -524,16 +537,16 @@
   `ken activity`.
 - Removed task reminders: the engine no longer posts a nudge when a task's time arrives. New
   databases have no `tasks.reminded_at` column; an existing one keeps it unused.
-- Removed `@name` addressing: a message that starts with `@name` goes to Kip as plain text.
+- Removed `@name` addressing: a message that starts with `@name` goes to the reconciler as plain text.
   `ken agent test` takes the agent's exact name.
 - Removed the `roster` row in `kv` that the engine wrote at start. No client read it.
 - Removed the read scopes on `ctx.memory` and `ScopeError`. `ctx.memory` keeps `open_tasks`,
   `done_since` and `recent_events`; `structured`, `find_tasks`, `find_events`, `panel` and
   `Slice.panels` are gone. No shipped agent used them. A `Slice` now sets only the preload.
-- Kip is a plain function, `reconcile()`, not an agent. `tell` and `POST /` call it directly; it
-  still writes as "kip". A message never goes to a drop-in agent any more: `OnMessage` wakes
+- The reader of free text is a plain function, `reconcile()`, not an agent. `tell` and `POST /` call it directly; it
+  keeps its author tag. A message never goes to a drop-in agent any more: `OnMessage` wakes
   nothing, `default_assistant` and the misroute fallback are gone, and `ken agents` no longer
-  lists kip. A drop-in agent wakes only on its `OnSchedule` cron.
+  lists it. A drop-in agent wakes only on its `OnSchedule` cron.
 - The engine republishes the Today panel every 15 minutes, not after each `tell`.
 - `ken eval reconcile` takes the model directly (`run_reconcile(llm=..., judge=...)`).
 - Removed in-engine agents. Drop-in agents in `~/.ken/agents/` no longer load, and

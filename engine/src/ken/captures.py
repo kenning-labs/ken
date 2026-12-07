@@ -1,4 +1,4 @@
-"""The typed writes, as one module with three callers: kip's tool loop (the reconciler), the
+"""The typed writes, as one module with three callers: the reconciler's tool loop, the
 MCP typed tools and the Dreamer's Inbox chat. Each PROPOSES through the gate — the single applier — and returns the TRUE
 outcome, so no caller can ever claim a save that was collapsed, carded, or refused.
 
@@ -128,7 +128,7 @@ class Captures:
         self.evidence = evidence if evidence is not None else [Evidence(ref=message, source="user")]
         self.provenance = provenance
         self._parse_when = parse_when
-        self.rels = rels                     # the link rels this caller may write (kip: no `affects` yet)
+        self.rels = rels                     # the link rels this caller may write (the reconciler: no `affects` yet)
         self.durable = durable
 
     def _may(self, kind: str | None) -> CaptureResult | None:
@@ -254,7 +254,7 @@ class Captures:
                       else f" — Ken has no project '{name}', so none was set")
 
     # ponytail: `when` is the old name of `deadline`; drop the alias once every agent and
-    # client sends `deadline` (kip's own tool schema and older clients).
+    # client sends `deadline` (the reconciler's own tool schema and older clients).
     async def add_task(self, text: str, deadline: str = "", project: str = "", when: str = "",
                        owner: str = "", at: str = "") -> CaptureResult:
         if no := self._may("tasks"):

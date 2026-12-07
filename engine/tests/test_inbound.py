@@ -1,6 +1,6 @@
 """The inbound half — the pump reads the inbox and closes the loop.
 
-  message          -> one reconcile() turn by kip, answered where it was said;
+  message          -> one reconcile() turn, answered where it was said;
   action_response  -> approve/reject a consent ask, or a validated internal tool;
   a bad action     -> handled and audited, never left to jam the inbox.
 
@@ -66,7 +66,7 @@ async def test_a_message_is_a_reconcile_turn_answered_where_it_was_said(tmp_path
     await bus.append_action(m)
     await eng.pump_inbox()
     (reply,) = [r for _, r in await bus.read_outbox("other", 0) if r.kind is RenderableKind.ADVICE]
-    assert reply.author == "kip" and reply.body["reply_to"] == m.id   # kip answers where it was said
+    assert reply.author == "ken" and reply.body["reply_to"] == m.id   # Ken answers where it was said
     assert reply.body["outcome"] == "no_model"                # no model set on this engine
 
 
@@ -455,7 +455,7 @@ async def test_a_preference_rewrite_says_replaced_and_a_told_report_cites_the_ac
     assert again["outcome"] == "applied" and "replaced your earlier note on 'coffee beans'" in again["text"]
     same = await typed("remember", {"kind": "preference", "name": "coffee beans", "note": "likes light roasts; owns a humidor"})
     assert same["text"] == "saved"                                                     # a no-op rewrite is not "replaced"
-    # a told report (a MESSAGE through kip) carries the action id and the tell source as evidence
+    # a told report (a MESSAGE through the reconciler) carries the action id and the tell source as evidence
     tid, _ = await store.add_task("decide on coffee beans", Provenance.USER_STATED)
     m = Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.MESSAGE, channel="mcp:user",
                text="(via web research) found 3 shops", meta={"provenance": "agent", "source": "web research", "task_id": tid}, at=now_ms())
@@ -638,7 +638,7 @@ async def test_an_agent_token_cannot_edit_a_task_silently_and_a_ref_becomes_the_
     assert tid in {t.id for t in await store.open_tasks()}
     card = next(r for _, r in await bus.read_outbox(bus.MAIN, 0) if r.kind is RenderableKind.ASK and r.id == body["cards"][0])
     assert card.body["title"] == "Mark done?" and "commitments reports it done" in card.body["note"]
-    # a Yes: kip performs it
+    # a Yes: the gate performs it
     await eng._dispatch_token(type("A", (), {"token": f"approve:{card.id}", "text": "", "channel": "cli:local",
                                             "conversation_id": bus.MAIN, "id": "a"})())
     assert tid not in {t.id for t in await store.open_tasks()}

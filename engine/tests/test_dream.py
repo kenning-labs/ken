@@ -35,7 +35,7 @@ async def _setup(tmp_path):
     await db.init_db()
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="")
     ctx.memory = MemoryReader()
-    ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+    ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
     cap = Captures(ctx, parse_when=_parse_when, provenance=Provenance.USER_INSTRUCTED)
     await store.upsert_structured(StructuredEntry(
         id="projects.emigration", kind="projects.emigration", subject="emigration",
@@ -286,7 +286,7 @@ async def test_a_card_an_earlier_apply_left_is_approved_not_a_block(tmp_path):
     # Ken was busy: the first Apply's write landed later as a card, with the Dreamer as its source
     await gate.apply(Proposal(intent="structured:projects.emigration",
                               content="Moving to Portugal on a D8 visa. The consulate requires a round-trip ticket.",
-                              evidence=[Evidence(ref="dreamer:x", source="Dreamer")]), conversation_id=bus.MAIN, author="kip")
+                              evidence=[Evidence(ref="dreamer:x", source="Dreamer")]), conversation_id=bus.MAIN, author="ken")
     eng = Engine()
     assert (await _pumped(eng, mcp_server.inbox_apply(fix["id"])))["outcome"] == "applied"
     assert await mcp_server.pending_cards() == []

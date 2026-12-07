@@ -123,7 +123,7 @@ async def test_each_caller_finds_what_it_found_before(tmp_path, monkeypatch):
     from ken.contracts import Proposal
     from ken.conversation import bus
     await gate.apply(Proposal(intent="event", content="met Ruth about the launch", at=now_ms() - 3_600_000,
-                              provenance=Provenance.USER_STATED), conversation_id=bus.MAIN, author="kip")
+                              provenance=Provenance.USER_STATED), conversation_id=bus.MAIN, author="ken")
     await _turn("what does Ruth do on the launch?", "Ruth designs the launch.")
 
     def shape(out: dict) -> dict:
@@ -164,7 +164,7 @@ async def test_the_index_follows_every_write(tmp_path):
     from ken.contracts import Proposal
     from ken.conversation import bus
     await gate.apply(Proposal(intent="event", content="walked the alpacas", at=now_ms() - 60_000,
-                              provenance=Provenance.USER_STATED), conversation_id=bus.MAIN, author="kip")
+                              provenance=Provenance.USER_STATED), conversation_id=bus.MAIN, author="ken")
     assert [e["what"] for e in (await _find("alpaca"))["events"]] == ["walked the alpacas"]
     async with db.get_db() as c:
         await c.execute("DELETE FROM events")
@@ -205,7 +205,7 @@ async def test_a_forget_leaves_no_word_in_the_inbox_the_outbox_or_ask(tmp_path):
     of other records keep their text."""
     from .test_changes_table import CODER, OWNER, _send, _yes
 
-    class Kip:                                    # kip's model on a tell: saves the person, says it back
+    class Reader:                                 # the reconciler's model on a tell: saves the person, says it back
         async def complete(self, system, messages, *, tools=None):
             await {t.name: t for t in tools}["remember_person"].fn(name="Vorpal Quist", note="keeps the wabberquex keys")
             return "Saved: Vorpal keeps the wabberquex keys."
@@ -215,7 +215,7 @@ async def test_a_forget_leaves_no_word_in_the_inbox_the_outbox_or_ask(tmp_path):
     other = sqlite3.connect(tmp_path / "ken.db")      # the other process (engine or ken-mcp): -wal stays
     other.execute("SELECT count(*) FROM kv").fetchone()
     eng = Engine()
-    eng.llm = Kip()
+    eng.llm = Reader()
     await bus.append_action(Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.MESSAGE, channel=OWNER[1],
                                    text="he keeps the wabberquex keys", at=now_ms(), principal=OWNER[0]))
     await eng.pump_inbox()                                                    # no name: found by its evidence
@@ -352,7 +352,7 @@ async def test_an_older_database_fills_the_index_once(tmp_path, monkeypatch):
     from ken.contracts import Proposal
     from ken.conversation import bus
     await gate.apply(Proposal(intent="event", content="paid the Hvar deposit", at=now_ms() - 60_000,
-                              provenance=Provenance.USER_STATED), conversation_id=bus.MAIN, author="kip")
+                              provenance=Provenance.USER_STATED), conversation_id=bus.MAIN, author="ken")
     await _turn("when is the Hvar trip?", "In July.")
 
     real = db._fill_search

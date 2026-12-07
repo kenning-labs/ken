@@ -11,7 +11,7 @@ context and propose writes through typed MCP tools. Every write goes through a c
 judge checks it, and a write the judge is not sure of becomes a card that the owner answers.
 
 Agents run **outside** Ken, as MCP clients. Ken itself runs four model jobs: the judge, the
-reader of free-text `tell` reports (`reconcile()`, author tag "kip"), the nightly Dreamer, and Ask
+reader of free-text `tell` reports (`reconcile()`, author tag "ken"), the nightly Dreamer, and Ask
 (`ask.py`), the owner's own chat with Ken.
 
 ## Where things are
@@ -22,7 +22,7 @@ reader of free-text `tell` reports (`reconcile()`, author tag "kip"), the nightl
 | `ui/`, `engine/src/ken/webui.py` | the web UI (React, Vite) and the engine code that serves its build |
 | `engine/src/ken/consent/` | the gate and the judge: the only path to a write |
 | `engine/src/ken/captures.py` | the typed writes behind the MCP tools |
-| `engine/src/ken/agents/assistant.py` | the reader of `tell` reports ("kip") |
+| `engine/src/ken/agents/assistant.py` | the reader of `tell` reports (the reconciler) |
 | `engine/src/ken/ask.py` | Ask: the owner's chat, its message types and the Jev pick |
 | `engine/src/ken/dream.py`, `maintain.py` | the nightly check and the stale-task pass |
 | `engine/src/ken/memory/store.py`, `db.py` | the store and the schema |

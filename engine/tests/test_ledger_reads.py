@@ -162,7 +162,7 @@ async def test_an_agent_owns_a_commitment_by_its_name_and_tasks_filter_by_owner(
         await store.upsert_structured(StructuredEntry(id=kind, kind=kind, subject="", content="a person",
                                                       provenance=Provenance.USER_STATED), change_note="seed")
     ctx = Context(conversation_id=bus.MAIN, now=now_ms())
-    ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+    ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
     cap = Captures(ctx, provenance=Provenance.USER_INSTRUCTED)
     for text, owner in (("fix the build", "Coder"), ("review the deck", "Ruth"), ("call the printer", "Omar"),
                         ("draft the post", "writer"), ("pay the invoice", ""), ("tidy the repo", "")):
@@ -287,7 +287,7 @@ async def test_owner_filters_reach_closed_rows_and_the_prefix_is_exact(tmp_path)
     await principals.add("writer", ["read", "propose"])
     await principals.add("ruth", ["read", "propose"])
     ctx = Context(conversation_id=bus.MAIN, now=now_ms())
-    ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+    ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
     cap = Captures(ctx, provenance=Provenance.USER_INSTRUCTED)
     await cap.add_task("agent job", owner="writer")                     # no person yet: the agent
     for kind in ("people.writer", "people.ruth_smith", "people.ruth_jones"):
@@ -430,10 +430,10 @@ async def test_who_is_with_an_unknown_kind_is_an_error(tmp_path):
     assert json.loads(await mcp_server.who_is("post format", kind="preference"))["known"] is True
 
 
-async def test_kip_does_not_write_an_affects_link_yet(tmp_path):
-    from ken.agents.assistant import KIP_RELS
+async def test_the_reconciler_does_not_write_an_affects_link_yet(tmp_path):
+    from ken.agents.assistant import RECONCILE_RELS
     await _setup(tmp_path)
-    links, notes = await Captures(None, rels=KIP_RELS)._resolve_links(
+    links, notes = await Captures(None, rels=RECONCILE_RELS)._resolve_links(
         [{"kind": "project", "name": "Launch", "rel": "affects"}])
     assert links == [] and "dropped" in notes[0] and "affects" not in notes[0]
 

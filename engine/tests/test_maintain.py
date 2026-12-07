@@ -1,4 +1,4 @@
-"""The maintainer: a stale task becomes one "drop it?" card; kip performs the drop on a Yes."""
+"""The maintainer: a stale task becomes one "drop it?" card; the gate performs the drop on a Yes."""
 from datetime import datetime
 
 from ken import db, maintain
@@ -20,7 +20,7 @@ async def _asks():
     return [r for _, r in await bus.read_outbox(bus.MAIN, 0) if r.kind is RenderableKind.ASK]
 
 
-async def test_stale_task_gets_one_drop_card_and_kip_drops_it(tmp_path):
+async def test_stale_task_gets_one_drop_card_and_the_gate_drops_it(tmp_path):
     await _setup(tmp_path)
     now = now_ms()
     old_id, _ = await store.add_task("start the birdhouse build", Provenance.USER_STATED, deadline=now - 14 * DAY)
@@ -29,9 +29,9 @@ async def test_stale_task_gets_one_drop_card_and_kip_drops_it(tmp_path):
     assert await maintain.run_once(now) == {"loop_cards": 0, "stale_cards": 1, "expired_events": 0}
     assert await maintain.stale_cards(await store.open_tasks(), now) == 0                       # one open card per task
     (card,) = await _asks()
-    assert card.body["title"] == "Discard?" and card.author == "kip"
+    assert card.body["title"] == "Discard?" and card.author == "ken"
     assert card.body["subject"] == "start the birdhouse build" and "14 days overdue" in card.body["note"]
-    # a Yes: kip drops it — closed as dropped, not counted as done
+    # a Yes: the gate drops it — closed as dropped, not counted as done
     eng = Engine()
     await eng._dispatch_token(type("A", (), {"token": f"approve:{card.id}", "text": "", "channel": "cli:local",
                                             "conversation_id": bus.MAIN, "id": "a"})())
@@ -92,7 +92,7 @@ async def _report(task_id, text, days_ago, now):
     from ken.contracts import Evidence, Proposal
     await gate.apply(Proposal(intent="event", content=text, at=now - days_ago * DAY,
                               evidence=[Evidence(ref=task_id, source="report")]),
-                     conversation_id=bus.MAIN, author="kip")
+                     conversation_id=bus.MAIN, author="ken")
 
 
 async def test_reported_open_task_gets_one_done_card_and_a_yes_closes_it(tmp_path):
@@ -141,9 +141,9 @@ async def test_an_expired_event_is_hidden_never_deleted(tmp_path):
     tid, _ = await store.add_task("decide on the offer", Provenance.USER_STATED)
     await gate.apply(Proposal(intent="event", content="Acme offer stands until Friday", at=now - 5 * DAY,
                               evidence=[Evidence(ref=tid, source="report")], meta={"until": now - DAY}),
-                     conversation_id=bus.MAIN, author="kip")
+                     conversation_id=bus.MAIN, author="ken")
     await gate.apply(Proposal(intent="event", content="signed the lease", at=now - 5 * DAY),
-                     conversation_id=bus.MAIN, author="kip")
+                     conversation_id=bus.MAIN, author="ken")
     assert [e.summary for e in await store.recent_events(now=now)] == ["signed the lease"]
     assert await store.find_events("offer", now=now) == []
     assert [e.summary for e in await store.recent_events(now=now - 3 * DAY)] == ["Acme offer stands until Friday", "signed the lease"]
@@ -211,7 +211,7 @@ async def test_until_floors_past_and_date_only_and_non_integers(tmp_path):
     await _setup(tmp_path)
     now = now_ms()
     ctx = Context(conversation_id=bus.MAIN, now=now, message="")
-    ctx.memory = MemoryReader(); ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+    ctx.memory = MemoryReader(); ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
     cap = Captures(ctx, parse_when=_parse_when)
     r = await cap.log_event("offer expired", until="2020-01-01T09:00")
     assert r.outcome == "event" and "already passed" in r.text
@@ -237,7 +237,7 @@ async def test_a_task_id_names_exactly_one_task_where_the_text_is_ambiguous(tmp_
     from ken.captures import Captures
     await _setup(tmp_path)
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="")
-    ctx.memory = MemoryReader(); ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+    ctx.memory = MemoryReader(); ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
     cap = Captures(ctx, parse_when=_parse_when)
     one, _ = await store.add_task("investigate pre order skips lines", Provenance.USER_INSTRUCTED)
     two, _ = await store.add_task("investigate pre order loses place", Provenance.USER_INSTRUCTED)

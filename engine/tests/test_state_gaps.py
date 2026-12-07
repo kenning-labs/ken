@@ -24,7 +24,7 @@ async def _setup(tmp_path):
 def _cap(prov: Provenance = Provenance.USER_INSTRUCTED) -> Captures:
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="")
     ctx.memory = MemoryReader()
-    ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+    ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
     return Captures(ctx, parse_when=_parse_when, provenance=prov)
 
 
@@ -164,7 +164,7 @@ async def test_assign_and_link_are_typed_tools_through_the_engine(tmp_path):
     assert {"assign_task", "link_tasks", "events"} <= set(mcp_server.TOOL_NAMES)
 
 
-async def test_kip_has_the_owner_and_assign_tools(tmp_path):
+async def test_the_reconciler_has_the_owner_and_assign_tools(tmp_path):
     await _setup(tmp_path)
     class _LLM:
         async def complete(self, system, messages, *, tools=None):
@@ -174,7 +174,7 @@ async def test_kip_has_the_owner_and_assign_tools(tmp_path):
     llm = _LLM()
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="hi", history=[])
     ctx.memory = MemoryReader()
-    ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+    ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
     await reconcile(ctx, llm=llm)
     assert "owner" in llm.tools["add_task"].parameters["properties"]
     assert set(llm.tools["assign_task"].parameters["properties"]) >= {"task", "owner"}
@@ -290,8 +290,8 @@ async def test_log_event_at_is_when_reported_and_when_stays_the_event_time(tmp_p
     assert ev == {"the roof leaked": _iso(-2), "the plumber came": _iso(-6)}
 
 
-async def test_kip_records_a_dependency_from_the_users_words(tmp_path):
-    """'I can only send the invitations after the venue is confirmed': kip calls link_tasks."""
+async def test_the_reconciler_records_a_dependency_from_the_users_words(tmp_path):
+    """'I can only send the invitations after the venue is confirmed': the reconciler calls link_tasks."""
     await _setup(tmp_path)
     await store.add_task("send the invitations", Provenance.USER_STATED)
     b, _ = await store.add_task("confirm the venue", Provenance.USER_STATED)
@@ -310,7 +310,7 @@ async def test_kip_records_a_dependency_from_the_users_words(tmp_path):
     def _ctx(msg):
         ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message=msg, history=[])
         ctx.memory = MemoryReader()
-        ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+        ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
         return ctx
 
     llm = _LLM([("link_tasks", {"task": "send the invitations", "depends_on": "confirm the venue"}),

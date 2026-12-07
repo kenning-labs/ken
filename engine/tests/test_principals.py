@@ -134,7 +134,7 @@ async def test_a_revoked_token_stops_and_the_rights_follow_the_principal(tmp_pat
 
 async def _card(tmp_path, decider_channel: str, decider: str = ""):
     p = Proposal(intent="structured:people.jack", content="Jack is my manager", provenance=Provenance.WORLD)
-    assert await gate.apply(p, conversation_id=bus.MAIN, author="kip") == "pending"
+    assert await gate.apply(p, conversation_id=bus.MAIN, author="ken") == "pending"
     async with db.get_db() as c:
         ask_id = (await (await c.execute("SELECT ask_id FROM pending")).fetchone())["ask_id"]
     await bus.append_action(Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.ACTION_RESPONSE,
@@ -175,7 +175,7 @@ async def test_a_principal_can_own_a_task(tmp_path):
     await _setup(tmp_path)
     await principals.add("coder", ["read", "propose"])
     ctx = Context(conversation_id=bus.MAIN, now=now_ms())
-    ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+    ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
     cap = Captures(ctx, provenance=Provenance.USER_INSTRUCTED)
     await cap.add_task("ship the release notes", owner="principal:coder")
     await cap.add_task("ship the changelog", owner="principal:nobody")

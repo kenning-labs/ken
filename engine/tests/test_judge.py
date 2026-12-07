@@ -675,7 +675,7 @@ async def test_a_restaled_yes_writes_no_card_outcome_row(tmp_path):
                                   change_note="seed")
     # a judge-conflict card against "Dr Smith"
     await gate.apply(Proposal(intent=f"structured:{kind}", content="Dr Jones"),
-                     conversation_id=bus.MAIN, author="kip",
+                     conversation_id=bus.MAIN, author="ken",
                      judge=FakeJudge(judge.conflict(kind)), message="my dentist is Dr Jones")
     async with db.get_db() as c:
         ask_id = (await (await c.execute("SELECT ask_id FROM pending")).fetchone())["ask_id"]

@@ -109,11 +109,11 @@ async def test_world_event_cards_never_writes_history_unapproved(tmp_path):
 
 
 async def test_non_world_task_still_fast_tracks(tmp_path):
-    # kip's tasks (default AGENT_INFERRED provenance, user-driven) must keep applying without a card.
+    # the reconciler's tasks (default AGENT_INFERRED provenance, user-driven) must keep applying without a card.
     from ken.consent import judge
     await _setup(tmp_path)
     out = await gate.apply(Proposal(intent="task", content="book the dentist"),
-                           conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.keep()))
+                           conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.keep()))
     assert out == "task"
     assert [t.text for t in await store.open_tasks()] == ["book the dentist"]
     async with db.get_db() as c:
@@ -138,12 +138,12 @@ async def test_world_fast_track_belief_cards_instead_of_writing(tmp_path):
 
 
 async def test_non_world_fast_track_belief_still_writes(tmp_path):
-    # kip's own inferred preference (AGENT_INFERRED) must keep fast-tracking with no card.
+    # the reconciler's own inferred preference (AGENT_INFERRED) must keep fast-tracking with no card.
     from ken.consent import judge
     await _setup(tmp_path)
     out = await gate.apply(
         Proposal(intent="structured:preferences.tone", content="prefers terse replies"),
-        conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.keep()))
+        conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.keep()))
     assert out == "applied"
     assert [e.content for e in await store.get_structured(prefix="preferences.")] == ["prefers terse replies"]
     async with db.get_db() as c:
@@ -333,7 +333,7 @@ async def test_collapse_never_drops_a_new_belief_onto_a_different_kind(tmp_path)
     out = await gate.apply(
         Proposal(intent="structured:people.priya", content="my manager",
                  provenance=Provenance.AGENT_INFERRED),
-        conversation_id=bus.MAIN, author="kip",
+        conversation_id=bus.MAIN, author="ken",
         judge=_FixedJudge(judge.collapse(target_id="people.dana")))
     assert out == "conflict"                                         # an "Update Dana?" card, nothing dropped
     async with db.get_db() as c:
@@ -537,7 +537,7 @@ async def test_a_card_tap_is_a_user_turn_in_every_agents_history(tmp_path):
     line = hist[-2]                                    # the tap; then the gate's "Not saved."
     assert line["role"] == "user"
     assert "tapped No" in line["content"] and "run a 10k" in line["content"]
-    assert line in await bus.history(bus.MAIN, author="kip")   # same user turn, not kip's words
+    assert line in await bus.history(bus.MAIN, author="ken")   # same user turn, not Ken's words
 
     # approve with an edit: history shows the value that was actually SAVED
     ask_id = await _open_ask(bus.MAIN, "goals.race")
@@ -683,21 +683,21 @@ async def test_hydrate_batch_never_judges_and_applies_keep_edit_drop_in_one_go(t
              {"kind": "projects", "name": "Crumbly", "note": "the bakery app"}]
     p = Proposal(intent="batch:hydrate", content="Save 3 new records from slack?", meta={"items": items},
                  evidence=[Evidence(ref="sweep-1", source="slack")])
-    out = await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_BombJudge())
+    out = await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_BombJudge())
     assert out == "pending" and await store.get_structured() == []
     async with db.get_db() as c:
         rows = await (await c.execute("SELECT ask_id, ask_type FROM pending")).fetchall()
     assert len(rows) == 1 and rows[0]["ask_type"] == "batch"
     ask_id = rows[0]["ask_id"]
     # the same batch again is the same card, not a second one
-    assert await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_BombJudge()) == "pending"
+    assert await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_BombJudge()) == "pending"
     async with db.get_db() as c:
         assert (await (await c.execute("SELECT count(*) FROM pending")).fetchone())[0] == 1
     # a No saves nothing
     assert await gate.resolve(ask_id, approved=False, conversation_id=bus.MAIN) == "rejected"
     assert await store.get_structured() == []
     # raise it again; a Yes with per-item edits applies every kept record in one transaction
-    await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_BombJudge())
+    await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_BombJudge())
     async with db.get_db() as c:
         (ask_id,) = await (await c.execute("SELECT ask_id FROM pending")).fetchone()
     assert await gate.resolve(ask_id, approved=True, conversation_id=bus.MAIN, edited="[1, 2]") == "edit_invalid"
@@ -743,7 +743,7 @@ async def test_batch_never_overwrites_a_record_that_exists_at_resolve_time(tmp_p
                  meta={"items": [{"kind": "people", "name": "Ruth", "note": "a recruiter"},
                                  {"kind": "people", "name": "Zed", "note": "new hire"}]})
     for p in (a, b):
-        assert await gate.apply(p, conversation_id=bus.MAIN, author="kip") == "pending"
+        assert await gate.apply(p, conversation_id=bus.MAIN, author="ken") == "pending"
     async with db.get_db() as c:
         ids = [r["ask_id"] for r in await (await c.execute("SELECT ask_id FROM pending ORDER BY created_at")).fetchall()]
     assert len(ids) == 2
@@ -752,7 +752,7 @@ async def test_batch_never_overwrites_a_record_that_exists_at_resolve_time(tmp_p
     got = {e.kind: e.content for e in await store.get_structured()}
     assert got == {"people.ruth": "PM on Crumbly", "people.ann": "designer", "people.zed": "new hire"}   # held, not replaced
     # …unless the user rewrote it on the second card: their own word wins
-    await gate.apply(b, conversation_id=bus.MAIN, author="kip")
+    await gate.apply(b, conversation_id=bus.MAIN, author="ken")
     async with db.get_db() as c:
         (ask_id,) = await (await c.execute("SELECT ask_id FROM pending")).fetchone()
     assert await gate.resolve(ask_id, approved=True, conversation_id=bus.MAIN,
@@ -773,7 +773,7 @@ async def test_a_batch_card_shows_its_items(tmp_path):
     await _setup(tmp_path)
     p = Proposal(intent="batch:hydrate", content="Save 1 from slack?",
                  meta={"items": [{"kind": "people", "name": "Ruth", "note": "PM on Crumbly"}]})
-    await gate.apply(p, conversation_id=bus.MAIN, author="kip")
+    await gate.apply(p, conversation_id=bus.MAIN, author="ken")
     async with db.get_db() as c:
         (ask_id,) = await (await c.execute("SELECT ask_id FROM pending")).fetchone()
     cards = [r for _, r in await bus.read_outbox(bus.MAIN, 0) if r.id == ask_id]
@@ -810,7 +810,7 @@ async def test_a_cross_id_collapse_on_a_person_becomes_an_update_card_and_a_yes_
     await _person("people.lucas", "Lucas", "Tallyhouse external partner contact; supports integrations")
     p = Proposal(intent="structured:people.lucas_tallyhouse", content="Tallyhouse vendor contact on the attribution model",
                  evidence=[__import__("ken.contracts", fromlist=["Evidence"]).Evidence(ref="s9", source="slack")])
-    out = await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.collapse("people.lucas")))
+    out = await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.collapse("people.lucas")))
     assert out == "conflict"
     row = await _one_pending()
     assert row["kind"] == "identity:people.lucas:people.lucas_tallyhouse" and row["ask_type"] == "identity"
@@ -824,7 +824,7 @@ async def test_a_cross_id_collapse_on_a_person_becomes_an_update_card_and_a_yes_
     assert {x.ref for x in e.evidence} == {"m0", "s9"} and e.provenance is Provenance.USER_STATED   # kept: user-authored
     # an EDIT rewrites the note in the user's words
     p2 = Proposal(intent="structured:people.lucas_at_tallyhouse", content="whatever")
-    await gate.apply(p2, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.collapse("people.lucas")))
+    await gate.apply(p2, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.collapse("people.lucas")))
     row = await _one_pending()
     assert await gate.resolve(row["ask_id"], approved=True, conversation_id=bus.MAIN, edited="Lucas at Tallyhouse, our attribution vendor") == "applied"
     (e,) = await store.get_structured("people.")
@@ -837,13 +837,13 @@ async def test_a_name_twin_asks_even_when_the_judge_keeps_but_a_shared_first_nam
     await _person("people.lucas_of_tallyhouse", "Lucas (Tallyhouse)", "Tallyhouse contact")     # punctuation in the subject
     await _person("people.michael_novak", "Michael Novak", "Crumbly iOS")
     p = Proposal(intent="structured:people.lucas_tallyhouse", content="Tallyhouse vendor contact")
-    assert await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.keep())) == "conflict"
+    assert await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.keep())) == "conflict"
     row = await _one_pending()
     assert row["kind"] == "identity:people.lucas_of_tallyhouse:people.lucas_tallyhouse" and "the same name" in (await _card(row["ask_id"])).body["note"]
     await gate.resolve(row["ask_id"], approved=False, conversation_id=bus.MAIN)
     row = await _one_pending(); await gate.resolve(row["ask_id"], approved=False, conversation_id=bus.MAIN)
     p = Proposal(intent="structured:people.michael_davis", content="Support-side contact")
-    assert await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.keep())) == "pending"
+    assert await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.keep())) == "pending"
     row = await _one_pending()
     assert row["kind"] == "people.michael_davis"                                       # a plain "Save person" card
 
@@ -861,13 +861,13 @@ async def test_an_identity_card_never_evicts_a_forget_card_and_survives_the_targ
     from ken.consent import judge
     await _setup(tmp_path)
     await _person("people.lucas", "Lucas", "Tallyhouse contact")
-    await gate.apply(Proposal(intent="retire:people.lucas", content="forget Lucas"), conversation_id=bus.MAIN, author="kip")
+    await gate.apply(Proposal(intent="retire:people.lucas", content="forget Lucas"), conversation_id=bus.MAIN, author="ken")
     p = Proposal(intent="structured:people.lucas_tallyhouse", content="Tallyhouse vendor contact")
-    await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.collapse("people.lucas")))
+    await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.collapse("people.lucas")))
     rows = await _pending_rows()
     assert [r["ask_type"] for r in rows] == ["retire", "identity"]                       # both open
     # the same pair again is the same card, not a second one
-    await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.collapse("people.lucas")))
+    await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.collapse("people.lucas")))
     assert len(await _pending_rows()) == 2
     # the target moves under the card: a Yes re-asks against the current value, writes nothing
     await _person("people.lucas", "Lucas", "Tallyhouse contact, now at Acme")
@@ -890,7 +890,7 @@ async def test_an_identity_card_shows_both_versions(tmp_path):
     await _setup(tmp_path)
     await _person("people.lucas", "Lucas", "Tallyhouse contact")
     await gate.apply(Proposal(intent="structured:people.lucas_tallyhouse", content="vendor"),
-                     conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.collapse("people.lucas")))
+                     conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.collapse("people.lucas")))
     row = await _one_pending()
     cards = [r for _, r in await bus.read_outbox(bus.MAIN, 0) if r.id == row["ask_id"]]
     assert len(cards) == 1 and all(c.body["title"] == "Update person" and c.body["existing"] == "Tallyhouse contact"
@@ -902,7 +902,7 @@ async def test_a_same_kind_conflict_and_a_task_collapse_are_unchanged_by_identit
     await _setup(tmp_path)
     await _person("people.lucas", "Lucas", "Tallyhouse contact")
     p = Proposal(intent="structured:people.lucas", content="Tallyhouse contact, now at Acme")
-    assert await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.conflict("people.lucas"))) == "conflict"
+    assert await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.conflict("people.lucas"))) == "conflict"
     assert (await _one_pending())["origin"] == "judge-conflict"
 
 
@@ -913,14 +913,14 @@ async def test_an_identity_ask_and_a_plain_ask_for_the_same_record_are_one_quest
     await _person("people.lucas", "Lucas", "Tallyhouse contact")
     p = Proposal(intent="structured:people.lucas_tallyhouse", content="Tallyhouse vendor contact",
                  evidence=[Evidence(ref="s1", source="slack")], meta={"task_id": "T1"})
-    await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.collapse("people.lucas")))
+    await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.collapse("people.lucas")))
     row = await _one_pending()
     # No → the save-as-new card keeps the task id (a client ties it to the task)
     assert await gate.resolve(row["ask_id"], approved=False, conversation_id=bus.MAIN) == "reasked"
     row = await _one_pending()
     assert row["kind"] == "people.lucas_tallyhouse" and json.loads(row["meta"]) == {"task_id": "T1"}
     # the agent retries the same proposal: the open save-as-new card IS the question — no second card
-    await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.collapse("people.lucas")))
+    await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.collapse("people.lucas")))
     row = await _one_pending()
     assert row["kind"] == "people.lucas_tallyhouse"
     assert await gate.resolve(row["ask_id"], approved=True, conversation_id=bus.MAIN, edited="Lucas from Tallyhouse") == "applied"
@@ -928,7 +928,7 @@ async def test_an_identity_ask_and_a_plain_ask_for_the_same_record_are_one_quest
     # a Yes with an edit while the target vanished: the edit travels to the save-as-new card
     await _person("people.ann", "Ann", "designer")
     await gate.apply(Proposal(intent="structured:people.ann_lee", content="Ann Lee, designer on Crumbly"),
-                     conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.keep()))
+                     conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.keep()))
     row = await _one_pending()
     assert row["kind"] == "identity:people.ann:people.ann_lee"
     await store.delete_structured("people.ann")
@@ -964,7 +964,7 @@ async def test_links_ride_on_the_card_are_written_on_yes_never_dangle_and_die_wi
                  meta={"links": [{"dst": "people.ruth", "rel": "member", "name": "Ruth"},
                                  {"dst": "people.ghost", "rel": "member", "name": "Ghost"},
                                  {"dst": "people.ruth", "rel": "friend", "name": "Ruth"}]})   # bad rel
-    assert await gate.apply(p, conversation_id=bus.MAIN, author="kip") == "pending"
+    assert await gate.apply(p, conversation_id=bus.MAIN, author="ken") == "pending"
     row = await _one_pending()
     card = await _card(row["ask_id"])
     assert "link: member \u2192 Ruth" in card.body["note"] and "Ghost" in card.body["note"]
@@ -974,14 +974,14 @@ async def test_links_ride_on_the_card_are_written_on_yes_never_dangle_and_die_wi
     # an asset carries its url; a later rewrite without a url keeps it
     a = Proposal(intent="structured:assets.recipes_figma", content="the Recipes design file",
                  meta={"url": "https://figma.com/file/abc", "links": [{"dst": "projects.recipes", "rel": "part_of", "name": "Recipes"}]})
-    await gate.apply(a, conversation_id=bus.MAIN, author="kip")
+    await gate.apply(a, conversation_id=bus.MAIN, author="ken")
     row = await _one_pending()
     assert (await _card(row["ask_id"])).body["title"] == "Save asset" and "url: https://figma.com/file/abc" in (await _card(row["ask_id"])).body["note"]
     await gate.resolve(row["ask_id"], approved=True, conversation_id=bus.MAIN)
     (asset,) = await store.get_structured("assets.")
     assert asset.url == "https://figma.com/file/abc"
     await gate.apply(Proposal(intent="structured:assets.recipes_figma", content="the Recipes design file, v2"),
-                     conversation_id=bus.MAIN, author="kip")
+                     conversation_id=bus.MAIN, author="ken")
     row = await _one_pending(); await gate.resolve(row["ask_id"], approved=True, conversation_id=bus.MAIN)
     (asset,) = await store.get_structured("assets.")
     assert asset.content.endswith("v2") and asset.url == "https://figma.com/file/abc"
@@ -1002,7 +1002,7 @@ async def test_a_batch_links_its_own_items_once_they_exist(tmp_path):
              {"kind": "assets", "name": "Ledger", "note": "the finance sheet", "url": "https://sheets/1",
               "links": [{"dst": "projects.recipes", "rel": "part_of", "name": "Recipes"}]}]
     await gate.apply(Proposal(intent="batch:hydrate", content="Save 4?", meta={"items": items}),
-                     conversation_id=bus.MAIN, author="kip")
+                     conversation_id=bus.MAIN, author="ken")
     row = await _one_pending()
     note = (await _card(row["ask_id"])).body["note"]
     assert "    link: member \u2192 Ruth" in note and "    url: https://sheets/1" in note
@@ -1022,7 +1022,7 @@ async def test_links_land_on_a_duplicate_note_show_on_conflict_and_identity_card
     # the record), and a Yes writes the unchanged note plus the link
     p = Proposal(intent="structured:people.ruth", content="the only Crumbly designer",
                  meta={"links": [{"dst": "projects.recipes", "rel": "member", "name": "Recipes"}]})
-    assert await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.collapse("people.ruth"))) == "pending"
+    assert await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.collapse("people.ruth"))) == "pending"
     assert await _links("people.ruth") == []
     row = await _one_pending()
     card = await _card(row["ask_id"])
@@ -1034,18 +1034,18 @@ async def test_links_land_on_a_duplicate_note_show_on_conflict_and_identity_card
     await _person("preferences.tooling", "you", "minimal tools")
     p = Proposal(intent="structured:preferences.tooling", content="minimal tools",
                  meta={"links": [{"dst": "projects.recipes", "rel": "part_of", "name": "Recipes"}]})
-    assert await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.collapse("preferences.tooling"))) == "collapsed"
+    assert await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.collapse("preferences.tooling"))) == "collapsed"
     # a conflict card shows the link a Yes will write
     p = Proposal(intent="structured:people.ruth", content="designer; now also on iOS",
                  meta={"links": [{"dst": "projects.recipes", "rel": "owner", "name": "Recipes"}]})
-    assert await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.conflict("people.ruth"))) == "conflict"
+    assert await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.conflict("people.ruth"))) == "conflict"
     row = await _one_pending()
     assert "link: owner \u2192 Recipes" in (await _card(row["ask_id"])).body["note"]
     await gate.resolve(row["ask_id"], approved=False, conversation_id=bus.MAIN)
     # an identity card shows the link too, and a Yes writes it onto the EXISTING record
     p = Proposal(intent="structured:people.ruth_van_dalen", content="Crumbly designer",
                  meta={"links": [{"dst": "projects.recipes", "rel": "owner", "name": "Recipes"}]})
-    assert await gate.apply(p, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.collapse("people.ruth"))) == "conflict"
+    assert await gate.apply(p, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.collapse("people.ruth"))) == "conflict"
     row = await _one_pending()
     assert row["ask_type"] == "identity" and "link: owner \u2192 Recipes" in (await _card(row["ask_id"])).body["note"]
     assert await gate.resolve(row["ask_id"], approved=True, conversation_id=bus.MAIN) == "applied"
@@ -1063,7 +1063,7 @@ async def test_a_batch_writes_links_for_a_held_item_too(tmp_path):
     items = [{"kind": "projects", "name": "Recipes", "note": "recipes in-app",
               "links": [{"dst": "people.ruth", "rel": "member", "name": "Ruth"}]}]
     await gate.apply(Proposal(intent="batch:hydrate", content="Save 1?", meta={"items": items}),
-                     conversation_id=bus.MAIN, author="kip")
+                     conversation_id=bus.MAIN, author="ken")
     await _person("projects.recipes", "Recipes", "recipes in-app; Q4 P0")          # appears under the card
     row = await _one_pending()
     assert await gate.resolve(row["ask_id"], approved=True, conversation_id=bus.MAIN) == "applied"
@@ -1081,14 +1081,14 @@ async def test_a_links_card_writes_links_only_asks_once_and_merges_a_second_prop
     before = (await store.get_structured("people.ruth"))[0]
     p1 = Proposal(intent="structured:people.ruth", content="the only Crumbly designer",
                   meta={"links": [{"dst": "projects.recipes", "rel": "member", "name": "Recipes"}]})
-    assert await gate.apply(p1, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.collapse("people.ruth"))) == "pending"
+    assert await gate.apply(p1, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.collapse("people.ruth"))) == "pending"
     row = await _one_pending()
     assert row["kind"] == "links:people.ruth" and row["ask_type"] == "links"
     # a second proposal with MORE links while the card is open merges into it: still one card
     p2 = Proposal(intent="structured:people.ruth", content="the only Crumbly designer",
                   meta={"links": [{"dst": "projects.recipes", "rel": "member", "name": "Recipes"},
                                   {"dst": "projects.crumbly", "rel": "owner", "name": "Crumbly"}]})
-    assert await gate.apply(p2, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.collapse("people.ruth"))) == "pending"
+    assert await gate.apply(p2, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.collapse("people.ruth"))) == "pending"
     row = await _one_pending()
     assert [lk["dst"] for lk in json.loads(row["meta"])["links"]] == ["projects.recipes", "projects.crumbly"]
     cards = [r for _, r in await bus.read_outbox(bus.MAIN, 0) if r.id == row["ask_id"]]
@@ -1100,7 +1100,7 @@ async def test_a_links_card_writes_links_only_asks_once_and_merges_a_second_prop
            (before.subject, before.provenance, [e.ref for e in before.evidence], before.content)
     assert await _links("people.ruth") == [("people.ruth", "projects.crumbly", "owner"), ("people.ruth", "projects.recipes", "member")]
     # the same mention again, links already stored: a plain collapse, no card
-    assert await gate.apply(p2, conversation_id=bus.MAIN, author="kip", judge=_FixedJudge(judge.collapse("people.ruth"))) == "collapsed"
+    assert await gate.apply(p2, conversation_id=bus.MAIN, author="ken", judge=_FixedJudge(judge.collapse("people.ruth"))) == "collapsed"
     assert await _pending_rows() == []
     # WORLD content never lands links silently: it asks on its own links card too
     w = Proposal(intent="structured:people.ruth", content="the only Crumbly designer", provenance=Provenance.WORLD,

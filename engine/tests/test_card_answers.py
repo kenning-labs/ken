@@ -17,7 +17,7 @@ async def _raise(target: str, action_id: str, channel: str) -> str:
                         (action_id, bus.MAIN, "message", channel, now_ms()))
         await c.commit()
     await gate.apply(Proposal(intent=f"structured:{target}", content="a new note", provenance=Provenance.AGENT_INFERRED),
-                     conversation_id=bus.MAIN, author="kip", action_id=action_id)
+                     conversation_id=bus.MAIN, author="ken", action_id=action_id)
     async with db.get_db() as c:
         (ask_id,) = await (await c.execute("SELECT ask_id FROM pending WHERE kind=?", (target,))).fetchone()
     return ask_id
@@ -89,7 +89,7 @@ async def test_a_second_caller_repeating_a_card_never_takes_it_over(tmp_path):
     card = await _raise("people.nina", "act-a", "mcp:agent:a")
     await _inbox("act-b", "mcp:agent:b")
     await gate.apply(Proposal(intent="structured:people.nina", content="a new note", provenance=Provenance.AGENT_INFERRED),
-                     conversation_id=bus.MAIN, author="kip", action_id="act-b")     # the identical ask, from B
+                     conversation_id=bus.MAIN, author="ken", action_id="act-b")     # the identical ask, from B
     assert await gate.cards_for("act-b") == [card]                                   # B's reply still gets the card id
     assert await gate.resolve(card, approved=True, conversation_id=bus.MAIN) == "applied"
     assert (await _events_as("mcp:agent:b", answers=True))["answers"] == []          # B learns nothing of A's card
@@ -107,7 +107,7 @@ async def test_a_reasked_card_stays_the_agents_and_no_means_not_same(tmp_path):
     try:
         await gate._identity_ask(Proposal(intent="structured:people.nina_k", content="Nina from Kyiv",
                                           provenance=Provenance.AGENT_INFERRED), entry, "the same name",
-                                 conversation_id=bus.MAIN, author="kip")
+                                 conversation_id=bus.MAIN, author="ken")
     finally:
         gate._ACTION.reset(tok)
     first = await _only_ask()
@@ -126,7 +126,7 @@ async def test_a_batch_answer_says_what_the_yes_kept(tmp_path):
     await _inbox("act-h", "mcp:agent:hydrate")
     items = [{"kind": "people", "name": "Ruth", "note": "PM"}, {"kind": "people", "name": "Bob", "note": "recruiter"}]
     await gate.apply(Proposal(intent="batch:hydrate", content="Save 2?", meta={"items": items}),
-                     conversation_id=bus.MAIN, author="kip", action_id="act-h")
+                     conversation_id=bus.MAIN, author="ken", action_id="act-h")
     card = await _only_ask()
     drop_all = json.dumps([{"name": "Ruth", "drop": True}, {"name": "Bob", "drop": True}])
     assert await gate.resolve(card, approved=True, conversation_id=bus.MAIN, edited=drop_all) == "applied"
@@ -173,7 +173,7 @@ async def test_a_card_open_across_the_upgrade_gets_its_raiser(tmp_path):
     await _inbox("act-old", "mcp:agent:a")
     async with db.get_db() as c:                       # a card saved by the old code: no raised_by
         await c.execute("INSERT INTO pending (ask_id, conversation_id, kind, content, author, ask_type, action_id, created_at) "
-                        "VALUES ('k1', ?, 'people.zoe', 'x', 'kip', 'belief', 'act-old', ?)", (bus.MAIN, now_ms()))
+                        "VALUES ('k1', ?, 'people.zoe', 'x', 'ken', 'belief', 'act-old', ?)", (bus.MAIN, now_ms()))
         await c.commit()
     await db.init_db()                                 # the next start runs the migration
     async with db.get_db() as c:

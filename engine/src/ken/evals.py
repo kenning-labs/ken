@@ -1,10 +1,12 @@
-"""The two evals that gate the context engine's model paths. Deterministic cases, a score,
+"""The three evals that gate the context engine's model paths. Deterministic cases, a score,
 a threshold; a PR that lowers the score does not merge.
 
   ken eval reconcile   real reports → the typed outcomes the reconciler must produce (runs the REAL
                         configured tiers; never a substitute model)
   ken eval context     real tasks → the items get_context must include, exclude, and ask about
                         (no model: deterministic)
+  ken eval durable     notes of typed writes → the ones the judge must keep, and the ones it
+                        must refuse because they tell how the thing is today (runs the REAL judge)
 
 Cases live in engine/evals/*.jsonl, one JSON object per line. Each case seeds a fresh
 temporary database, so cases never see each other or the user's real world.
@@ -22,7 +24,7 @@ from .consent import gate
 from .contracts import Evidence, Proposal, Provenance, StructuredEntry
 from .conversation import bus
 from .memory import store
-from .util import now_ms
+from .util import now_ms, slug
 
 CASES_DIR = Path(__file__).resolve().parents[2] / "evals"
 THRESHOLD = 0.8
@@ -138,6 +140,51 @@ async def run_reconcile(path: Path | None = None, *, llm=None, judge=None, verbo
     return _report("reconcile", results, verbose)
 
 
+# ── durable: a note in → kept or refused ──────────────────────────────────────────────
+
+async def run_durable(path: Path | None = None, *, judge=None, verbose: bool = True) -> float:
+    """Ask `judge` (default: the real configured one) about each note, as the gate does for a typed write of a
+    description with nothing stored to compare. A case passes when a durable note is kept and a volatile one is
+    refused (consent.judge.DURABLE_MIN). Each line shows the judge's answer. The last lines count the two
+    kinds of error apart (a good note that is refused costs more than a weak one that is kept) and show the
+    gap that the threshold must sit in."""
+    from .captures import _NS
+    from .consent.judge import DURABLE_MIN
+    cases = load_cases(path or CASES_DIR / "durable.jsonl")
+    if judge is None:
+        from .app import build_engine
+        judge = build_engine().judge
+        if judge is None:
+            raise SystemExit("ken eval durable: no model key configured (llm.api_key) — "
+                             "this eval runs the real judge, never a substitute")
+    results: list[CaseResult] = []
+    refused_good = kept_volatile = 0
+    answers: dict[bool, list[float]] = {True: [], False: []}      # the judge's answers, by what the case expects
+    for case in cases:
+        proposal = Proposal(intent=f"structured:{_NS[case['kind']]}.{slug(case['name'])}", content=case["note"],
+                            durable=True)
+        try:
+            decision = await judge(proposal, message="", existing=[])
+        except Exception as exc:  # noqa: BLE001 — a crash is a failed case, never a crashed eval
+            results.append(CaseResult(case["id"], False, f"the judge failed: {exc!r}"))
+            continue
+        said = "no answer" if decision.durable is None else f"durable {decision.durable:.2f}"
+        if decision.durable is not None:
+            answers[bool(case["durable"])].append(decision.durable)
+        ok = decision.volatile != bool(case["durable"])
+        refused_good += decision.volatile and not ok
+        kept_volatile += not decision.volatile and not ok
+        results.append(CaseResult(case["id"], ok, said if ok else
+                                  f"{'a durable note was refused' if decision.volatile else 'a volatile note was kept'} ({said})"))
+    score = _report("durable", results, verbose)
+    if verbose:
+        print(f"durable notes refused: {refused_good}; volatile notes kept: {kept_volatile}")
+        if answers[True] and answers[False]:
+            print(f"lowest answer for a durable note: {min(answers[True]):.2f}; highest for a volatile note: "
+                  f"{max(answers[False]):.2f}; the threshold (DURABLE_MIN): {DURABLE_MIN:.2f}")
+    return score
+
+
 # ── context: task in → the right items out ────────────────────────────────────────────
 
 def _check_context(case: dict, out: dict) -> CaseResult:
@@ -199,5 +246,6 @@ def _report(name: str, results: list[CaseResult], verbose: bool) -> float:
 
 def main(suite: str, cases: str | None = None) -> int:
     path = Path(cases) if cases else None
-    score = asyncio.run(run_reconcile(path) if suite == "reconcile" else run_context(path))
+    run = {"reconcile": run_reconcile, "context": run_context, "durable": run_durable}[suite]
+    score = asyncio.run(run(path))
     return 0 if score >= THRESHOLD else 1

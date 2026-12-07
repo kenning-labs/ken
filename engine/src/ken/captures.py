@@ -8,6 +8,7 @@ that raised it, and the engine attaches `gate.cards_for(action_id)` to the reply
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass
@@ -15,7 +16,7 @@ from datetime import datetime
 
 from . import db as _db
 from . import kinds as _kinds
-from .contracts import NOUN, RELS, Evidence, Proposal, Provenance
+from .contracts import DESCRIBED, NOUN, RELS, VOLATILE, Evidence, Proposal, Provenance
 from .memory import store
 from .util import (
     GLUE,
@@ -38,7 +39,10 @@ OUTCOME = {"task": "added to your tasks", "task_exists": "already on your list",
            "conflict": "that differs from what I have — I've put up a card to confirm",
            "judge_error": "I hit an error checking that, so I didn't save it",
            "denied": "I can't record that from this source",
-           "retired": "forgotten", "absent": "nothing saved under that name"}
+           "retired": "forgotten", "absent": "nothing saved under that name",
+           VOLATILE: "not saved: this note tells how the thing is today (a count, a version, a list of contents "
+                     "or a state). Send it again with only what stays true: what the thing is, why it matters, "
+                     "where to look. Or send the facts with tell() and Ken writes the record."}
 BATCH = 10                       # ponytail: a guess; the first real sweep sets it
 _DAY = 86_400_000
 
@@ -111,10 +115,13 @@ class CaptureResult:
 class Captures:
     """Bound to one turn: a context (its proposer and its clock), the judge, the message that
     is the evidence, and the provenance the caller may write with (already clamped to
-    its token's ceiling by the engine)."""
+    its token's ceiling by the engine). `durable`: the caller is a typed MCP write, so the note of a
+    person, a project or an asset (DESCRIBED) is checked: it must say what stays true, not how the thing
+    is today. Ken's own model turns (the reader of `tell`, the Dreamer's chat) leave it off."""
 
     def __init__(self, ctx, *, judge=None, message: str = "", evidence: list | None = None,
-                 provenance: Provenance | None = None, parse_when=None, rels: tuple = RELS) -> None:
+                 provenance: Provenance | None = None, parse_when=None, rels: tuple = RELS,
+                 durable: bool = False) -> None:
         self.ctx = ctx
         self.judge = judge
         self.message = message
@@ -122,6 +129,7 @@ class Captures:
         self.provenance = provenance
         self._parse_when = parse_when
         self.rels = rels                     # the link rels this caller may write (the reconciler: no `affects` yet)
+        self.durable = durable
 
     def _may(self, kind: str | None) -> CaptureResult | None:
         """None when the caller may propose this kind (None = every kind, a batch); else the refusal.
@@ -148,10 +156,11 @@ class Captures:
         return {"task_id": tid} if tid else {}
 
     async def _propose(self, intent: str, content: str, at: int | None = None,
-                       details: dict | None = None, meta: dict | None = None) -> str:
+                       details: dict | None = None, meta: dict | None = None, durable: bool = False) -> str:
         return await self.ctx.propose.capture(
             Proposal(intent=intent, content=content, at=at, evidence=self.evidence,
-                     provenance=self._prov(Provenance.AGENT_INFERRED), meta={**self._meta(), **(meta or {})}),
+                     provenance=self._prov(Provenance.AGENT_INFERRED), meta={**self._meta(), **(meta or {})},
+                     durable=durable),
             judge=self.judge, message=self.message, details=details)
 
     # ── tasks ──────────────────────────────────────────────────────────────
@@ -592,7 +601,10 @@ class Captures:
         if url:
             meta["url"] = str(url).strip()
         with _db.at(at_ms):
-            out = await self._propose(f"structured:{kind_id}", note, meta=meta or None)
+            out = await self._propose(f"structured:{kind_id}", note, meta=meta or None,
+                                      durable=self.durable and ns in DESCRIBED)
+        if out == VOLATILE:                           # nothing was saved: only what to do, no word on the links
+            return CaptureResult(OUTCOME[VOLATILE], out)
         if out == "collapsed" and resolved:
             notes.insert(0, f"{len(resolved)} link(s) saved onto the existing record")
         tail = (" — " + "; ".join(notes)) if notes else ""
@@ -712,7 +724,9 @@ class Captures:
         """Up to BATCH `{kind, name, note}` records from a sweep. An item bound for an EMPTY
         namespace has nothing to collapse onto, so it skips the judge and joins ONE batch
         card (keep, edit or drop per item on decide). An item bound for a namespace that
-        already holds records is judged one by one, exactly like `remember`."""
+        already holds records is judged one by one, exactly like `remember`. A typed caller's
+        note on a person, a project or an asset is checked in both cases: one that tells how
+        the thing is today is left out, and its line says so."""
         if no := self._may(None):                  # a batch of every kind
             return no
         if not isinstance(items, list) or not items:
@@ -746,6 +760,17 @@ class Captures:
                 if it.get("url"):
                     item["url"] = str(it["url"]).strip()
                 batch.append(item)
+        # a batch item skips the gate's judge, so each description gets the one question here.
+        # ponytail: one judge call per item, side by side; one request for the batch if a sweep gets slow or costly
+        if self.durable:
+            asked = [i for i in batch if i["kind"] in DESCRIBED]
+            said = await asyncio.gather(*(self.ctx.propose.volatile(
+                Proposal(intent=f"structured:{i['kind']}.{slug(i['name'])}", content=i["note"], durable=True),
+                judge=self.judge) for i in asked))
+            for item in (i for i, no in zip(asked, said, strict=True) if no):
+                batch.remove(item)
+                lines.append(f"- {item['name']}: {OUTCOME[VOLATILE]}")
+                outcomes.append(VOLATILE)
         # links resolve against what EXISTS plus what sits on this very card — never against an
         # item that was skipped or went to its own card
         card_keys = {(i["kind"], slug(i["name"])) for i in batch}
@@ -776,6 +801,8 @@ class Captures:
             outcome = "applied"
         elif any(o in ok for o in outcomes):
             outcome = "partial"
+        elif outcomes and all(o == VOLATILE for o in outcomes):
+            outcome = VOLATILE
         else:
             outcome = "failed"
         return CaptureResult("\n".join(lines), outcome)

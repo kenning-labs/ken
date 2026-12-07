@@ -319,8 +319,10 @@ async def test_reads_says_who_read_what_for_the_owner_only(tmp_path):
     out = await _as(principals.OWNER, "reads")
     assert out["agents"] == [{"who": "coder", "reads": 4,
                               "top": {"entry": "nora quist", "count": 2}, "named": {"nora_quist": 2}}]
+    # the commitment: asked for by id one time (get_context), and one time in the list of tasks()
     assert out["entries"] == [{"entry": "nora quist", "kind": None, "key": "nora quist", "count": 2},
-                              {"entry": "ship the release notes", "kind": "tasks", "key": task.id, "count": 1}]
+                              {"entry": "ship the release notes", "kind": "tasks", "key": task.id, "count": 2, "served": 1}]
+    assert out["served"] == {"coder": {f"tasks.{task.id}": 1}}
     assert out["since"].endswith("T00:00")
     assert (await _as(coder, "reads"))["outcome"] == "forbidden"         # an agent token: who read what is not its
     assert json.loads(await mcp_server.reads(since="2999-01-01"))["agents"] == []
@@ -396,6 +398,92 @@ async def test_reads_key_each_looked_up_name_as_ken_keys_the_record(tmp_path):
     (row,) = (await _as(principals.OWNER, "reads"))["agents"]
     assert row["reads"] == 3 and row["named"] == {"post_format": 2}
     assert "world" not in row and "kinds" not in row
+
+
+# ── the records a list answer held: world() names no entry, but its caller read each record it got in full ──
+
+async def _served() -> dict:
+    """The read_served table: {(caller, record): how many answers held it}."""
+    async with db.get_db() as c:
+        rows = await (await c.execute("SELECT principal, record, n FROM read_served")).fetchall()
+    return {(r["principal"], r["record"]): r["n"] for r in rows}
+
+
+async def _launch_task(tmp_path) -> tuple[principals.Principal, str]:
+    """_ruled, and one open commitment that names the project. Returns (the coder, the commitment's id)."""
+    await _ruled(tmp_path)
+    await _send(OWNER, "add_task", text="ship the Launch notes")
+    (task,) = await store.open_tasks()
+    return principals.Principal("coder", frozenset({"read", "propose"})), task.id
+
+
+async def test_world_counts_each_record_it_holds_in_full_as_read(tmp_path):
+    coder, tid = await _launch_task(tmp_path)
+    await _send(OWNER, "remember", kind="preference", name="long rule", note="Write short sentences. " * 20)
+    for card in await mcp_server.pending_cards():
+        await _send(OWNER, token=f"approve:{card['card_id']}")
+    async with db.get_db() as c:                             # a count from before the 90 days
+        await c.execute("INSERT INTO read_served (principal, day, record, n) VALUES ('old', '2000-01-01', 'people.sam', 1)")
+        await c.commit()
+    for _ in range(2):
+        w = await _as(coder, "world")
+    assert next(r for r in w["preferences"] if r["name"] == "long rule")["note"].endswith(" …")   # clipped: not read
+    await _as(principals.OWNER, "world")                     # the owner's own reads are not logged
+    await _as(principals.OWNER, "tasks")
+    got = ["decisions.no_video", "people.nora_quist", "preferences.post_format", "projects.launch", f"tasks.{tid}"]
+    assert await _served() == {("coder", r): 2 for r in got}   # keys only, one count per answer; the old row went
+
+    out = await _as(principals.OWNER, "reads")
+    assert out["agents"] == [{"who": "coder", "reads": 2}]   # world() asks for no entry by name
+    assert out["served"] == {"coder": {r: 2 for r in got}}
+    assert {(e["entry"], e["kind"], e["key"], e["count"], e["served"]) for e in out["entries"]} == {
+        ("no video", "decisions", "no video", 2, 2), ("nora quist", "people", "nora quist", 2, 2),
+        ("post format", "preferences", "post format", 2, 2), ("launch", "projects", "launch", 2, 2),
+        ("ship the Launch notes", "tasks", tid, 2, 2)}
+    await _as(coder, "who_is", name="Post format")           # by name and in a list: one count in `entries`
+    out = await _as(principals.OWNER, "reads")
+    assert out["entries"][0] == {"entry": "post format", "kind": "preferences", "key": "post format", "count": 3, "served": 2}
+    assert out["agents"][0]["named"] == {"post_format": 1} and out["served"]["coder"]["preferences.post_format"] == 2
+    assert json.loads(await mcp_server.reads(since="2999-01-01"))["served"] == {}
+    # `decide` with only some read rights: only the records of a kind it may read
+    boss = await _as(principals.Principal("boss", frozenset({"decide", "read:people"})), "reads")
+    assert boss["served"] == {"coder": {"people.nora_quist": 2}}
+    assert [e["entry"] for e in boss["entries"]] == ["nora quist"]
+
+
+async def test_a_row_the_budget_cut_is_not_counted_as_read(tmp_path):
+    _, tid = await _launch_task(tmp_path)
+    tok = mcp_server._SERVED.set(set())                      # as the tool guard does for a caller that is not the owner
+    try:
+        small = json.loads(await mcp_server.world(budget_chars=10))
+        served = mcp_server._SERVED.get()
+    finally:
+        mcp_server._SERVED.reset(tok)
+    (launch,), (nora,) = small["projects"], small["people"]
+    assert small["truncated"] and "note" in launch and "tasks" not in launch and "note" not in nora
+    # nora lost her note and launch its commitments; rules and decisions are never cut
+    assert served == {"projects.launch", "preferences.post_format", "decisions.no_video"}
+    assert f"tasks.{tid}" not in served
+
+
+async def test_tasks_find_get_context_and_today_count_the_records_they_list(tmp_path):
+    coder, tid = await _launch_task(tmp_path)
+    await _as(coder, "tasks")
+    assert await _served() == {("coder", f"tasks.{tid}"): 1}
+    found = await _as(coder, "find", query="spring launch")
+    assert "launch" in [b["name"] for b in found["beliefs"]] and [t["id"] for t in found["tasks"]] == [tid]
+    served = await _served()
+    assert (served[("coder", "projects.launch")], served[("coder", f"tasks.{tid}")]) == (1, 2)
+    ctx = await _as(coder, "get_context", task_id=tid)       # the commitment is asked for by id; the project is related
+    assert "launch" in [r["name"] for r in ctx["related"]]
+    served = await _served()
+    assert (served[("coder", "projects.launch")], served[("coder", f"tasks.{tid}")]) == (2, 2)
+    phone, _ = await principals.add("phone", ["read:tasks"])
+    app = mcp_server.http_app("owner-secret")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+        for token in (phone, "owner-secret"):
+            assert "ship the Launch notes" in (await c.get("/today", headers={"authorization": f"Bearer {token}"})).text
+    assert {k: n for k, n in (await _served()).items() if k[0] != "coder"} == {("phone", f"tasks.{tid}"): 1}
 
 
 async def test_an_agent_card_names_only_the_linked_records_it_may_read(tmp_path):

@@ -63,6 +63,10 @@ export interface Reader {
   named?: Record<string, number>;
 }
 
+/** For each caller, each record it got in a list answer (world, tasks, find) and did not ask for by name:
+ *  the record's id ("decisions.no_video") and how many answers held its whole text. */
+export type Served = Record<string, Record<string, number>>;
+
 /** What `readersOf` needs of an agent made with a token (a `Principal` of GET /tokens). Never a secret. */
 export interface Agent {
   id: string;
@@ -89,7 +93,7 @@ const mine = { source: "web UI", provenance: "user" };   // the owner's own edit
 export const ledger = {
   world: () => callTool<World>("world"),
   tasks: () => callTool<{ tasks: Task[] }>("tasks", { status: "all" }),
-  reads: (since: string) => callTool<{ since: string; agents: Reader[] }>("reads", { since }),
+  reads: (since: string) => callTool<{ since: string; agents: Reader[]; served?: Served }>("reads", { since }),
   entry: (name: string, kind: string) => callTool<Entry>("who_is", { name, kind }),
   reschedule: (task_id: string, deadline: string) => callTool<Outcome>("reschedule_task", { task_id, deadline, ...mine }),
   assign: (task_id: string, owner: string) => callTool<Outcome>("assign_task", { task_id, owner, ...mine }),
@@ -178,12 +182,14 @@ const rank = (a: Actor) => (a.kind === "you" ? 0 : a.kind === "agent" ? 1 : 2);
 export const keyOf = (name: string) => name.trim().toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, "_").replace(/^_+|_+$/g, "");
 
 /** The agents that may read a kind (a live agent with `read` or `read:<kind>`), each with how many times it
- *  looked up this entry by name; plus any other caller that did. Revoked: no live token. Most first. */
-export function readersOf(key: string, ns: string, readers: Reader[], agents: Agent[]): { who: string; n: number; revoked: boolean }[] {
-  const n = (who: string) => readers.find((r) => r.who === who)?.named?.[key] ?? 0;
+ *  read this entry (`n`): looked it up by name, or got it in a list answer (`listed`, a part of `n`: an agent
+ *  that calls only world() names no entry). Plus any other caller that did. Revoked: no live token. Most first. */
+export function readersOf(key: string, ns: string, readers: Reader[], agents: Agent[], served: Served = {}): { who: string; n: number; listed: number; revoked: boolean }[] {
+  const listed = (who: string) => served[who]?.[`${ns}.${key}`] ?? 0;
+  const n = (who: string) => (readers.find((r) => r.who === who)?.named?.[key] ?? 0) + listed(who);
   const may = agents.filter((a) => !a.revoked && (a.rights.includes("read") || a.rights.includes(`read:${ns}`)));
-  const out = may.map((a) => ({ who: a.id, n: n(a.id), revoked: !a.tokens.some((t) => !t.revoked) }));
-  for (const r of readers) if (!may.some((a) => a.id === r.who) && n(r.who) > 0) out.push({ who: r.who, n: n(r.who), revoked: false });
+  const out = may.map((a) => ({ who: a.id, n: n(a.id), listed: listed(a.id), revoked: !a.tokens.some((t) => !t.revoked) }));
+  for (const r of readers) if (!may.some((a) => a.id === r.who) && n(r.who) > 0) out.push({ who: r.who, n: n(r.who), listed: listed(r.who), revoked: false });
   return out.sort((a, b) => b.n - a.n || a.who.localeCompare(b.who));
 }
 

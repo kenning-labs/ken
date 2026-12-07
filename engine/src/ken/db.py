@@ -242,6 +242,16 @@ CREATE TABLE IF NOT EXISTS read_log (
   at          INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_read_log_at ON read_log(at);
+-- the records those reads held in full (world, tasks, find): a count per caller, local day and record, so a
+-- caller that reads the whole ledger many times a day adds no rows. Keys only, kept 90 days. The key
+-- starts with the day, so the table is its own index by day (WITHOUT ROWID: no second copy of the keys).
+CREATE TABLE IF NOT EXISTS read_served (
+  principal   TEXT NOT NULL,
+  day         TEXT NOT NULL,                   -- local date, 2026-12-07
+  record      TEXT NOT NULL,                   -- a record's kind (preferences.post_format), or tasks.<id>
+  n           INTEGER NOT NULL,                -- how many answers held it that day
+  PRIMARY KEY (day, principal, record)
+) WITHOUT ROWID;
 
 -- key/value: connector cursors, migration flags
 CREATE TABLE IF NOT EXISTS kv (

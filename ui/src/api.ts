@@ -90,8 +90,11 @@ export interface ReadsResult {
   since: string;
   agents: { who: string; reads: number; top?: { entry: string; count: number } }[];
   // the entries read most, across every caller: kind is the namespace (null: a name Ken does not hold), key the
-  // name or a commitment's id
-  entries?: { entry: string; kind: string | null; key: string; count: number }[];
+  // name or a commitment's id. count = asked for by name, plus got in a list answer (world, tasks, find);
+  // served = the part of count that came in a list
+  entries?: { entry: string; kind: string | null; key: string; count: number; served?: number }[];
+  // for each caller, each record it got in a list answer: {who: {record id: count}} (the Ledger's "Read by")
+  served?: Record<string, Record<string, number>>;
 }
 
 /** What a write did: the engine's own word, never inferred. */

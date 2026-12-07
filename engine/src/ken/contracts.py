@@ -78,6 +78,10 @@ _REL_ENDS = {"member": (("people",), ("projects",)),
              "affects": (("decisions", "preferences"), ("projects", "people", "assets", "preferences", "facts"))}
 NOUN = {"people": "person", "projects": "project", "preferences": "preference", "facts": "fact",
         "assets": "asset", "decisions": "decision", "patterns": "note", "kinds": "kind"}
+# the kinds whose note describes a thing. A typed write of one is checked: a note that tells how the thing is
+# today is refused with the outcome VOLATILE, and nothing is saved.
+DESCRIBED = ("people", "projects", "assets")
+VOLATILE = "volatile"
 
 
 def orient(a: str, b: str, rel: str) -> tuple[str, str, str] | None:
@@ -177,3 +181,4 @@ class Proposal:
     evidence: list[Evidence] = field(default_factory=list)
     provenance: Provenance = Provenance.AGENT_INFERRED
     meta: dict = field(default_factory=dict)   # an `act:` proposal's arguments (e.g. where to send)
+    durable: bool = False    # a typed write of a description: the judge also says if the text stays true for months

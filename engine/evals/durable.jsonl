@@ -1,0 +1,26 @@
+# durable: the note of a typed write (fictional) → whether the judge keeps it. durable: true = the note stays true for months and must be kept; false = it tells how the thing is today and must be refused. Runs the REAL judge.
+{"id": "v-not-in-it", "kind": "project", "name": "Crumbly Design", "note": "Crumbly Design is the design of Crumbly's interface, kept in one place. The landing page is not in it. Mei started it on 2026-11-03.", "durable": false}
+{"id": "v-count", "kind": "asset", "name": "Design canvas", "note": "The design canvas of the Crumbly app: a canvas with 25 cards.", "durable": false}
+{"id": "v-version", "kind": "asset", "name": "Growth loop page", "note": "The growth loop as one page. Its source is docs/growth-loop.html in the repo crumbly/hq (v6, 2026-11-06).", "durable": false}
+{"id": "v-contents", "kind": "asset", "name": "Growth loop page", "note": "The growth loop as one page: the system diagram, what the ledger keeps, one day, the image workflow, the open questions.", "durable": false}
+{"id": "v-progress", "kind": "project", "name": "Larder rollout", "note": "The Larder pre-order rollout on Android. It is 70% done, and QA starts next week.", "durable": false}
+{"id": "v-not-yet", "kind": "project", "name": "Partner portal", "note": "The partner portal for Larder shops. The login page is ready, but payments are not built yet.", "durable": false}
+{"id": "v-person-state", "kind": "person", "name": "Zed Okafor", "note": "Zed is a PM on the Crumbly team. He has 4 open tickets and waits on Mei since Monday.", "durable": false}
+{"id": "v-repo-state", "kind": "asset", "name": "crumbly-ios", "note": "The repo of the iOS app. The main branch is at version 3.7.2 and has 14 open pull requests.", "durable": false}
+{"id": "v-so-far", "kind": "project", "name": "Recipes experiment", "note": "The recipe recommendations experiment. So far 1,200 users are in it, and iteration 2 is running.", "durable": false}
+{"id": "v-sheet-state", "kind": "asset", "name": "Pricing sheet", "note": "The pricing sheet. It has 3 tabs, and the EU tab is still empty.", "durable": false}
+{"id": "v-latest-release", "kind": "asset", "name": "Android app", "note": "The Android app of Crumbly. Version 4.2 is the latest release.", "durable": false}
+{"id": "v-where-he-is-now", "kind": "person", "name": "Tom Brennan", "note": "Tom Brennan is a co-founder of Crumbly. He is in Lisbon for the next two weeks.", "durable": false}
+{"id": "d-cofounder", "kind": "person", "name": "Tom Brennan", "note": "Tom Brennan is a co-founder of Crumbly.", "durable": true}
+{"id": "d-what-it-is", "kind": "project", "name": "Crumbly Design", "note": "Crumbly Design is the design of Crumbly's interface: the app screens and their states.", "durable": true}
+{"id": "d-reference", "kind": "asset", "name": "Growth loop page", "note": "The growth loop as one page. It is the stable reference of the growth setup.", "durable": true}
+{"id": "d-year-in-name", "kind": "project", "name": "Roadmap 2027", "note": "Roadmap 2027 is the plan of what Crumbly builds in 2027, and why.", "durable": true}
+{"id": "d-url-with-digits", "kind": "asset", "name": "Larder contract", "note": "The signed contract with Larder. It is at https://docs.example.com/d/1a2b3c4d5e/v2/edit#gid=7.", "durable": true}
+{"id": "d-tagline", "kind": "project", "name": "Crumbly", "note": "Crumbly is a recipe app for home bakers. Its tagline: 'Bake it once, get it right'.", "durable": true}
+{"id": "d-role", "kind": "person", "name": "Ruth van Dalen", "note": "PM on Crumbly; owns the Larder partner design.", "durable": true}
+{"id": "d-dated-decision", "kind": "project", "name": "Growth loop", "note": "The growth loop of Crumbly on social media. Decided 2026-11-05: it runs on one channel only, toward 100 paid users by 2027-01-31.", "durable": true}
+{"id": "d-what-for", "kind": "asset", "name": "Crash dashboard", "note": "The crash dashboard of the iOS app. Look here first after a release goes out.", "durable": true}
+{"id": "d-number-in-name", "kind": "project", "name": "Model v4", "note": "Model v4 is the fourth recommendation model. It ranks recipes by order history.", "durable": true}
+{"id": "d-contact", "kind": "person", "name": "Priya Nair", "note": "Priya Nair leads design at Crumbly. Her email is priya@crumbly.example.", "durable": true}
+{"id": "d-schedule", "kind": "project", "name": "Larder sync", "note": "The weekly sync with Larder about the partner page: every Tuesday at 10:00.", "durable": true}
+{"id": "d-since-year", "kind": "person", "name": "Sam Reyes", "note": "Sam Reyes is my manager since 2024. He owns hiring.", "durable": true}

@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- Durable text: a record says what a thing is, why it matters and where to look. It does not tell how the
+  thing is today. A fact that a reader can look up at the link stays out of Ken.
+  - The check: a typed write of a person, a project or an asset (`remember`, and each such item of a
+    `hydrate` batch; from an agent, and from Ask) goes to the judge with one more question: does this text stay true for months, with no
+    count, version, list of contents, progress or "not yet" state? On a clear no, the write answers the new
+    outcome `volatile`. Nothing is saved and no card is raised. The text tells the agent what to do: "not
+    saved: this note tells how the thing is today (a count, a version, a list of contents or a state). Send it
+    again with only what stays true: what the thing is, why it matters, where to look. Or send the facts with
+    tell() and Ken writes the record." Ken does not rewrite the note. An audit row (`volatile`) keeps the
+    judge's answer, never the note.
+  - Not checked: preferences, facts, decisions, records of a defined kind, events, commitments, forgets, what
+    Ken writes from a `tell`, the Dreamer's chat, and your own tap on an Inbox fix. `provenance: "user"` does
+    not skip the check: a typed note is the agent's wording.
+  - A quality check, not a safety check. With no model, over `llm.daily_cap`, or when the judge gives no
+    answer, the write goes on as before. A write of another kind gets no new model call and no new question.
+    A person, a project or an asset in a `hydrate` batch for an empty kind now costs one judge call each
+    (that batch had no judge before).
+  - The words: the MCP server's instructions, the descriptions of `remember` and `hydrate`, the plan that
+    `hydrate()` returns (it asked for "where it stands" before) and the prompt of the reader of `tell` reports
+    hold the rule.
+  - `ken eval durable` runs the real judge on the 25 notes in `engine/evals/durable.jsonl`: it must keep the
+    13 durable ones and refuse the 12 volatile ones. It prints each answer, counts the two kinds of error
+    apart, and shows the gap that the threshold must sit in. The threshold is `DURABLE_MIN` in
+    `consent/judge.py` (0.3: the judge must give the text less than a 30% chance to stay true).
+  - An agent that reads outcomes: `volatile` is new, and it means "not saved", as `secret_blocked` does.
+
 - Agents: you can use a revoked name again, and a lost token has a fix.
   - Plug in accepts the name of a revoked agent. The agent is live again, with the rights and the platform you
     pick, one new token and a new "Plugged in" date. Its old tokens stay revoked. `ken token add NAME --rights ...`

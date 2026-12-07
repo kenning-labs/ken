@@ -25,7 +25,7 @@ from datetime import datetime
 from typing import NamedTuple
 
 from . import config, db, filters, principals
-from .contracts import NOUN
+from .contracts import NOUN, VOLATILE
 from .decisions import build_decisions
 from .llm import capped
 from .tools.base import Tool
@@ -46,7 +46,7 @@ SOURCES_MAX = 12
 SKIP = {"tell", "chat_history", "inbox_chat", "hydrate", "decide", "forget", "inbox_apply"}
 FAIL = {"forbidden", "error", "busy", "blocked", "not_saved", "no_item", "no_such_card", "no_record", "slot_invalid",
         "slot_held", "reschedule_invalid", "none", "invalid", "empty", "task_absent", "ambiguous", "link_absent",
-        "cycle", "stale", "secret_blocked"}
+        "cycle", "stale", "secret_blocked", VOLATILE}
 # ponytail: one threshold for every type (mockup v10, step 4); per type from the thumbs once they are many
 JEV_MIN = 0.6
 JEV_TIMEOUT = 10.0       # seconds for the whole pick; then text

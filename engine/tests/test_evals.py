@@ -1,5 +1,5 @@
-"""The two gated evals: the context suite runs for real (deterministic); the reconcile
-runner is exercised with a scripted assistant so CI needs no model key."""
+"""The gated evals: the context suite runs for real (deterministic); the reconcile and the durable
+runners are exercised with a scripted assistant and a scripted judge, so CI needs no model key."""
 import asyncio
 import json
 
@@ -50,3 +50,27 @@ def test_reconcile_runner_scores_scripted_outcomes(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "ok   done" in out and "FAIL must-not" in out and "ok   agent-card" in out, out
     assert abs(score - 2 / 3) < 1e-9
+
+
+def test_durable_runner_scores_a_scripted_judge(capsys):
+    """The repo's cases load, and a judge that answers as each case expects scores 100%; a judge that keeps
+    every note fails each volatile case, and one that gives no answer refuses nothing."""
+    from ken.consent.judge import Decision, Verdict
+    cases = {c["note"]: c for c in evals.load_cases(evals.CASES_DIR / "durable.jsonl")}
+    assert len(cases) >= 20 and abs(sum(c["durable"] for c in cases.values()) - len(cases) / 2) <= 2
+
+    async def right(proposal, *, message, existing):
+        assert proposal.durable and proposal.intent.startswith("structured:") and not existing
+        return Decision(Verdict.KEEP, durable=0.95 if cases[proposal.content]["durable"] else 0.03)
+
+    async def keeps_all(proposal, *, message, existing):
+        return Decision(Verdict.KEEP)                   # no answer: nothing is refused
+
+    assert asyncio.run(evals.run_durable(judge=right)) == 1.0
+    out = capsys.readouterr().out
+    assert "durable notes refused: 0; volatile notes kept: 0" in out
+    assert "lowest answer for a durable note: 0.95; highest for a volatile note: 0.03; the threshold" in out
+    volatile = sum(not c["durable"] for c in cases.values())
+    assert asyncio.run(evals.run_durable(judge=keeps_all)) == (len(cases) - volatile) / len(cases)
+    out = capsys.readouterr().out
+    assert f"durable notes refused: 0; volatile notes kept: {volatile}" in out and "a volatile note was kept (no answer)" in out

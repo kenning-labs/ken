@@ -11,7 +11,7 @@ matters, and sends Ken structured updates. Ken itself calls a model for a few jo
 
 | Job | Model (OpenAI default) |
 |---|---|
-| Decide whether a write is new, a duplicate or a conflict | [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions) (`gpt-6-luna`) |
+| Decide whether a write is new, a duplicate or a conflict, and whether a description stays true | [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions) (`gpt-6-luna`) |
 | Judge a write when Decisions cannot | `gpt-5.6-luna` |
 | Turn a free-text report (`tell`) into the right writes | `gpt-5.6-terra` |
 | Answer you in Ask (your chat with Ken), with Ken's own tools | `gpt-5.6-terra` |
@@ -67,6 +67,12 @@ to tell you correctly what was saved.
 
 A write that holds a secret (an API key, a password, a card number) returns `secret_blocked`, and
 Ken keeps nothing and sends nothing to a model.
+
+The note of a person, a project or an asset says what the thing is, why it matters and where to look.
+A note that tells how the thing is today (a count, a version, a list of contents, progress, a "not
+yet" state) returns `volatile` from `remember` and `hydrate`: Ken keeps nothing and raises no card, and
+the text says what to send. Ken does not rewrite the note. The judge makes this check, so with no
+model there is none. Other kinds, events and commitments are not checked.
 
 ## HTTP
 

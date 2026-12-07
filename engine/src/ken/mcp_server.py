@@ -45,7 +45,7 @@ from datetime import date, datetime, timedelta
 from . import __version__, ask, config, db, filters, principals
 from .captures import BATCH
 from .consent import gate
-from .contracts import NOUN, Action, ActionKind, RenderableKind, link_sentence
+from .contracts import NOUN, VOLATILE, Action, ActionKind, RenderableKind, link_sentence
 from .conversation import bus
 from .kinds import defined as kinds_defined
 from .kinds import plain as plain_kind
@@ -111,11 +111,12 @@ def _can_record(kind: str) -> bool:
 async def _scoped(body: dict, keys: tuple, *, reason: bool = False) -> dict:
     """A write's answer. A caller that cannot read every kind gets only the outcome and the card ids:
     Ken's text can repeat any record. With `reason` (a typed write), it also gets the text of an `invalid`
-    outcome: why its own input was refused (a field, a type, a kind), never a record's text."""
+    or a VOLATILE outcome: why its own input was refused (a field, a type, a kind, a note that tells today's
+    state), never a record's text."""
     if principals.allowed(await _principal(), "read"):
         return {k: body.get(k) for k in keys if k in body}
     out = {"outcome": body.get("outcome"), "cards": body.get("cards") or []}
-    return {**out, "text": body.get("text")} if reason and body.get("outcome") == "invalid" else out
+    return {**out, "text": body.get("text")} if reason and body.get("outcome") in ("invalid", VOLATILE) else out
 
 
 async def _principal() -> principals.Principal | None:
@@ -248,12 +249,17 @@ async def tell(text: str, source: str = "a coding session", timeout: float = 90.
 
 
 async def typed(tool: str, args: dict, *, source: str = "", provenance: str = "agent",
-                timeout: float = 60.0, ref: str = "") -> str:
+                timeout: float = 60.0, ref: str = "", own: bool = False) -> str:
     """One typed write through the inbox: no model turn, judged, answered with the true
-    outcome and the cards it raised. `ref` (a permalink) becomes the write's evidence ref."""
+    outcome and the cards it raised. `ref` (a permalink) becomes the write's evidence ref.
+    The note of a person, a project or an asset is stored as sent, so the gate checks it: a note
+    that tells how the thing is today is refused as VOLATILE. `own`: the owner's own tap in
+    the app, which is not checked. No MCP tool sets it."""
     meta = {"source": _tag(source) if source else "", "provenance": provenance}
     if ref:
         meta["ref"] = str(ref)[:2000]
+    if own:
+        meta["own"] = True
     body = await _post(ActionKind.TOOL, json.dumps({"tool": tool, "args": args}), meta=meta, timeout=timeout)
     return json.dumps(await _scoped(body, ("text", "outcome", "cards", "result", "secret"), reason=True))
 
@@ -500,9 +506,9 @@ async def pending_cards(conversation_id: str = bus.MAIN, *, channel: str | None 
 
 HYDRATE_PLAN = [
     ("people: everyone the user exchanged direct messages with in the last 30 days (Slack DMs, "
-     "email threads, shared docs, code reviews) — one line each: who they are to the user and what is live between them"),
+     "email threads, shared docs, code reviews) — one line each: who they are to the user"),
     ("projects: docs, drives, channels and repos with activity in the last 30 days — one line each: "
-     "what it is and where it stands"),
+     "what it is and why it matters"),
     "calendar: recurring meetings in the next 14 days — each one names a person or a project, not an event",
     "preferences: standing preferences the user has already stated to you (tools, hours, style)",
     ("assets: the docs, sheets, folders, repos and dashboards each project lives in — with the url and a link "
@@ -535,7 +541,10 @@ async def hydrate(items: str | list = "", source: str = "hydrate", provenance: s
             "open_batches": open_batches,
             "batch_size": BATCH,
             "send": "hydrate(items='[{\"kind\": \"person|project|preference|fact\", \"name\": …, "
-                    "\"note\": \"one complete sentence\"}, …]') — then relay the card and decide it",
+                    "\"note\": \"one complete sentence\"}, …]') — then relay the card and decide it. A note "
+                    "says what stays true for months: what the thing is, why it matters, where to look (a link). "
+                    "It never tells how the thing is today: no count, version, list of contents, progress or "
+                    f"'not yet' state. Ken leaves out an item whose note does ({VOLATILE}).",
             "when_done": _hydrate_done(),
         })
     if isinstance(items, str):
@@ -1558,7 +1567,7 @@ async def inbox_apply(item_id: str, add: str | None = None) -> str:
         if item.get("links"):
             args["links"] = item["links"]
         ref = f"dreamer:{item.get('night', '')} " + json.dumps(item.get("sources") or [], ensure_ascii=False)
-        out = json.loads(await typed("remember", args, source="Dreamer", provenance="user", ref=ref[:2000]))
+        out = json.loads(await typed("remember", args, source="Dreamer", provenance="user", ref=ref[:2000], own=True))
         if out.get("outcome") == "queued":
             return json.dumps({"outcome": "queued", "text": "Ken is busy. Press Apply again in a minute."})
         if out.get("outcome") == "secret_blocked":     # the note as it is now holds a secret
@@ -1698,7 +1707,12 @@ def build_server():
                       "user in your own chat and answer it with decide(card_id, approved). Never claim "
                       "something was saved unless the outcome says so. A text that holds a secret (an "
                       "API key, a password, a card number) is refused as secret_blocked: remove the "
-                      "secret, then send again. On a fresh world, or when the "
+                      "secret, then send again. A note on a person, a project or an asset says what the "
+                      "thing is, why it matters and where to look (a link). It never tells how the thing is "
+                      "today (a count, a version, a list of contents, progress, a 'not yet' state): what a "
+                      f"reader can look up at the link stays out of Ken. Such a note is refused as {VOLATILE}: "
+                      "send it again with only what stays true, or send the facts with tell(). "
+                      "On a fresh world, or when the "
                       "user says 'set up my world', call hydrate() and follow its plan. A task has two "
                       "times: `deadline` = by when (only a deadline can be overdue) and `slot` = when the "
                       "user works on it (schedule_task, start + minutes). A task is a commitment the user "
@@ -1913,7 +1927,9 @@ def build_server():
         "Save a belief: kind = preference | fact | person | project | asset | decision (note = what was "
         "decided and why). A new record in the user's "
         "own words (provenance 'user') is saved at once; a change to a record, or an agent's own "
-        "words, is a card the user confirms. `name` = the topic or the entity; `note` = the COMPLETE statement. `links` = a "
+        "words, is a card the user confirms. `name` = the topic or the entity; `note` = the COMPLETE statement. For a "
+        "person, a project or an asset the note says what stays true (what it is, why it matters, where to look), "
+        f"never how it is today (a count, a version, a list of contents, progress): such a note is refused as `{VOLATILE}`. `links` = a "
         "JSON list of {kind, name, rel} to records Ken already has (rel: member | owner | asset | "
         "part_of | client | affects), e.g. a project's people, an asset's project, or what a decision or a "
         "preference affects. `url` for an asset (a sheet, "
@@ -1986,7 +2002,8 @@ def build_server():
         "to pull from your own connectors) and what Ken already has. With items: a JSON list of up to "
         "ten {kind: person|project|preference|fact|asset|decision, name, note, links?: [{kind, name, rel}], url?} "
         "records; Ken answers with ONE card for the batch — relay each item (keep, edit, drop) and "
-        "decide it with edited JSON."))
+        "decide it with edited JSON. A note says what stays true (what the thing is, why it matters, where to "
+        "look), never how it is today: Ken leaves out an item whose note does, and says so."))
     async def hydrate_tool(items: str = "", source: str = "hydrate", provenance: str = "agent") -> str:
         return await hydrate(items, source=source, provenance=provenance)
 

@@ -15,6 +15,12 @@ fallback when a Decisions call fails (FallbackJudge). The gate injects
 it, so a test can inject a deterministic fake and exercise every route with no
 network. The judge is domain-free: it reasons over the closed noun set and the
 generic reconcile targets, never over any one domain's specifics.
+
+For a proposal marked `durable` (a typed write of a description) the same request asks
+one more question: does the text stay true for months? The answer is `Decision.durable`,
+apart from the verdict: the three verdicts stay as they are. On a clear no the GATE sends
+the write back to its caller (the outcome `volatile`), who reads why and sends better
+text. That is a refusal the caller sees, never a silent drop, and the judge writes no text.
 """
 from __future__ import annotations
 
@@ -33,6 +39,11 @@ class Verdict(str, Enum):
     CONFLICT = "conflict"
 
 
+# A checked description is refused when the judge gives its text less than this chance to stay true.
+# Low on purpose: a good note that is refused costs more than a weak note that is saved.
+DURABLE_MIN = 0.3
+
+
 @dataclass(frozen=True)
 class Decision:
     """The judge's whole output. It carries NO content — the gate stores the
@@ -43,6 +54,12 @@ class Decision:
     verdict: Verdict
     target_id: str | None = None
     reason: str = ""
+    durable: float | None = None      # the chance that the text stays true for months; None = not asked, or no answer
+
+    @property
+    def volatile(self) -> bool:
+        """The judge answered, and the text tells how the thing is today. No answer is never volatile."""
+        return self.durable is not None and self.durable < DURABLE_MIN
 
 
 def keep(*, reason: str = "") -> Decision:
@@ -88,6 +105,21 @@ _SYSTEM = (
 )
 
 
+# The one more question for a description, as a statement: Decisions gives its probability, the LLM judge says
+# true or false.
+_DURABLE = (
+    "The proposed text stays true for months with no edits. It says what the thing is, who the person is, why "
+    "it exists or matters, or where to look. It does NOT tell how the thing is today: no count of what it holds, "
+    "no version, no list of its present contents or sections, no progress, and no 'not yet', 'not in it' or "
+    "'so far' state. These are not such a state: the date of a decision or an event, a year or a number in a "
+    "name, digits in a link, a role, a tagline, and what the thing is for."
+)
+_SYSTEM_DURABLE = (
+    "\nThe item describes a person, a project or an asset. Also judge its text, apart from the verdict. Is this "
+    "statement true? " + _DURABLE + ' Add "durable": true or false to the JSON object. When unsure, true.'
+)
+
+
 def _render_existing(existing: list) -> str:
     """The bounded slice, as plain lines the model reads. Each line leads with the id
     the model must echo back as target_id. Generic over the noun objects."""
@@ -115,8 +147,9 @@ class LlmJudge:
             f"Proposed to store ({proposal.intent}):\n{proposal.content}\n\n"
             f"Existing comparable entries:\n{_render_existing(existing)}"
         )
+        system = _SYSTEM + (_SYSTEM_DURABLE if getattr(proposal, "durable", False) else "")
         try:
-            raw = await self._llm.complete(_SYSTEM, [{"role": "user", "content": prompt}])
+            raw = await self._llm.complete(system, [{"role": "user", "content": prompt}])
         except Exception as exc:
             raise JudgeError(f"judge model failed: {exc}") from exc
         return _parse(raw)
@@ -125,7 +158,8 @@ class LlmJudge:
 def _parse(raw: str) -> Decision:
     """A verdict from the model's JSON. We read ONLY verdict / target_id / reason —
     never any content field, so the model cannot smuggle stored text through the
-    judge. An unknown or missing verdict is a JudgeError (loud, no guess)."""
+    judge. An unknown or missing verdict is a JudgeError (loud, no guess). `durable` is
+    read only as true or false; anything else is no answer."""
     text = (raw or "").strip()
     if text.startswith("```"):                       # tolerate a fenced block
         text = text.strip("`")
@@ -140,7 +174,9 @@ def _parse(raw: str) -> Decision:
         raise JudgeError(f"judge gave an unknown verdict: {data.get('verdict')!r}") from exc
     target = data.get("target_id")
     target = str(target) if target not in (None, "", "null") else None
-    return Decision(verdict, target_id=target, reason=str(data.get("reason", "")))
+    said = data.get("durable")
+    return Decision(verdict, target_id=target, reason=str(data.get("reason", "")),
+                    durable=float(said) if isinstance(said, bool) else None)
 
 
 # ── the Decisions judge (OpenAI Decisions: typed choice, calibrated confidence) ──
@@ -167,7 +203,9 @@ class DecisionsJudge:
     what the user said? — whose probability rides in the reason too
     (`decisions 0.90 grounded 0.12`): the silent-failure class (a fabricated or distorted
     save) becomes visible in the audit trail. Asked only when there is a user message to
-    ground against. `client` is a `ken.decisions.Decisions` (or any object with the same
+    ground against. A proposal marked `durable` gets one more `predicate`, also when
+    nothing is stored to compare: its probability is `Decision.durable` and rides in the
+    reason (`durable 0.08`). `client` is a `ken.decisions.Decisions` (or any object with the same
     `decide`), injected — no network in tests."""
 
     def __init__(self, client) -> None:
@@ -197,6 +235,8 @@ class DecisionsJudge:
         if message:
             questions.append({"type": "predicate", "name": "grounded",
                               "instructions": _DECIDE_GROUNDED})
+        if getattr(proposal, "durable", False):
+            questions.append({"type": "predicate", "name": "durable", "instructions": _DURABLE})
         if not questions:
             return keep(reason="decisions nothing to compare")
         answers = await self._client.decide(questions, evidence)
@@ -210,11 +250,15 @@ class DecisionsJudge:
                 raise JudgeError(f"decisions gave an unknown value: {choice!r}")
         g = (answers or {}).get("grounded") or {}
         grounded = g.get("probability") if g.get("type") == "predicate" else None
+        d = (answers or {}).get("durable") or {}
+        durable = d.get("probability") if d.get("type") == "predicate" else None
         verdict, _, target = choice.partition(":") if compare else ("keep", "", "")
         who = getattr(self._client, "label", "decisions")      # decisions | jev: the audit says who judged
         reason = (f"{who} {conf:.2f}" if compare else f"{who} nothing to compare") + (
-            f" grounded {float(grounded):.2f}" if grounded is not None else "")
-        return Decision(Verdict(verdict), target_id=target or None, reason=reason)
+            f" grounded {float(grounded):.2f}" if grounded is not None else "") + (
+            f" durable {float(durable):.2f}" if durable is not None else "")
+        return Decision(Verdict(verdict), target_id=target or None, reason=reason,
+                        durable=float(durable) if durable is not None else None)
 
 
 class FallbackJudge:

@@ -154,6 +154,12 @@ _SYSTEM = (
     "unsure, do not add the task.\n"
     "- Capture only what is clearly durable and worth keeping — not every passing remark. "
     "When in doubt, just reply; do not capture.\n"
+    "- The `note` of a person, a project or an asset must stay true for months with no edits: what the "
+    "thing is, why it exists or matters, who owns it, where to look (a link). NEVER put in a note how the "
+    "thing is today: a count of what it holds, a version, a list of its contents, its progress, a 'not yet' "
+    "or 'not in it' state. Report such a state with log_event when it is worth keeping; leave out what a "
+    "reader can look up at the link. A goal, a target, an owner and a dated decision are not a state: keep "
+    "them.\n"
     "- If a message clarifies that a NAME is a place, company, product or thing — not a "
     "person — remember_fact it under that name (topic 'Portugal', fact 'Portugal is a country; the "
     "travel destination'), so it is never asked about again.\n"
@@ -425,7 +431,8 @@ async def _chat(ctx, msg, llm, judge):
         Tool("remember_asset",
              "Save a DOCUMENT, SHEET, REPO, DASHBOARD or other link the user works with, when they "
              "name one with its url. A card confirms. name = what they call it; url = the link; note = "
-             "what it is; links = its project ({kind: 'project', name, rel: 'part_of'}).",
+             "what it is and what it is for, never what it holds today (a count, a version, a list of its "
+             "contents); links = its project ({kind: 'project', name, rel: 'part_of'}).",
              {"type": "object", "properties": {
                  "name": {"type": "string"}, "url": {"type": "string"}, "note": {"type": "string"},
                  "links": _LINKS_SCHEMA},
@@ -434,7 +441,8 @@ async def _chat(ctx, msg, llm, judge):
              "Save a PROJECT or initiative the user is tracking, when they name one "
              "(e.g. 'the Larder rollout is a project', 'we're calling it model v4'). They are "
              "shown a card to confirm or edit. name is the project; note is the COMPLETE "
-             "description of the WORK, e.g. \"ship Larder pre-order to Android; in rollout/QA\". "
+             "description of the WORK, e.g. \"the Larder pre-order flow on Android, for the partner launch\": "
+             "what it is and why it matters, never its progress or state today. "
              "A project is a body of work, not a person or a user-fact.",
              {"type": "object", "properties": {
                  "name": {"type": "string"}, "note": {"type": "string"}, "links": _LINKS_SCHEMA},

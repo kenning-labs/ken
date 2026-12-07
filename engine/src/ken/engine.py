@@ -152,9 +152,12 @@ class Engine:
         ctx.task_id = str((action.meta or {}).get("task_id") or "")
         ctx.provenance = _provenance_of(action, p)
         ctx.principal = p or principals.NOBODY
+        # a typed write stores the caller's text as sent, so a description is checked for durable text
+        # (contracts.DESCRIBED); `own` = the owner's own tap in the app (inbox_apply), which is not
         cap = Captures(ctx, judge=self.judge, message=ctx.message,
                        evidence=[Evidence(ref=str((action.meta or {}).get("ref") or action.id), source=source)],
-                       provenance=ctx.provenance, parse_when=parse_when)
+                       provenance=ctx.provenance, parse_when=parse_when,
+                       durable=not (action.meta or {}).get("own"))
         try:
             r = await getattr(cap, tool)(**args)
         except TypeError as exc:                       # wrong arguments: say so, write nothing

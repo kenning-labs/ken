@@ -21,6 +21,7 @@ from .. import db as _db
 from .. import kinds as _kinds
 from ..contracts import (
     NOUN,
+    VOLATILE,
     ActionChoice,
     Proposal,
     Provenance,
@@ -182,7 +183,8 @@ async def apply(proposal, *, conversation_id: str, author: str,
     'applied' | 'pending' | 'task' | 'task_exists' | 'event' | 'collapsed'
     | 'conflict' | 'judge_error' | 'retired' | 'absent' | 'denied'
     | 'completed' | 'rescheduled' | 'task_absent' | 'reschedule_invalid'
-    (the fast-track task edits)."""
+    (the fast-track task edits) | 'volatile' (a description that tells how the thing is
+    today: refused, nothing saved, no card)."""
     # A retire (forget) never goes through the judge — it is a DELETE, not a belief to
     # skeptic-check. It has its own path: a fast-track namespace retires straight; a
     # user-owned belief (people/projects/…) is never silently dropped — it ASKS first
@@ -375,6 +377,8 @@ async def _judged_apply(proposal, *, conversation_id, author, judge, message,
                      "I could not check that safely, so I did not save it.")
         await _db.audit("judge_error", proposal.intent, repr(exc))
         return "judge_error"
+    if await _volatile(proposal, decision):
+        return VOLATILE
 
     # a person or project is identified by the NAME an agent typed, so the same person
     # arrives under different ids ("Lucas", "Lucas (Tallyhouse)"). Any hint that it is an
@@ -394,6 +398,30 @@ async def _judged_apply(proposal, *, conversation_id, author, judge, message,
         return await _conflict(proposal, decision,
                                conversation_id=conversation_id, author=author)
     return await _apply(proposal, conversation_id=conversation_id, author=author)
+
+
+async def _volatile(proposal, decision) -> bool:
+    """A description from a typed write (`proposal.durable`) that tells how the thing is today (a count, a
+    version, a list of contents, a "not yet"): the judge gave its text too little chance to stay true. The gate
+    saves nothing, raises no card and rewrites nothing: the caller gets VOLATILE and sends better text. No
+    answer from the judge is False, so the write goes on."""
+    if not (proposal.durable and decision.volatile):
+        return False
+    await _db.audit(VOLATILE, proposal.intent, f"durable {decision.durable:.2f}")
+    return True
+
+
+async def volatile(proposal, *, judge) -> bool:
+    """The same check for a write that skips the judge (an item of a hydrate batch): the judge gets only this
+    question, with nothing to compare. No judge, the daily cap or a judge failure is False: this is a quality
+    check, so the write goes on as before."""
+    if judge is None or not proposal.durable or capped():
+        return False
+    try:
+        return await _volatile(proposal, await judge(proposal, message="", existing=[]))
+    except Exception as exc:  # noqa: BLE001 — never a reason to lose the write
+        logging.getLogger("ken.gate").warning("the durable check failed, the write goes on: %r", exc)
+        return False
 
 
 _IDENTITY_NS = ("people", "projects")

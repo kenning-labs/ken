@@ -57,7 +57,8 @@ push for secrets.
 5. **A change to an MCP tool** also changes `TOOL_LABELS` in `mcp_server.py` and the tools table
    in `docs/reference.md`.
 6. **A change to the `tell` prompt** in `agents/assistant.py` needs a new run of
-   `ken eval reconcile`. Give the result in the pull request.
+   `ken eval reconcile`. Give the result in the pull request. A change to the judge's durable
+   question (`consent/judge.py`) needs a new run of `ken eval durable`.
 7. **No agents inside the engine.** The engine runs `reconcile()`, the judge, the maintainer,
    the Dreamer and the owner's Ask, and nothing else. Do not add an in-engine agent, a connector or a scheduler
    for one. A new job that needs data from outside is an MCP client.
@@ -72,6 +73,10 @@ contract. In short:
   `log_event`, `complete_task`). Use `tell(text, source)` for a free-text report.
 - **Trust the outcome.** Every write returns what happened and the ids of the cards it raised.
   Never say that something is saved unless the outcome says so.
+- **Write what stays true.** The note of a person, a project or an asset says what the thing is, why
+  it matters and where to look (a link). It does not tell how the thing is today: no count, version,
+  list of contents, progress or "not yet" state. Ken refuses such a note as `volatile`. Send it again
+  with only what stays true, or send the facts with `tell`.
 - **Cards belong to the owner.** Only the owner's token can answer a card with `decide`.
   An agent with its own token (`http.agent_tokens`) gets a card for each write.
 - **Learn the answers.** At the start of a run, call `events(since=<your last run>, answers=true)`

@@ -383,10 +383,11 @@ async def test_hydrate_skips_the_judge_on_empty_namespaces_and_judges_once_fille
     from ken.consent import judge as _judge
     await _setup(tmp_path)
     eng = Engine()
-    calls = []
+    calls, asks = [], []
 
     async def counting_judge(proposal, *, message, existing):
-        calls.append(proposal.intent)
+        # a batch item gets only the durable question (no message, nothing to compare), never a verdict
+        (asks if proposal.durable and not message and not existing else calls).append(proposal.intent)
         return _judge.keep()
     eng.judge = counting_judge
 
@@ -399,13 +400,13 @@ async def test_hydrate_skips_the_judge_on_empty_namespaces_and_judges_once_fille
         return next(r for _, r in await bus.read_outbox(bus.MAIN, 0)
                     if r.kind is RenderableKind.ADVICE and r.body.get("reply_to") == a.id).body
 
-    # fifty people over five calls: zero judge calls, five cards
+    # fifty people over five calls: zero verdicts, five cards; each description gets the one durable question
     for n in range(5):
         body = await hydrate([{"kind": "person", "name": f"Person {n}{i}", "note": f"note {n}{i}"} for i in range(10)])
         assert body["outcome"] == "pending" and len(body["cards"]) == 1
     async with db.get_db() as c:
         assert (await (await c.execute("SELECT count(*) FROM pending WHERE ask_type='batch'")).fetchone())[0] == 5
-    assert calls == []
+    assert calls == [] and len(asks) == 50
     # eleven at once is refused before anything is proposed
     body = await hydrate([{"kind": "person", "name": f"P{i}", "note": "x"} for i in range(11)])
     assert body["outcome"] == "invalid" and "at most 10" in body["text"]
@@ -418,6 +419,7 @@ async def test_hydrate_skips_the_judge_on_empty_namespaces_and_judges_once_fille
                           {"kind": "project", "name": "Reader", "note": "the app"},     # projects still empty
                           {"kind": "robot", "name": "R2", "note": "no such kind"}])
     assert calls == ["structured:people.zed"]                     # judged: people is filled; projects batched
+    assert asks[50:] == ["structured:projects.reader"]
     assert body["outcome"] == "pending" and len(body["cards"]) == 2   # Zed's own card + the projects batch
     assert "R2: skipped" in body["text"]
     # nothing landed → never "applied": every item skipped is "failed"

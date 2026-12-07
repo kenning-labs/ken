@@ -55,6 +55,18 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
    (`define_kind`, `kinds.py`) is a record `kinds.<plural>` that only a card makes; the owner's own kind
    (the Ledger's form, `PUT /kinds/<plural>`) lands at once after the same check. A write to such a
    kind skips the judge: the gate checks its fields against the kind and refuses a bad one as `invalid`.
+
+   **Durable text.** A typed write stores the caller's text as sent. So for the note of a person, a
+   project or an asset (`contracts.DESCRIBED`; `remember`, and each such item of a `hydrate` batch) the
+   same judge request holds one more question: does this text stay true for months, with no count,
+   version, list of contents, progress or "not yet" state of the thing? The answer is
+   `Decision.durable`, apart from the three verdicts. On a clear no (under `judge.DURABLE_MIN`) the write
+   answers `volatile`: nothing is saved, no card is raised, an audit row keeps the answer, and the text
+   tells the agent to send only what stays true. The judge still writes no text. No answer (no model,
+   the daily cap, an outage, a reply that does not parse) lets the write go on: this is a quality
+   check. Not checked: every other kind, events, commitments, forgets, what `reconcile()` writes from a
+   `tell` (its prompt holds the rule), the Dreamer's chat, and the owner's own tap (`inbox_apply`). A
+   write with `provenance: "user"` is checked: a typed note is the agent's wording.
 4. **The reply** goes to the outbox with the action's id, the true outcome and the ids of the
    cards it raised. The MCP server waits for it. With the engine stopped, a write answers
    `queued` and applies when the engine starts.
@@ -309,7 +321,7 @@ flowchart LR
 | `maintain.py`, `dream.py` | The maintainer and the Dreamer. |
 | `llm.py`, `decisions.py` | The model clients (OpenAI-compatible, or `claude -p`), the tiers (`fast`, `reasoning`), and OpenAI Decisions or TypeSafe Jev for the judge. |
 | `app.py` | Builds the engine with its model and judge from config, and runs the loop. |
-| `evals.py` | `ken eval reconcile` (the real model) and `ken eval context` (no model); cases in `engine/evals/`. |
+| `evals.py` | `ken eval reconcile` and `ken eval durable` (the real model) and `ken eval context` (no model); cases in `engine/evals/`. |
 | `__main__.py`, `service.py` | The `ken` command, and the background service (launchd or systemd). |
 | `config.py`, `util.py`, `contracts.py`, `tools/` | The config reader, time and id helpers, the shared types, and the tool type a model calls. |
 

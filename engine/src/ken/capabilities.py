@@ -61,6 +61,11 @@ class Proposer:
                                 judge=judge, message=message, details=details,
                                 action_id=self.action_id)
 
+    async def volatile(self, proposal: Proposal, *, judge=None) -> bool:
+        """True when the judge says a description tells how the thing is today (gate.volatile). For an item
+        of a hydrate batch, which skips the judged path."""
+        return await gate.volatile(proposal, judge=judge)
+
     async def complete(self, task_id: str, *, provenance=None, evidence=None) -> str:
         """Mark a task done, by id — a fast-track, audited edit for the user's own agents;
         WORLD content (an agent token) asks with a "done?" card instead. Returns

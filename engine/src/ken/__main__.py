@@ -14,7 +14,7 @@
   ken maintain        run the maintainer pass now
   ken dream           run the Dreamer's night now (needs a model)
   ken eval            the card scoreboard: approve rate per author + card type, and ignored cards
-  ken eval reconcile|context   the gated evals
+  ken eval reconcile|context|durable   the gated evals
   ken status          the engine's heartbeat and the memory counts
 
 There is no terminal UI: the interfaces are the MCP server (`ken-mcp`) and any client
@@ -705,9 +705,11 @@ def build_parser() -> argparse.ArgumentParser:
     dreamp = sub.add_parser("dream", help="run the Dreamer's night now: asks, looks and small fixes go to the Inbox")
     dreamp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
 
-    evalp = sub.add_parser("eval", help="the card scoreboard; or `eval reconcile` / `eval context` (the gated evals)")
-    evalp.add_argument("suite", nargs="?", choices=["reconcile", "context"],
-                       help="reconcile: real reports → typed outcomes (real tiers); context: get_context cases")
+    evalp = sub.add_parser("eval", help="the card scoreboard; or `eval reconcile` / `eval context` / `eval durable` "
+                                        "(the gated evals)")
+    evalp.add_argument("suite", nargs="?", choices=["reconcile", "context", "durable"],
+                       help="reconcile: real reports → typed outcomes (real tiers); context: get_context cases; "
+                            "durable: notes the judge must keep or refuse (the real judge)")
     evalp.add_argument("--cases", help="a cases .jsonl (default: evals/<suite>.jsonl in the repo)")
     evalp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
 

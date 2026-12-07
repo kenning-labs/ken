@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- `reads` and the Ledger count the records that an agent gets in a list. Before, a record counted as read only
+  when an agent asked for it by name (`who_is`) or by id (`get_context`). An agent that reads the whole ledger
+  with `world()` names no record, so every rule and decision showed "0 reads".
+  - Ken now counts each record that an answer to a caller other than you held: in `world`, `tasks`, `find`,
+    the related records of `get_context`, and `GET /today`. Only a record with its whole text counts. A note
+    that `world` clips (more than 240 characters), or that it cuts for its budget, does not count: the agent
+    did not get the whole record. `events`, `changes` and the card tools do not count records.
+  - `reads` has a new key, `served`: `{caller: {record id: count}}`. The id is the record's id as in `world`
+    (`preferences.post_format`); a commitment is `tasks.<id>`. The count is the number of answers that held
+    the record. `named` (looked up by name) and `top` are as before. In `entries`, `count` is now by name
+    plus in a list, and the new `served` is the part that came in a list. **Breaking:** an entry's `count`
+    can be higher than before.
+  - The Ledger's "Read by" (decisions, rules, a card's record) shows the sum for each agent. Its hint says
+    how many reads were by name and how many in a list. Analytics, "Most read", counts both too.
+  - Storage: the new table `read_served` holds one count per caller, local day and record. It holds keys
+    only, never a record's text, and it keeps 90 days, as `read_log`. A count is by day: with a `since`
+    inside a day, `served` covers that whole day, and only for a caller with a read after `since`.
+
 - Agents: you can use a revoked name again, and a lost token has a fix.
   - Plug in accepts the name of a revoked agent. The agent is live again, with the rights and the platform you
     pick, one new token and a new "Plugged in" date. Its old tokens stay revoked. `ken token add NAME --rights ...`

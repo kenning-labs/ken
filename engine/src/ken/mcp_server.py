@@ -108,6 +108,24 @@ def _can_record(kind: str) -> bool:
     return _can(kind.split(".", 1)[0])
 
 
+# the records this call's answer holds, for the read log (principals.log_served). The tool guard and the
+# read routes set it for a caller that is not the owner; a read fills it with _serve. None = not logged.
+_SERVED: ContextVar[set | None] = ContextVar("ken_served", default=None)
+
+
+def _serve(records=(), tasks=()) -> None:
+    """Note what the answer holds in full: records by kind ("people.ruth"), commitments by id. A record whose
+    text the answer clips, or cuts for its budget, is not read: leave it out."""
+    if (served := _SERVED.get()) is not None:
+        served.update(records)
+        served.update(f"tasks.{t}" for t in tasks)
+
+
+async def _log_served(p: principals.Principal) -> None:
+    if served := _SERVED.get():
+        await principals.log_served(p.id, served)
+
+
 async def _scoped(body: dict, keys: tuple, *, reason: bool = False) -> dict:
     """A write's answer. A caller that cannot read every kind gets only the outcome and the card ids:
     Ken's text can repeat any record. With `reason` (a typed write), it also gets the text of an `invalid`
@@ -324,6 +342,7 @@ async def today(now: int | None = None) -> str:
         if lanes[label]:
             out.append(f"{label}:")
             out += [f"  - {t.text}" for t in lanes[label]]
+    _serve(tasks=(t.id for label in LANES for t in lanes[label]))
     return "\n".join(out) or "Nothing open. Clear."
 
 
@@ -668,6 +687,7 @@ async def tasks(filter: str = "", now: int | None = None, status: str = "open", 
     # a filter that misses the open tasks may name a CLOSED one ("is the draft still to do?"): say so
     closed = [_task_row(t, now, deps, status=t.status, completed=_iso(t.completed_at))
               for t in await store.tasks_by_status(("done", "dropped")) if hit(t)][:10] if missed else []
+    _serve(tasks=(r["id"] for r in (*rows, *done_slots, *closed)))
     return json.dumps({"tasks": rows, "today_slots": [r["id"] for r in slotted], "done_slots": done_slots,
                        **({"closed_matches": closed} if closed else {}),
                        "open_questions": await pending_count(),
@@ -724,6 +744,11 @@ def _body(e, defined: dict, cap: int | None = None) -> dict:
         if isinstance(fields, dict):
             return {"fields": {k: _clip(v, cap) if cap and isinstance(v, str) else v for k, v in fields.items()}}
     return {"note": _clip(e.content, cap) if cap else e.content}
+
+
+def _whole(e, defined: dict, cap: int) -> bool:
+    """True when a read that cuts each text at `cap` still shows the record's whole text."""
+    return _body(e, defined, cap) == _body(e, defined)
 
 
 def _related_item(e, why: str, score: int, defined: dict) -> dict:
@@ -806,8 +831,7 @@ async def get_context(task_id: str, now: int | None = None, budget_chars: int = 
     # strongest first: the record the task names outranks one that shares evidence, which
     # outranks a linked hop; the budget below trims from the END, so the weakest goes first
     related.sort(key=lambda r: -r.pop("_score"))
-    for r in related:
-        r.pop("_kind", None)
+    kinds = [r.pop("_kind") for r in related]              # in the order of `related`, for the read log below
     day = 86_400_000
     if task.deadline:
         lo, hi = task.deadline - 14 * day, task.deadline + 14 * day
@@ -857,6 +881,8 @@ async def get_context(task_id: str, now: int | None = None, budget_chars: int = 
         out["truncated"] = True
     if len(json.dumps(out)) > budget_chars:
         out["truncated"] = True
+    # the budget cut from the end; the task itself is in the read log by its id (the call's argument)
+    _serve(k for k in kinds[:len(out["related"])] if _whole(by_kind[k], defined, NOTE_CAP))
     return json.dumps(out)
 
 
@@ -1100,9 +1126,11 @@ async def reads(since: str = "", now: int | None = None) -> str:
     """Who read Ken since `since` (default: the start of today, local), from the read log: each caller
     (never the owner), how many reads, the entry it asked for most (a name or a commitment) with its
     count, and each name it looked up, keyed as Ken keys a record (slug: "Post-Format" -> post_format).
-    Most reads first. `entries`: the entries read most across every caller, each with its kind and key (a
-    name, or a commitment's id). An entry counts only for a viewer that may read its kind. For the owner
-    (the tool needs `decide`)."""
+    Most reads first. `entries`: the entries read most across every caller, by name or in a list, each with
+    its kind and key (a name, or a commitment's id). `served`: for each caller, each record it got in a list
+    answer (world, tasks, find, the related records of get_context, GET /today), by the record's id, with how
+    many answers held its whole text. An entry counts only for a viewer that may read its kind. For the
+    owner (the tool needs `decide`)."""
     now = now or now_ms()
     try:
         lo = local_ms(since) if str(since or "").strip() else _day_start(now)
@@ -1111,6 +1139,11 @@ async def reads(since: str = "", now: int | None = None) -> str:
     async with db.get_db() as c:
         cur = await c.execute("SELECT principal, what, args FROM read_log WHERE at >= ? AND at <= ?", (lo, now))
         rows = await cur.fetchall()
+        # counted by day (principals.log_served): a `since` inside a day gets that whole day
+        cur = await c.execute("SELECT principal, record, SUM(n) AS n FROM read_served WHERE day >= ? AND day <= ? "
+                              "GROUP BY principal, record ORDER BY record",
+                              (_local_day(lo).isoformat(), _local_day(now).isoformat()))
+        got = await cur.fetchall()
     n: Counter = Counter()
     asked: dict[str, Counter] = {}
     names: dict[str, Counter] = {}
@@ -1148,6 +1181,14 @@ async def reads(since: str = "", now: int | None = None) -> str:
             asked.setdefault(r["principal"], Counter())[e] += 1
             if a.get("name"):
                 names.setdefault(r["principal"], Counter())[slug(str(a["name"]))] += 1
+    held = {e.kind for e in everything}
+    served: dict[str, dict[str, int]] = {}
+    for r in got:
+        ns = r["record"].split(".", 1)[0]
+        # as an entry above: only a kind the viewer may read. Only a caller with a read in the window (the
+        # day's count may be from before `since`), and no record forgotten since.
+        if r["principal"] in n and _can(ns) and (ns == "tasks" or r["record"] in held):
+            served.setdefault(r["principal"], {})[r["record"]] = r["n"]
     out = []
     for pid, count in n.most_common():
         row: dict = {"who": pid, "reads": count}
@@ -1157,9 +1198,29 @@ async def reads(since: str = "", now: int | None = None) -> str:
         if pid in names:
             row["named"] = dict(names[pid])
         out.append(row)
-    every = sum(asked.values(), Counter())
-    top = [{"entry": text, "kind": ns or None, "key": key, "count": c} for (ns, key, text), c in every.most_common(READS_TOP)]
-    return json.dumps({"since": _iso(lo), "agents": out, "entries": top})
+    # the entries read most: by name (ns, key, text) and in a list (ns, key), as one count
+    by_name: Counter = Counter()
+    text_of: dict[tuple, str] = {}
+    for (ns, key, text), c in sum(asked.values(), Counter()).items():
+        by_name[(ns, key)] += c
+        text_of[(ns, key)] = text
+    in_list: Counter = Counter()
+    for records in served.values():
+        for record, c in records.items():
+            ns, _, key = record.partition(".")
+            in_list[(ns, key if ns == "tasks" else title_of(record))] += c
+    every = by_name + in_list
+    top = []
+    # most read first; of two with the same count, the one asked for by name more
+    for e in sorted(every, key=lambda e: (-every[e], -by_name[e], e))[:READS_TOP]:
+        ns, key = e
+        if e not in text_of:                                 # only got in a list: a record's name is its key
+            task = await store.task_by_id(key) if ns == "tasks" else None
+            text_of[e] = task.text if task else key
+        top.append({"entry": text_of[e], "kind": ns or None, "key": key, "count": every[e],
+                    **({"served": in_list[e]} if in_list[e] else {})})
+    # `served` last: it grows with the ledger, and a client that cuts a long answer (Ask) keeps the rest
+    return json.dumps({"since": _iso(lo), "agents": out, "entries": top, "served": served})
 
 
 WORLD_NOTE = 240                 # a list row carries the gist; who_is(name) has the whole note
@@ -1275,6 +1336,11 @@ async def world(now: int | None = None, budget_chars: int = 60_000) -> str:
             break
         cut()
         out["truncated"] = True
+    # the read log: a row counts while it still has its text (the budget did not cut it), and all of it
+    listed = [r for ns in ("projects", "people", "assets", "preferences", "decisions") for r in out[ns]]
+    listed += [r for k in out["kinds"] for r in k["rows"]]
+    _serve((r["id"] for r in listed if ("note" in r or "fields" in r) and _whole(by_kind[r["id"]], defined, WORLD_NOTE)),
+           tasks=(t["id"] for r in listed for t in r.get("tasks", ())))
     return json.dumps(out)
 
 
@@ -1343,6 +1409,7 @@ async def find(query: str, now: int | None = None) -> str:
     bs = [{"kind": e.kind, "name": _title(e), **_body(e, defined), "updated": _iso(e.updated_at)} for e in ranked_b]
     asked = [{"question": r["text"], "answer": _clip(r["reply"] or "", NOTE_CAP), "when": _iso(r["at"])} for r in turns]
     note = "; ".join([FIND_NOTE] * bool(es) + [FIND_ASKED] * bool(asked))
+    _serve((e.kind for e in ranked_b), tasks=(t.id for t in ranked_t))
     # what is true NOW first; events are dated history, newest first: an older event's value
     # may since have changed, and the reader must not quote it as current
     return json.dumps({"beliefs": bs, "tasks": ts, "events": es, **({"asked": asked} if asked else {}),
@@ -1718,12 +1785,16 @@ def build_server():
                 p = await _principal()
                 if not principals.allowed(p, right):
                     return json.dumps({"outcome": "forbidden", "text": FORBIDDEN.format(right)})
-                if right.startswith("read") and p.id != principals.OWNER_ID:
+                logged = right.startswith("read") and p.id != principals.OWNER_ID
+                if logged:
                     await principals.log_read(p.id, name, kwargs)
-                tok = _READABLE.set(principals.readable(p))
+                tok, stok = _READABLE.set(principals.readable(p)), _SERVED.set(set() if logged else None)
                 try:
-                    return await fn(*args, **kwargs)
+                    out = await fn(*args, **kwargs)
+                    await _log_served(p)                    # the records the answer held (_serve)
+                    return out
                 finally:
+                    _SERVED.reset(stok)
                     _READABLE.reset(tok)
             return register(checked)
         return guard
@@ -1765,10 +1836,17 @@ def build_server():
 
     @tool(name="reads", description=(
         "For the owner (a token that may decide): who read Ken since `since` (a local ISO date or datetime; default: the start of "
-        "today). Each row: `who` (a caller's principal id), `reads` (how many reads), `top` {entry, count} (the "
-        "name or commitment it asked for most) and `named` {key: count} (each name it looked up, keyed as Ken "
-        "keys a record: lowercase, other characters as _). Most reads first. `entries`: the 10 entries read most, "
-        "across every caller, as {entry, kind, key, count}."))
+        "today). `agents`, most reads first, one row for each caller: `who` (its principal id), `reads` (how many "
+        "read calls it made), `top` {entry, count} (the name or commitment it asked for most) and `named` "
+        "{key: count} (each name it looked up, keyed as Ken keys a record: lowercase, other characters as _). "
+        "`served` {who: {id: count}}: for each caller, each record it got without asking for it by name: in "
+        "world, tasks, find, the related records of get_context, or GET /today. The id is the record's id as in "
+        "world (`preferences.post_format`); a commitment is `tasks.<id>`. The count is how many answers held the "
+        "record's whole text: a note that world clipped (over 240 characters), or cut for its budget, does not "
+        "count. A caller read a record when the record is in its `named` or in its `served`: a caller that calls "
+        "only world() has no `named`. `entries`: the 10 entries read most, across every caller, as {entry, kind, "
+        "key, count, served}: `count` = by name plus in a list, `served` = the part of `count` that came in a "
+        "list (absent when 0). Ken counts `served` by day: with a `since` inside a day, it covers that whole day."))
     async def reads_tool(since: str = "") -> str:
         return await reads(since)
 
@@ -2177,6 +2255,7 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
             return PlainTextResponse(FORBIDDEN.format(right), 403)
         if right.startswith("read") and p.id != principals.OWNER_ID:
             await principals.log_read(p.id, route)
+            _SERVED.set(set())                        # this request only, as _READABLE below
         _READABLE.set(principals.readable(p))         # this request only: the gate resets it after
         return None
 
@@ -2193,7 +2272,11 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
 
     @srv.custom_route("/today", methods=["GET"])
     async def today_route(_: Request) -> PlainTextResponse:
-        return await refused("GET /today") or PlainTextResponse(await today())
+        if no := await refused("GET /today"):
+            return no
+        text = await today()
+        await _log_served(await _principal())         # the open commitments it lists
+        return PlainTextResponse(text)
 
     @srv.custom_route("/pending", methods=["GET"])
     async def pending_route(_: Request) -> PlainTextResponse:
@@ -2568,10 +2651,11 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
                 if msg["type"] == "http.response.start" and msg["status"] < 400:
                     await principals.touch(stored)
                 await plain(msg)
-        tok, ptok, rtok = _CALLER.set(p.channel), _PRINCIPAL.set(p), _READABLE.set(None)
+        tok, ptok, rtok, stok = _CALLER.set(p.channel), _PRINCIPAL.set(p), _READABLE.set(None), _SERVED.set(None)
         try:
             await app(scope, receive, send)
         finally:
+            _SERVED.reset(stok)
             _READABLE.reset(rtok)
             _PRINCIPAL.reset(ptok)
             _CALLER.reset(tok)

@@ -206,7 +206,9 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
   `principals.allowed()` checks it and denies by default. A caller with `read:<kind>` sees only those
   kinds, row by row, in every read; `propose:<kind>` is checked in the engine for each write,
   typed or from `tell`. A caller that cannot read every kind gets only the outcome and the card ids
-  of its writes. Reads by any caller but the owner go to `read_log` (kept 90 days). A client that cannot
+  of its writes. Reads by any caller but the owner go to `read_log` (kept 90 days); the records that a list
+  answer held in full (`world`, `tasks`, `find`) go to `read_served`, as a count per caller, day and record
+  (keys only). A client that cannot
   send a header puts the owner's token in the path (`/t/<token>/mcp`). A request body over
   `http.max_body_bytes` (256 KB) answers 413 for every caller. Each principal but the owner gets
   `http.rate_per_minute` HTTP requests a minute (60), then 429 with `Retry-After`. On Ken Cloud all

@@ -71,23 +71,25 @@ export function AffectChips({ r }: { r: Ruling }) {
   );
 }
 
-/** Every agent that may read the entry's kind, with its face and how many times it looked the entry up by
- *  name since the reads' start (0 in muted text). `id` is the world row's id ("decisions.no_video"). */
+/** Every agent that may read the entry's kind, with its face and how many times it read the entry since the
+ *  reads' start (0 in muted text): by name, or in a list answer (world, tasks, find). The hint says how many
+ *  of each. `id` is the world row's id ("decisions.no_video"). */
 export function Readers({ id, name, ns, compact }: { id?: string; name: string; ns: string; compact?: boolean }) {
   const reads = useReads();
   const agents = useAgents();
   if (reads.isPending || agents.isPending) return <span className="dim">…</span>;
   if (reads.isError) return <span className="dim">Not known</span>;
   const key = id ? id.slice(id.indexOf(".") + 1) : keyOf(name);
-  const rs = readersOf(key, ns, reads.data.agents, agents.data ?? []);
+  const rs = readersOf(key, ns, reads.data.agents, agents.data ?? [], reads.data.served);
   if (!rs.length) return <span className="dim">No agent may read it</span>;
   const since = shortDate(parseLocal(reads.since));
   const said = (r: (typeof rs)[number]) => `${r.who}${r.revoked ? ", revoked" : ""}`;
+  const count = (r: (typeof rs)[number]) => `${r.n} ${r.n === 1 ? "read" : "reads"}${r.listed ? ` (${r.n - r.listed} by name, ${r.listed} in a list)` : ""}`;
   return (
     <span className={`rdrs${compact ? "" : " col"}`} role="img"
-      aria-label={`Read by ${rs.map((r) => `${said(r)}: ${r.n} ${r.n === 1 ? "read" : "reads"}`).join("; ")} since ${since}`}>
+      aria-label={`Read by ${rs.map((r) => `${said(r)}: ${count(r)}`).join("; ")} since ${since}`}>
       {rs.map((r) => (
-        <span key={r.who} className={`rdr${r.n ? "" : " off"}`} title={`${said(r)}: ${r.n} ${r.n === 1 ? "read" : "reads"} since ${since}`}>
+        <span key={r.who} className={`rdr${r.n ? "" : " off"}`} title={`${said(r)}: ${count(r)} since ${since}`}>
           <Face actor={{ key: `agent:${r.who}`, kind: "agent", name: r.who }} size={20} /><b>{r.n}</b>
           {!compact && <span className="nm">{said(r)}</span>}
         </span>

@@ -7,7 +7,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { type CSSProperties, type ReactNode, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
-import { type Card, type Change, type Principal, api, tokens } from "../api";
+import { type Card, type Change, type Principal, type ReadsResult, api, tokens } from "../api";
 import { canRead, kindLabel } from "../agents/rights";
 import { entryPath, kindOfNoun } from "../ledger/data";
 import { type Actor, Face, Icon, type IconName, State } from "../parts";
@@ -358,13 +358,13 @@ function KindsChart(p: { label: string; byKind?: Record<string, number>; loading
   );
 }
 
-function MostRead(p: { label: string; entries?: { entry: string; kind: string | null; key: string; count: number }[]; readers: string[]; loading: boolean }) {
+function MostRead(p: { label: string; entries?: ReadsResult["entries"]; readers: string[]; loading: boolean }) {
   const rows = (p.entries ?? []).slice(0, 8);
   const max = Math.max(1, ...rows.map((x) => x.count));
   return (
     <Chart id="c-read" title="Most read"
-      legend={<span>{p.label}{p.readers.length ? `, by ${p.readers.join(", ")}` : ""}. A read that asks for one entry by name.</span>}>
-      {p.loading ? <State>Loading…</State> : !rows.length ? <State>No agent asked for an entry by name in this range.</State> : (
+      legend={<span>{p.label}{p.readers.length ? `, by ${p.readers.join(", ")}` : ""}. Asked for by name, or got in a list (world, tasks, find).</span>}>
+      {p.loading ? <State>Loading…</State> : !rows.length ? <State>No agent read an entry in this range.</State> : (
         <div className="hb2">
           {rows.map((x) => {
             const k = x.kind ? kindOfNoun(x.kind) : undefined;
@@ -372,7 +372,7 @@ function MostRead(p: { label: string; entries?: { entry: string; kind: string | 
             <div key={`${x.kind}:${x.key}`} className="rw">
               {k ? <Link className="chip" title={x.entry} to={entryPath(k, x.key)}><Icon name={k.icon} /><span>{x.entry}</span></Link>
                 : <span className="chip" title={x.entry}><span>{x.entry}</span></span>}
-              <span className="tr"><span className="br" style={w(x.count, max, 85)} /><span className="v">{x.count}</span></span>
+              <span className="tr" title={`${x.count - (x.served ?? 0)} by name, ${x.served ?? 0} in a list`}><span className="br" style={w(x.count, max, 85)} /><span className="v">{x.count}</span></span>
             </div>
             );
           })}

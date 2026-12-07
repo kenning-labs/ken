@@ -19,6 +19,7 @@ import secrets
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 from . import config, filters
 from . import db as _db
@@ -279,3 +280,20 @@ async def log_read(pid: str, what: str, args: dict | None = None) -> None:
                         (pid, what, text[:500], now))
         await c.execute("DELETE FROM read_log WHERE at < ?", (now - READ_LOG_DAYS * 86_400_000,))
         await c.commit()
+
+
+async def log_served(pid: str, records) -> None:
+    """Count the records one answer to a caller other than the owner held in full: a count per caller,
+    local day and record (a record's kind, or `tasks.<id>`), so many reads a day add no rows. Keys only,
+    never a record's text. Days older than READ_LOG_DAYS go."""
+    day = datetime.fromtimestamp(now_ms() / 1000).date()  # noqa: DTZ006 — local, as reads(since)
+    try:
+        async with _db.get_db() as c:
+            await c.executemany("INSERT INTO read_served (principal, day, record, n) VALUES (?,?,?,1) "
+                                "ON CONFLICT(day, principal, record) DO UPDATE SET n = n + 1",
+                                [(pid, day.isoformat(), r) for r in sorted(set(records))])
+            await c.execute("DELETE FROM read_served WHERE day < ?",
+                            ((day - timedelta(days=READ_LOG_DAYS)).isoformat(),))
+            await c.commit()
+    except Exception:  # the answer is ready: bookkeeping (a locked database) must never fail the read: logged
+        logging.getLogger("ken.principals").warning("served records not counted for %s", pid, exc_info=True)

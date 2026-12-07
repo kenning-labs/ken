@@ -44,7 +44,7 @@ beforeEach(() => {
   ]);
   mapi.pending.mockResolvedValue([card(NOW - HOUR, "grok")]);
   mapi.reads.mockResolvedValue({ since: isoLocal(NOW), agents: [{ who: "writer", reads: 75 }],
-    entries: [{ entry: "x voice", kind: "preferences", key: "x voice", count: 18 }, { entry: "Ken", kind: null, key: "Ken", count: 8 }] });
+    entries: [{ entry: "x voice", kind: "preferences", key: "x voice", count: 18, served: 12 }, { entry: "Ken", kind: null, key: "Ken", count: 8 }] });
   mapi.changes.mockImplementation(async (since, until) => until
     ? { since, changes: [
       { entry: "x post format", kind: "preferences", change: "updated", who: "writer", by: "agent", at: isoLocal(NOW - 2 * HOUR), card_id: "k1", now: "One post" },
@@ -95,7 +95,8 @@ describe("Analytics", () => {
     const most = screen.getByRole("heading", { name: "Most read" }).closest("section")!;
     expect(within(most).getByRole("link", { name: "x voice" }).getAttribute("href")).toBe("/ledger/rules/x%20voice");
     expect(within(most).getByText("Ken").closest("a")).toBeNull();             // a name Ken does not hold: no link
-    expect(within(most).getByText("18")).toBeTruthy();
+    expect(within(most).getByText("18").closest(".tr")!.getAttribute("title")).toBe("6 by name, 12 in a list");   // world() counts
+    expect(within(most).getByText("8").closest(".tr")!.getAttribute("title")).toBe("8 by name, 0 in a list");
     fireEvent.click(screen.getByRole("button", { name: "Last 30 days" }));
     expect(await screen.findByRole("heading", { name: "Changes by day" })).toBeTruthy();
   });
@@ -107,7 +108,7 @@ describe("Analytics", () => {
     show(<Analytics />);
     expect(await screen.findByText("No change in this range.", { selector: ".nobar" })).toBeTruthy();
     expect(await screen.findByText(/No card in this range/)).toBeTruthy();
-    expect(screen.getByText("No agent asked for an entry by name in this range.")).toBeTruthy();
+    expect(screen.getByText("No agent read an entry in this range.")).toBeTruthy();
   });
 });
 

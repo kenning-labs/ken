@@ -37,8 +37,8 @@ async def _open_question(task_id: str):
     task at a time: the card's meta carries the task id, which is how the client finds it too."""
     async with _db.get_db() as c:
         cur = await c.execute(
-            "SELECT ask_id, kind, meta FROM pending WHERE author='kip' AND ask_type='act' AND meta LIKE ?",
-            (f'%"task_id": "{task_id}"%',))
+            "SELECT ask_id, kind, meta FROM pending WHERE author=? AND ask_type='act' AND meta LIKE ?",
+            (_db.KEN, f'%"task_id": "{task_id}"%'))
         return await cur.fetchone()
 
 
@@ -52,8 +52,8 @@ async def _ask(t, *, intent: str, content: str, context: str, stamp: str, value:
     out = await gate.apply(Proposal(
         intent=intent, content=content, provenance=Provenance.AGENT_INFERRED,
         evidence=[Evidence(ref=t.id, source="maintainer")],
-        meta={"task_id": t.id, "via": "kip", "to": t.text, "context": context, **(extra or {})}),
-        conversation_id=conversation_id, author="kip")
+        meta={"task_id": t.id, "via": _db.KEN, "to": t.text, "context": context, **(extra or {})}),
+        conversation_id=conversation_id, author=_db.KEN)
     if out != "pending":
         return False
     await store.set_meta(stamp, value)

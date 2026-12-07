@@ -47,6 +47,10 @@ AT: ContextVar[int | None] = ContextVar("ken_at", default=None)
 RUN: ContextVar[int | None] = ContextVar("ken_run", default=None)
 # a copy of the database that get_db() opens instead (store.as_of: the ledger as it was at a time)
 SNAPSHOT: ContextVar[Path | None] = ContextVar("ken_snapshot", default=None)
+# the author tag of Ken's own writes (the reconciler, a typed write, the gate's own cards, the maintainer):
+# pending.author and outbox.author, an audit line ("by ken: added") and a record's save note ("proposed by ken")
+KEN = "ken"
+_KEN_WAS = "kip"                          # the tag before: _retag renames it once in each database
 
 
 @contextmanager
@@ -148,7 +152,7 @@ CREATE TABLE IF NOT EXISTS changes (
   card        TEXT,                               -- the card it went through (CARD), if any
   provenance  TEXT,                               -- the write's provenance (WHY): user_stated | ... | world
   evidence    TEXT,                               -- json [{ref, source}]: the evidence the write came with (WHY)
-  note        TEXT,                               -- how a record's save came about ("approved by you; proposed by kip")
+  note        TEXT,                               -- how a record's save came about ("approved by you; proposed by ken")
   at          INTEGER NOT NULL,                   -- when it was committed (ms epoch)
   valid_from  INTEGER                             -- when it became true: a dated write's `at`, else `at`.
                                                   -- NULL on rows from before this column: read as `at`
@@ -521,6 +525,7 @@ async def init_db() -> None:
             await conn.execute(f"DROP TABLE IF EXISTS {t}")
         await conn.commit()
         await _once(conn, "changes_backfilled", _backfill_changes)
+        await _once(conn, "author_retagged", _retag)        # after the backfill: its rows come from the old logs
         await _once(conn, "changes_unnamed", _unname_forgotten)
         from .memory import store  # store imports this module
         if await _once(conn, "bus_unsaid", store.forgotten_before):
@@ -565,6 +570,57 @@ async def _backfill_changes(conn) -> int:
     await conn.executemany("INSERT INTO changes (tbl, record, op, diff, principal, card, provenance, note, at) "
                            "VALUES (?,?,?,?,?,?,?,?,?)", rows)
     return len(rows)
+
+
+async def _retag(conn) -> int:
+    """The author tag of Ken's own writes (KEN), in the rows from before it had this value: only where the
+    engine wrote the tag itself, as a whole value or at a fixed place in a line of its own. Never the text of a
+    record, a card, a message or an Ask turn. Returns how many rows changed."""
+    was, now = _KEN_WAS, KEN
+    said = f"proposed by {was}"                             # a record's save note, alone or after "; "
+    last = f"; {said}"
+    n = 0
+    for sql, more in (                                      # ?1 = the tag before, ?2 = the tag now
+        ("UPDATE pending SET author=?2 WHERE author=?1", ()),
+        # an act card's arguments, as json.dumps wrote them: the open card of a task is found by this text
+        ("UPDATE pending SET meta=replace(meta, ?3, ?4) WHERE ask_type='act' AND instr(meta, ?3)",
+         (f'"via": "{was}"', f'"via": "{now}"')),
+        ("UPDATE outbox SET author=?2 WHERE author=?1", ()),
+        # an audit line: "by <tag>" or "by <tag>: <detail>"
+        ("UPDATE audit SET reason='by ' || ?2 || substr(reason, length(?3) + 1) WHERE reason=?3 OR substr(reason, 1, length(?3) + 2)=?3 || ': '",
+         (f"by {was}",)),
+        # a commitment edit that a card applied: "<tag>: <line>"
+        ("UPDATE audit SET reason=?2 || substr(reason, length(?1) + 1) WHERE kind IN ('act_done', 'act_failed') AND substr(reason, 1, length(?1) + 2)=?1 || ': '",
+         ()),
+        # a Yes to an action card: "by you; proposed by <tag>"
+        ("UPDATE audit SET reason=substr(reason, 1, length(reason) - length(?1)) || ?2 WHERE kind='act_approved' AND substr(reason, -length(?3))=?3",
+         (last,)),
+        # a card's answer: json, with the card's author
+        ("UPDATE audit SET reason=replace(reason, ?3, ?4) WHERE kind='card_outcome' AND json_valid(reason) AND json_extract(reason, '$.author')=?1",
+         (f'"author": "{was}"', f'"author": "{now}"')),
+        ("UPDATE changes SET note=substr(note, 1, length(note) - length(?1)) || ?2 WHERE tbl='structured' AND (note=?3 OR substr(note, -length(?4))=?4)",
+         (said, last)),
+        # from the time of agents inside the engine: an agent's error rows and its run counters
+        ("UPDATE audit SET ref=?2 WHERE ref=?1 AND kind IN ('agent_error', 'bad_cron')", ()),
+        ("UPDATE OR REPLACE stats SET name=substr(name, 1, length(name) - length(?1)) || ?2 WHERE name IN ('run:' || ?1, 'spoke:' || ?1)",
+         ()),
+    ):
+        n += (await conn.execute(sql, (was, now, *more))).rowcount
+    # the old changelog of a record (no longer written): the note of each save, never its `prev` text
+    for r in await (await conn.execute("SELECT id, changelog FROM structured WHERE instr(changelog, ?)", (said,))).fetchall():
+        try:
+            log = json.loads(r["changelog"])
+        except ValueError:
+            continue
+        if not isinstance(log, list):
+            continue
+        new = [{**e, "note": e["note"][:-len(was)] + now}
+               if isinstance(e, dict) and isinstance(e.get("note"), str) and (e["note"] == said or e["note"].endswith(last))
+               else e for e in log]
+        if new != log:
+            await conn.execute("UPDATE structured SET changelog=? WHERE id=?", (json.dumps(new), r["id"]))
+            n += 1
+    return n
 
 
 async def _fill_search(conn) -> int:
@@ -698,7 +754,7 @@ async def _old_changes(conn) -> list[tuple]:
         add("tasks", t["id"], "created", {f: [None, v] for f, v in state.items() if v is not None},
             first["at"] if first else t["created_at"], first, t["provenance"])
         for a in log:
-            reason = (a["reason"] or "").split(": ", 1)[-1]          # "by kip: <detail>"
+            reason = (a["reason"] or "").split(": ", 1)[-1]          # "by ken: <detail>"
             if a["kind"] in ("completed", "discarded"):
                 now = "done" if a["kind"] == "completed" else "dropped"
                 diff = {"status": [state["status"], now],

@@ -16,7 +16,7 @@ prefix instead: https://<your-host>/t/<token>/mcp — the secret is then in a UR
 `http.token` is the owner's token; `http.agent_tokens` ({name: token}) are agent tokens (read,
 propose; their writes are world input); `ken token add` makes a caller with its own token and
 rights (principals.py). Every tool and route needs one right, checked by `principals.allowed()`.
-The same server answers `POST /` (text in, kip's reply out — the iPhone Shortcut) and
+The same server answers `POST /` (text in, Ken's reply out — the iPhone Shortcut) and
 `GET /today`, and for the owner's token only `/tokens`, `/secret-check` (Ken Cloud's Settings
 and chat) and `/turns` (Ask, the owner's chat with Ken: ask.py). It also serves the web UI
 (webui.py): its files to anyone, its data only to the owner, through a session cookie from
@@ -180,7 +180,7 @@ async def _post(kind: ActionKind, text: str, *, meta: dict | None = None,
     """Post one inbound action and wait for the engine's structured answer to THAT action
     (matched on the action id the engine echoes back), so a nudge or a turn typed elsewhere
     is never handed back as the answer. The body carries `text`, `outcome`, `result` and the
-    ids of the cards this action raised. A card raised with no reply (kip went silent because
+    ids of the cards this action raised. A card raised with no reply (the reconciler went silent because
     the card IS the answer) is reported by id, never as a timeout. A text (or a meta value) that
     holds a secret is answered `secret_blocked` here: it is never stored and never reaches a model."""
     if found := filters.secret(text, *(meta or {}).values()):
@@ -210,7 +210,7 @@ async def _post(kind: ActionKind, text: str, *, meta: dict | None = None,
 
 
 async def reply_to(text: str, channel: str, timeout: float = 120.0) -> str:
-    """Plain-text talk-and-wait for the phone Shortcut: kip's reply, or the card notice."""
+    """Plain-text talk-and-wait for the phone Shortcut: Ken's reply, or the card notice."""
     # a caller that may write as the owner (a phone Shortcut, a device) speaks as the owner: it may move a slot they set by hand
     meta = {"provenance": "user"} if principals.allowed(await _principal(), "as-owner") else None
     body = await _post(ActionKind.MESSAGE, text, channel=channel, meta=meta, timeout=timeout)
@@ -222,9 +222,9 @@ async def reply_to(text: str, channel: str, timeout: float = 120.0) -> str:
 
 async def tell(text: str, source: str = "a coding session", timeout: float = 90.0,
                task_id: str = "", provenance: str = "agent", ref: str = "", at: str = "") -> str:
-    """Free text to kip (the reconciler), tagged with its source. With `task_id` it is a
-    REPORT on that task: stored as an event with ref = task id, and kip decides close, move
-    or follow-up. `at` (local ISO date or datetime) = when the text was SAID: kip resolves its
+    """Free text to the reconciler, tagged with its source. With `task_id` it is a
+    REPORT on that task: stored as an event with ref = task id, and the reconciler decides close, move
+    or follow-up. `at` (local ISO date or datetime) = when the text was SAID: the reconciler resolves its
     relative dates against it and events default to it; empty = now. (`KEN_NOW` freezes the
     engine's clock for tests and benchmarks — see util.now_ms.) Returns the structured result
     as JSON: text, outcome, result, cards."""
@@ -1583,7 +1583,7 @@ async def inbox_apply(item_id: str, add: str | None = None) -> str:
 
 async def decide(card_id: str, approved: bool, edited: str = "", timeout: float = 30.0) -> str:
     """Answer one open card on the USER's behalf: the one tap every client makes, anchored to
-    the card so the refusal enters kip's history. The outcome is the engine's own word
+    the card so the refusal enters the reconciler's history. The outcome is the engine's own word
     (applied / rejected / restaled: a fresh card replaced it / no_pending), never inferred
     from a row disappearing. An agent token cannot decide: consent is the user's."""
     if not principals.allowed(await _principal(), "decide"):
@@ -2089,7 +2089,7 @@ def build_server():
 
 
 def plain(md: str) -> str:
-    """Flatten kip's markdown for plain-text surfaces (a phone notification, Speak Text)."""
+    """Flatten Ken's markdown for plain-text surfaces (a phone notification, Speak Text)."""
     md = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", md)             # [text](url) -> text
     md = re.sub(r"\*\*(\S|\S[^*\n]*\S)\*\*", r"\1", md)          # **bold**
     md = re.sub(r"\*(\S|\S[^*\n]*\S)\*", r"\1", md)              # *italic*; `5 * 3` survives

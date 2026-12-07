@@ -32,9 +32,7 @@ interface Props {
 const SETTLE = 400; // ms after a new card takes the front: a second click or key meant for the old one is dropped
 
 const isUrl = (ref: string) => /^https?:\/\//.test(ref);
-// Ken's own reconciler is "kip" in the data; a person reads Ken (rule 21)
-const kenNotKip = (s: string) => s.replace(/\bkip\b/g, "Ken");
-const byName = (who: string) => (who === "owner" ? "you" : kenNotKip(who));
+const byName = (who: string) => (who === "owner" ? "you" : who);
 const host = (ref: string) => {
   try {
     return new URL(ref).host;
@@ -475,8 +473,8 @@ export function Context({ card, now, bare }: { card: Card; now: number; bare?: b
                   <ul className="pkl">
                     {who.data.history.slice(0, 3).map((h, i) => (
                       <li key={i}>
-                        <Face actor={actorOf(h.who === "kip" ? "ken" : h.who, h.by)} size={20} />
-                        <span className="x"><span>{h.what === "created" ? "Added" : "Changed"}{h.who ? ` by ${byName(h.who)}` : ""}</span>{h.detail && <small>{kenNotKip(h.detail)}</small>}</span>
+                        <Face actor={actorOf(h.who, h.by)} size={20} />
+                        <span className="x"><span>{h.what === "created" ? "Added" : "Changed"}{h.who ? ` by ${byName(h.who)}` : ""}</span>{h.detail && <small>{h.detail}</small>}</span>
                         {h.when && <time>{when(h.when, now)}</time>}
                       </li>
                     ))}

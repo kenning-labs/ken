@@ -1,6 +1,6 @@
 """Engine — wire the parts and run the loop. One long-lived process.
 
-The loop, minimally: pump the inbox (a message is one `reconcile()` turn by kip, a typed
+The loop, minimally: pump the inbox (a message is one `reconcile()` turn, a typed
 write one capture), then the time-driven work. Interfaces drain the outbox and fill the
 inbox on their own.
 
@@ -47,13 +47,13 @@ def _provenance_of(action, p: principals.Principal | None) -> Provenance | None:
     return Provenance.AGENT_INFERRED                # an agent's own words under the user's ceiling
 
 
-async def kip_context(cid: str, message: str, action_id: str = "") -> Context:
+async def reconcile_context(cid: str, message: str, action_id: str = "") -> Context:
     """What one reconcile() turn reads: the conversation's history, the live reader, the gated
-    write path (authored "kip", carrying the action id), and Kip's memory preloaded."""
+    write path (authored "ken", carrying the action id), and the reconciler's memory preloaded."""
     ctx = Context(conversation_id=cid, now=now_ms(), message=message)
-    ctx.history = await bus.history(cid, author="kip")
+    ctx.history = await bus.history(cid, author=_db.KEN)
     ctx.memory = MemoryReader()
-    ctx.propose = Proposer(conversation_id=cid, author="kip", action_id=action_id or None)
+    ctx.propose = Proposer(conversation_id=cid, author=_db.KEN, action_id=action_id or None)
     for ns in READS:
         ctx.structured += await store.get_structured(ns + ".")
     ctx.tasks = await store.open_tasks()
@@ -148,7 +148,7 @@ class Engine:
         # a typed write needs no history, no preload: the minimal context (live memory +
         # the gated write path), not the assistant's full chat assembly
         ctx = Context(conversation_id=cid, now=now_ms(), message=f"{tool} {json.dumps(args, sort_keys=True)}")
-        ctx.propose = Proposer(conversation_id=cid, author="kip", action_id=action.id)   # "kip": the engine's author tag
+        ctx.propose = Proposer(conversation_id=cid, author=_db.KEN, action_id=action.id)   # the engine's author tag
         ctx.task_id = str((action.meta or {}).get("task_id") or "")
         ctx.provenance = _provenance_of(action, p)
         ctx.principal = p or principals.NOBODY
@@ -181,7 +181,7 @@ class Engine:
     async def _reply(self, cid: str, action_id: str, text: str, *, outcome: str,
                      tool: str = "", via: str = "", silent: bool = False, extra: dict | None = None) -> None:
         """The structured answer to one inbound action: text for a human, `outcome` and
-        `result` for code, and the cards this action raised. Posted as kip. `silent` draws
+        `result` for code, and the cards this action raised. Posted as Ken. `silent` draws
         nothing in a stream and enters no model history (an empty text does the latter)."""
         body = {"reply_to": action_id, "text": text, "outcome": outcome,
                 "cards": await gate.cards_for(action_id, cid),
@@ -193,15 +193,15 @@ class Engine:
         if silent:
             body["silent"] = True
         await bus.append_renderable(Renderable(
-            id=new_id(), conversation_id=cid, kind=RenderableKind.ADVICE, author="kip",
+            id=new_id(), conversation_id=cid, kind=RenderableKind.ADVICE, author=_db.KEN,
             body=body, at=now_ms()))
 
     async def _reconcile(self, action) -> None:
-        """A message (`tell`, `POST /`): one reconcile() turn, written and answered as kip in the
+        """A message (`tell`, `POST /`): one reconcile() turn, written and answered as Ken in the
         conversation it came from. No agent is looked up. (ARCHITECTURE.md)"""
         cid, meta = action.conversation_id, action.meta or {}
         p = await principals.of_action(action)
-        ctx = await kip_context(cid, action.text or "", action.id)
+        ctx = await reconcile_context(cid, action.text or "", action.id)
         ctx.principal = p or principals.NOBODY
         ctx.task_id, ctx.provenance, ctx.action_id = str(meta.get("task_id") or ""), _provenance_of(action, p), action.id
         ctx.source = str(meta.get("source") or action.channel or "")
@@ -216,7 +216,7 @@ class Engine:
         if out.error:
             body["type"] = "error"   # a loud failure — the interface flags it (▲)
         await bus.append_renderable(Renderable(
-            id=new_id(), conversation_id=cid, kind=RenderableKind.ADVICE, author="kip",
+            id=new_id(), conversation_id=cid, kind=RenderableKind.ADVICE, author=_db.KEN,
             body=body, at=now_ms()))
 
     async def _dispatch_token(self, action) -> None:

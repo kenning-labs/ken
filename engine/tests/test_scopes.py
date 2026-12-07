@@ -11,7 +11,7 @@ from ken import db, mcp_server, principals
 from ken.agents.assistant import reconcile
 from ken.contracts import Action, ActionKind, Evidence, Proposal, Provenance, StructuredEntry
 from ken.conversation import bus
-from ken.engine import Engine, kip_context
+from ken.engine import Engine, reconcile_context
 from ken.memory import store
 from ken.util import new_id, now_ms
 
@@ -31,7 +31,7 @@ async def _world(tmp_path):
                                   evidence=[Evidence(ref="seed", source="seed")])
     from ken.consent import gate
     await gate.apply(Proposal(intent="event", content="met Ruth about the launch", at=now_ms() - 3_600_000,
-                              provenance=Provenance.USER_STATED), conversation_id=bus.MAIN, author="kip")
+                              provenance=Provenance.USER_STATED), conversation_id=bus.MAIN, author="ken")
     return tid
 
 
@@ -123,7 +123,7 @@ class _Calls:
 
 async def test_reconcile_writes_only_the_kinds_its_caller_may_propose(tmp_path):
     await _world(tmp_path)
-    ctx = await kip_context(bus.MAIN, "(via coder) notes sent; Sam is the new reviewer", "act-1")
+    ctx = await reconcile_context(bus.MAIN, "(via coder) notes sent; Sam is the new reviewer", "act-1")
     ctx.principal, ctx.provenance = CODER, Provenance.WORLD
     out = await reconcile(ctx, llm=_Calls([("remember_person", {"name": "Sam", "note": "the new reviewer"}),
                                           ("add_task", {"text": "send Sam the notes"})]))

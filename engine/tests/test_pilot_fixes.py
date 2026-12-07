@@ -22,7 +22,7 @@ async def _setup(tmp_path):
 def _cap(prov: Provenance = Provenance.USER_INSTRUCTED) -> Captures:
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="")
     ctx.memory = MemoryReader()
-    ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+    ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
     return Captures(ctx, parse_when=_parse_when, provenance=prov)
 
 

@@ -60,10 +60,10 @@ def test_ken_cards_prints_the_open_cards_and_how_to_answer(tmp_path, capsys):
     async def seed():
         await db.init_db()
         await gate.apply(Proposal(intent="structured:people.jack", content="Jack is my manager"),
-                         conversation_id=bus.MAIN, author="kip")
+                         conversation_id=bus.MAIN, author="ken")
         await gate.apply(Proposal(intent="batch:hydrate", content="Save 1 from slack?",
                                   meta={"items": [{"kind": "people", "name": "Robert", "note": "PM"}]}),
-                         conversation_id=bus.MAIN, author="kip")
+                         conversation_id=bus.MAIN, author="ken")
         return await system_snapshot()
     assert asyncio.run(seed())["counts"]["pending"] == 2
     _cmd_cards()
@@ -101,7 +101,7 @@ def test_ken_push_sends_the_digest_only_when_cards_wait(tmp_path, capsys, monkey
     assert _cmd_push(dry_run=False) == 0
     assert "nothing sent" in capsys.readouterr().out and sent == []        # nothing waits → nothing sent
     asyncio.run(gate.apply(Proposal(intent="structured:people.jack", content="Jack is my manager"),
-                           conversation_id=bus.MAIN, author="kip"))
+                           conversation_id=bus.MAIN, author="ken"))
     assert _cmd_push(dry_run=True) == 0
     assert "(dry run)" in capsys.readouterr().out and sent == []
     assert _cmd_push(dry_run=False) == 0

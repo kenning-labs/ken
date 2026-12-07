@@ -1,4 +1,4 @@
-"""Kip: `reconcile()`, the reader of free-text `tell` reports and `POST /` messages. (AGENTS.md)
+"""The reconciler: `reconcile()`, the reader of free-text `tell` reports and `POST /` messages. (AGENTS.md)
 
 It READS Ken's memory (the READS namespaces, open tasks and recent events, preloaded), CAPTURES what a message says through the consent
 gate (proposing, never writing directly), and answers in a sentence or two. Generic primitives
@@ -39,18 +39,18 @@ def _calendar(base: datetime) -> str:
 # narrate as a plain "saved": collapsed (a duplicate — nothing new stored), conflict (a
 # confirm card is up, not yet saved), and judge_error (the check failed, so nothing was
 # written). The judge NEVER drops a write, so there is no "filtered" outcome.
-KIP_RELS = tuple(r for r in RELS if r != "affects")
+RECONCILE_RELS = tuple(r for r in RELS if r != "affects")
 _LINKS_SCHEMA = {"type": "array", "description": "records this one is connected to, that Ken already has",
                  "items": {"type": "object", "properties": {
                      "kind": {"type": "string", "enum": ["person", "project", "asset"]},
                      "name": {"type": "string"},
-                     # kip links people, projects and assets: `affects` (a decision's or a rule's) stays
+                     # the reconciler links people, projects and assets: `affects` (a decision's or a rule's) stays
                      # with the typed remember until `ken eval reconcile` covers it
-                     "rel": {"type": "string", "enum": list(KIP_RELS)}},
+                     "rel": {"type": "string", "enum": list(RECONCILE_RELS)}},
                      "required": ["kind", "name", "rel"]}}
 
 _SYSTEM = (
-    "You are kip, a calm, warm personal companion with memory. You are shown what you "
+    "You are Ken, a calm, warm personal companion with memory. You are shown what you "
     "already know about the user — their open tasks, the preferences and facts they have "
     "told you, the people in their world, and the projects they're tracking. That memory ALREADY "
     "EXISTS: use it to answer, and "
@@ -312,9 +312,9 @@ READS = ("preferences", "facts", "people", "projects", "assets")
 
 
 async def reconcile(ctx, *, llm, judge=None) -> Advice | None:
-    """Kip: read one free-text message (a `tell` report, `POST /`) against what Ken knows and
+    """The reconciler: read one free-text message (a `tell` report, `POST /`) against what Ken knows and
     propose the writes it implies, through the judge and the gate. Every write carries the
-    author tag of `ctx.propose` ("kip"). `llm` is the reasoning-tier model (None: say that no
+    author tag of `ctx.propose` ("ken"). `llm` is the reasoning-tier model (None: say that no
     model is set); `judge` the machine skeptic (None: the gate applies directly). Returns the
     reply for the outbox, or None for an empty message."""
     msg = (ctx.message or "").strip()
@@ -348,7 +348,7 @@ async def _chat(ctx, msg, llm, judge):
     # honestly — and so the turn's result is data (ReconcileResult), never model prose.
     results: list[dict] = []
     cap = Captures(ctx, judge=judge, message=msg, evidence=evidence,
-                   provenance=getattr(ctx, "provenance", None), parse_when=_parse_when, rels=KIP_RELS)
+                   provenance=getattr(ctx, "provenance", None), parse_when=_parse_when, rels=RECONCILE_RELS)
     if ctx.task_id:
         # a report on a task: what happened is evidence FOR that task (ref = task id)
         evidence.append(Evidence(ref=ctx.task_id, source="report"))

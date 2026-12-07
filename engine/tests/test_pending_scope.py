@@ -64,7 +64,7 @@ async def _card(ask_id: str, kind: str, snapshot: str | None) -> None:
     """A card as the gate stores it: a judge conflict (a snapshot) or an identity question."""
     async with db.get_db() as c:
         await c.execute("INSERT INTO pending (ask_id, conversation_id, kind, content, author, origin, existing_snapshot, "
-                        "created_at) VALUES (?,?,?,?,?,?,?,?)", (ask_id, "main", kind, "the new note", "kip",
+                        "created_at) VALUES (?,?,?,?,?,?,?,?)", (ask_id, "main", kind, "the new note", "ken",
                         "judge-conflict" if snapshot else "identity", snapshot, 1))
         await c.commit()
 

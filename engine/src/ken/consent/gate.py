@@ -292,7 +292,7 @@ async def _apply_routed(proposal, *, conversation_id: str, author: str, judge, m
             if task is None or task.status != "open":
                 return "task_absent"
             who = _reporter(proposal)
-            # one open kip card per task: a second report (or the maintainer's card) does not
+            # one open act card per task: a second report (or the maintainer's card) does not
             # stack another; the reporting action is stamped onto the open card so its reply
             # carries the card id
             verb = {"complete": "mark_done", "discard": "discard", "reschedule": "reschedule", "assign": "assign",
@@ -317,7 +317,7 @@ async def _apply_routed(proposal, *, conversation_id: str, author: str, judge, m
                 why = _reason(proposal)
                 act = Proposal(intent="act:discard", content=f"{task.text} — discard?", evidence=list(proposal.evidence),
                                provenance=Provenance.AGENT_INFERRED,
-                               meta={"task_id": task.id, "reason": why, "via": "kip", "to": task.text, "origin": "report",
+                               meta={"task_id": task.id, "reason": why, "via": _db.KEN, "to": task.text, "origin": "report",
                                      "context": f"{who} says it no longer matters" + (f": {why}" if why else "")
                                                 + ". Yes drops it (not counted as done), No leaves it open."})
             elif proposal.intent in ("assign", "link_tasks"):
@@ -331,12 +331,12 @@ async def _apply_routed(proposal, *, conversation_id: str, author: str, judge, m
                     says = ask
                 act = Proposal(intent=f"act:{verb}", content=ask, evidence=list(proposal.evidence),
                                provenance=Provenance.AGENT_INFERRED,
-                               meta={**pm, "task_id": task.id, "via": "kip", "to": task.text, "origin": "report",
+                               meta={**pm, "task_id": task.id, "via": _db.KEN, "to": task.text, "origin": "report",
                                      "context": f"{who} reports: {says}. Yes applies it, No leaves the task as it is."})
             elif proposal.intent == "complete":
                 act = Proposal(intent="act:mark_done", content=f"{task.text} — done?", evidence=list(proposal.evidence),
                                provenance=Provenance.AGENT_INFERRED,
-                               meta={"task_id": task.id, "via": "kip", "to": task.text, "origin": "report",
+                               meta={"task_id": task.id, "via": _db.KEN, "to": task.text, "origin": "report",
                                      "context": f"{who} reports it done. Yes marks it done, No leaves it open."})
             else:
                 if proposal.at is None or gone(proposal.at, now_ms()):
@@ -345,9 +345,9 @@ async def _apply_routed(proposal, *, conversation_id: str, author: str, judge, m
                 when = when_label(proposal.at, now_ms())
                 act = Proposal(intent="act:reschedule", content=f"{task.text} \u2192 {when}", evidence=list(proposal.evidence),
                                provenance=Provenance.AGENT_INFERRED,
-                               meta={"task_id": task.id, "at": proposal.at, "via": "kip", "to": task.text, "origin": "report",
+                               meta={"task_id": task.id, "at": proposal.at, "via": _db.KEN, "to": task.text, "origin": "report",
                                      "context": f"{who} reports a new time: {when}. Yes moves it there, No leaves it where it is."})
-            return await _apply_routed(act, conversation_id=conversation_id, author="kip",
+            return await _apply_routed(act, conversation_id=conversation_id, author=_db.KEN,
                                        judge=None, message=message, details=details)
     if judge is None or capped():                   # over llm.daily_cap: as with no model
         return await _apply(proposal, conversation_id=conversation_id, author=author)
@@ -910,12 +910,12 @@ async def _resolved(ask_id: str, p, *, approved: bool, author: str, edited: str 
                 line = await _task_act(verb, json.loads(p["meta"]) if p["meta"] else {}, edit or p["content"],
                                        conversation_id=p["conversation_id"])
             except Exception as exc:  # noqa: BLE001 — the card stays open, so a second Yes retries
-                await _db.audit("act_failed", f"act:{verb}", f"kip: {exc!r}")
+                await _db.audit("act_failed", f"act:{verb}", f"{_db.KEN}: {exc!r}")
                 await _error(p["conversation_id"], f"Couldn't do that: {exc} — tap Yes to retry.")
                 return "act"
             await _outcome_row(ask_id, p, approved=True)
             await _delete_pending(ask_id)
-            await _db.audit("act_done", f"act:{verb}", f"kip: {line}")
+            await _db.audit("act_done", f"act:{verb}", f"{_db.KEN}: {line}")
             await _confirm(p["conversation_id"], line)
             return "act"
         # any other verb was an in-engine agent's to perform, and there are none: close it undone
@@ -1172,7 +1172,7 @@ async def _task_act(verb: str, meta: dict, content: str, *, conversation_id: str
 
     async def edit(intent: str, at: int | None = None, **m) -> str:
         return await _apply(Proposal(intent=intent, content=tid, at=at, provenance=Provenance.USER_INSTRUCTED, meta=m),
-                            conversation_id=conversation_id, author="kip")
+                            conversation_id=conversation_id, author=_db.KEN)
 
     if verb == "mark_done":
         return "Marked done." if await edit("complete") == "completed" else gone_line
@@ -1259,14 +1259,14 @@ async def _raise_ask(proposal, *, kind: str, conversation_id: str, author: str,
         existing=existing, proposed=proposal.content if existing is not None else None))
 
 
-async def _error(conversation_id: str | None, text: str, *, author: str = "kip") -> None:
+async def _error(conversation_id: str | None, text: str, *, author: str = _db.KEN) -> None:
     """Post a LOUD, visible failure to the conversation — the judge-error surface. A
     dropped or failed write is never silent (ARCHITECTURE.md). Same shape as a
     confirmation so any interface renders it; distinct only in intent."""
     await _confirm(conversation_id, text, author=author)
 
 
-async def _confirm(conversation_id: str | None, text: str, *, author: str = "kip") -> None:
+async def _confirm(conversation_id: str | None, text: str, *, author: str = _db.KEN) -> None:
     """Post a short outcome renderable, so an interface clears its spinner and shows
     the result. No-op when there is no conversation to answer in."""
     if conversation_id is None:
@@ -1319,11 +1319,11 @@ def _reason(proposal) -> str:
 
 
 async def _open_task_card(conversation_id: str, task_id: str):
-    """kip's open act card on a task (done? / Discard? / Reschedule?), if any — one question per task."""
+    """Ken's own open act card on a task (done? / Discard? / Reschedule?), if any — one question per task."""
     async with _db.get_db() as c:
         cur = await c.execute(
-            "SELECT ask_id, kind, meta FROM pending WHERE conversation_id=? AND author='kip' AND ask_type='act' AND meta LIKE ?",
-            (conversation_id, f'%"task_id": "{task_id}"%'))
+            "SELECT ask_id, kind, meta FROM pending WHERE conversation_id=? AND author=? AND ask_type='act' AND meta LIKE ?",
+            (conversation_id, _db.KEN, f'%"task_id": "{task_id}"%'))
         return await cur.fetchone()
 
 

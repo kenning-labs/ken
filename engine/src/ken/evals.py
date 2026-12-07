@@ -1,7 +1,7 @@
 """The two evals that gate the context engine's model paths. Deterministic cases, a score,
 a threshold; a PR that lowers the score does not merge.
 
-  ken eval reconcile   real reports → the typed outcomes kip must produce (runs the REAL
+  ken eval reconcile   real reports → the typed outcomes the reconciler must produce (runs the REAL
                         configured tiers; never a substitute model)
   ken eval context     real tasks → the items get_context must include, exclude, and ask about
                         (no model: deterministic)
@@ -71,7 +71,7 @@ async def _seed(seed: dict, now: int) -> dict[str, str]:
             ref = next(iter(ids.values()), "seed")
         await gate.apply(Proposal(intent="event", content=e["what"], at=at,
                                   evidence=[Evidence(ref=ref, source="report" if e.get("ref") == "__task__" else "seed")]),
-                         conversation_id=bus.MAIN, author="kip")
+                         conversation_id=bus.MAIN, author=db.KEN)
     return ids
 
 
@@ -107,7 +107,7 @@ async def run_reconcile(path: Path | None = None, *, llm=None, judge=None, verbo
                              "this eval runs the real tiers, never a substitute")
         llm, judge = eng.llm, eng.judge
     from .agents.assistant import reconcile
-    from .engine import _provenance_of, kip_context
+    from .engine import _provenance_of, reconcile_context
     from .principals import OWNER
     results: list[CaseResult] = []
     for case in cases:
@@ -117,7 +117,7 @@ async def run_reconcile(path: Path | None = None, *, llm=None, judge=None, verbo
             now = now_ms()
             ids = await _seed(case.get("seed") or {}, now)
             action_id = f"eval-{case['id']}"
-            ctx = await kip_context(bus.MAIN, f"(via {case.get('source', 'an agent')}) {case['report']}", action_id)
+            ctx = await reconcile_context(bus.MAIN, f"(via {case.get('source', 'an agent')}) {case['report']}", action_id)
             ctx.task_id = ids.get(case.get("task") or "", "")
             # the ceiling is the CHANNEL (which token called), the ask is the provenance:
             # default = the user's own machine (stdio), asking as an agent → AGENT_INFERRED

@@ -198,7 +198,7 @@ async def test_a_secret_never_reaches_the_inbox_from_any_write(tmp_path):
     assert out["outcome"] == "secret_blocked"                                # a meta value is read too
     assert "blocked" in await mcp_server.reply_to("my SSN is 123-45-6789", "mcp:user", timeout=1)   # POST /
     await gate.apply(Proposal(intent="structured:people.sam", content="Sam is my manager",
-                              evidence=[Evidence(ref="x", source="user")]), conversation_id=bus.MAIN, author="kip")
+                              evidence=[Evidence(ref="x", source="user")]), conversation_id=bus.MAIN, author="ken")
     (card,) = await mcp_server.pending_cards()
     out = json.loads(await mcp_server.decide(card["card_id"], True, edited="Sam, passwd: Tr0ub4dor&3", timeout=1))
     assert (out["outcome"], out["secret"]) == ("secret_blocked", "password")

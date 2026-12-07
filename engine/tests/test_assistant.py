@@ -225,7 +225,7 @@ async def test_recall_renders_people_in_their_own_labeled_section(tmp_path):
 
 
 async def test_remember_person_asks_through_the_gate(tmp_path):
-    # the user tells kip who someone is -> remember_person proposes people.<slug>; a card goes
+    # the user tells Ken who someone is -> remember_person proposes people.<slug>; a card goes
     # up (people is an ask-namespace), nothing is silently saved.
     await _setup(tmp_path)
     llm = ToolCallingLLM([("remember_person", {"name": "Dana", "note": "my manager; owns hiring"})])

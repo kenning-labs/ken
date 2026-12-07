@@ -18,9 +18,9 @@ flowchart LR
   owner([owner]) <-->|cards| mcp
   mcp -->|reads| db
   mcp <-->|inbox / outbox| engine["engine · the tick loop"]
-  engine --> kip["reconcile() · kip"]
+  engine --> rec["reconcile() · the reader of free text"]
   engine --> caps["typed writes · captures"]
-  kip --> gate["gate + judge"]
+  rec --> gate["gate + judge"]
   caps --> gate
   gate --> db[("ken.db")]
 ```
@@ -42,10 +42,10 @@ holds a secret (an API key, a private key, a JWT, a password line, a card number
 SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
 
 1. **A typed write** (`add_task`, `remember`, `log_event`, …): the MCP server posts it to the
-   inbox, and the engine runs one capture (`captures.py`) as "kip".
+   inbox, and the engine runs one capture (`captures.py`) as "ken".
 2. **Free text** (`tell`, or `POST /`): the engine runs one `reconcile()` turn
    (`agents/assistant.py`). A reasoning-tier model reads the text against what Ken holds and
-   calls the same captures. Every write it proposes carries the author tag "kip".
+   calls the same captures. Every write it proposes carries the author tag "ken".
 3. **The gate** asks the judge (`consent/judge.py`: OpenAI Decisions first when it is on, the
    fast-tier model when Decisions cannot answer): keep, collapse onto an existing record, or
    conflict. The calling token sets the ceiling. From the owner's token a write is saved once the
@@ -124,6 +124,12 @@ records.
 A database from before the table gets its rows once, at the first start (`db._backfill_changes`,
 kv `changes_backfilled`): each record's old changelog, the audit rows of commitments, events,
 dependencies and forgets, and the links as they are now. Who is unknown where Ken did not keep it.
+
+The author tag of Ken's own writes is `ken` (`db.KEN`): `pending.author`, `outbox.author`, an audit line ("by
+ken: added") and a record's save note ("proposed by ken"). It names the part of Ken that proposed the write (the
+reconciler, a typed write, the gate's own cards, the maintainer; the Dreamer's tag is `Dreamer`), not the caller:
+the caller is the principal. A database from before the tag had this value gets it once, at the first start
+(`db._retag`, kv `author_retagged`), only where the engine wrote the tag itself.
 
 ## Search
 
@@ -308,7 +314,7 @@ flowchart LR
 | `mcp_server.py` | The MCP tools and the HTTP routes. Reads hit the store; writes go to the inbox and wait for the reply. Computes the deadline lanes. |
 | `webui.py` | The web UI's built files: a file, else `index.html` for an app route, else 404; a page with the build command when there is no build. |
 | `engine.py` | The tick loop: a heartbeat, the inbox pump (a message is one `reconcile()` turn, a typed write one capture, a tap answers a card), then the maintainer and the Dreamer once a minute. |
-| `agents/assistant.py` | `reconcile()` (kip): the reader of free text, its prompt and its tools. |
+| `agents/assistant.py` | `reconcile()` (the reconciler): the reader of free text, its prompt and its tools. |
 | `ask.py` | Ask, the owner's chat: the turn (the loop over the MCP tools, start, poll, stop), the data contracts of the 11 message types, the Jev pick and the thumbs, in `chat_turns`. |
 | `agents/base.py` | The `Context` a turn reads and the `Advice` it returns. |
 | `filters.py` | The secret filter: the first kind of secret in a text, or None. `mcp_server.py` calls it before every write. |

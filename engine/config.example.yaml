@@ -105,7 +105,7 @@ llm:
 #   url: https://ntfy.sh/<your-private-topic>
 #   headers: {Title: Ken}
 
-# The `tell` reader's (kip's) memory preload (optional). "full" sends every note in full on every turn.
+# The `tell` reader's memory preload (optional). "full" sends every note in full on every turn.
 # "index" sends one line per record, opens the records a message names, and lets the model
 # read any other full note with a tool. About half the input tokens on a filled world.
 # assistant:

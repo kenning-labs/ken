@@ -89,7 +89,7 @@ async def _answered_rows(n: int, kind=lambda i: f"task:t{i}", step: int = 60_000
     async with db.get_db() as c:
         for i, cid in enumerate(ids):
             await c.execute("INSERT INTO audit (id, kind, ref, reason, at) VALUES (?, 'card_outcome', ?, ?, ?)", (
-                new_id(), cid, json.dumps({"author": "kip", "ask_type": "task", "outcome": "approved", "kind": kind(i),
+                new_id(), cid, json.dumps({"author": "ken", "ask_type": "task", "outcome": "approved", "kind": kind(i),
                                            "channel": "mcp:user"}), now - 60_000 - (n - i) * step))
         await c.commit()
     return ids
@@ -166,7 +166,7 @@ async def test_a_restaled_answer_names_the_fresh_card_and_returns_no_old_one(tmp
     async def conflict(proposal, *, message, existing):
         return judge.conflict(kind)
     await gate.apply(Proposal(intent=f"structured:{kind}", content="Dr Jones"), conversation_id=bus.MAIN,
-                     author="kip", judge=conflict, message="my dentist is Dr Jones")
+                     author="ken", judge=conflict, message="my dentist is Dr Jones")
     (cid,) = [c["card_id"] for c in (await _call(OWNER, "cards"))["cards"]]
     await store.upsert_structured(StructuredEntry(id=kind, kind=kind, subject="you", content="Dr Brown"), change_note="moved")
     out = await _call(OWNER, "answer", card_id=cid, approved=True)

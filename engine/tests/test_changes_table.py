@@ -162,7 +162,7 @@ async def test_an_old_database_gets_its_history_once(tmp_path):
     await _setup(tmp_path)
     t = [local_ms("2026-11-20T10:00") + i * 60_000 for i in range(8)]
     ev = '[{"ref": "slack:1", "source": "slack"}]'
-    log = [{"at": t[1], "by": "agent_inferred", "note": "proposed by kip", "who": "coder", "card": "c1"},
+    log = [{"at": t[1], "by": "agent_inferred", "note": "proposed by ken", "who": "coder", "card": "c1"},
            {"at": t[2], "by": "user_instructed", "note": "approved by you", "who": "owner", "prev": "Ruth v1"}]
     old = [
         (("INSERT INTO structured (id, kind, subject, content, evidence, confidence, provenance, changelog, updated_at) "
@@ -180,11 +180,11 @@ async def test_an_old_database_gets_its_history_once(tmp_path):
         ("INSERT INTO events (id, summary, at, provenance, evidence) VALUES ('e2', 'the launch', ?, 'user_stated', '[]')",
          (local_ms("2999-01-01T10:00"),)),                                            # ahead, with no audit row
     ]
-    audit = [("task_added", "t1", "by kip: added", t[0], "owner"), ("rescheduled", "t1", f"by kip: {t[7] * 2}", t[3], "coder"),
-             ("linked", "t1", "by kip: depends on t3", t[3], "coder"), ("assigned", "t1", "by kip: people.ruth", t[4], "owner"),
-             ("completed", "t1", "by kip: marked done", t[5], "owner"), ("event_logged", "e1", "by kip: logged", t[1], "owner"),
-             ("forget_fast_track", "preferences.tone", "by kip: retired (fast-track)", t[6], "owner"),
-             ("complete_noop", "t3", "by kip: not open", t[6], "owner")]                # not a change
+    audit = [("task_added", "t1", "by ken: added", t[0], "owner"), ("rescheduled", "t1", f"by ken: {t[7] * 2}", t[3], "coder"),
+             ("linked", "t1", "by ken: depends on t3", t[3], "coder"), ("assigned", "t1", "by ken: people.ruth", t[4], "owner"),
+             ("completed", "t1", "by ken: marked done", t[5], "owner"), ("event_logged", "e1", "by ken: logged", t[1], "owner"),
+             ("forget_fast_track", "preferences.tone", "by ken: retired (fast-track)", t[6], "owner"),
+             ("complete_noop", "t3", "by ken: not open", t[6], "owner")]                # not a change
     async with db.get_db() as c:
         for sql, args in old:
             await c.execute(sql, args)
@@ -206,7 +206,7 @@ async def test_an_old_database_gets_its_history_once(tmp_path):
         ("tone", "forgotten", "owner")])
     history = json.loads(await mcp_server.who_is("Ruth"))["history"]
     assert [(h["what"], h["who"], h.get("was"), h.get("card_id"), h["detail"]) for h in history] == [
-        ("updated", "owner", "Ruth v1", None, "approved by you"), ("created", "coder", None, "c1", "proposed by kip")]
+        ("updated", "owner", "Ruth v1", None, "approved by you"), ("created", "coder", None, "c1", "proposed by ken")]
 
 
 async def test_two_writers_on_one_record_each_keep_a_true_was(tmp_path):

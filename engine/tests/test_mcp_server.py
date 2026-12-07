@@ -16,7 +16,7 @@ async def _setup(tmp_path):
 
 
 async def _fake_engine(reply: str | None, *, card: bool = False):
-    """kip answers the next message: an ADVICE echoing the action id, or a consent card."""
+    """Ken answers the next message: an ADVICE echoing the action id, or a consent card."""
     for _ in range(100):
         pending = await bus.take_unhandled_actions()
         if pending:
@@ -26,10 +26,10 @@ async def _fake_engine(reply: str | None, *, card: bool = False):
                 from ken.contracts import Evidence, Proposal
                 await gate.apply(Proposal(intent="structured:people.sam", content="Sam is my manager",
                                           evidence=[Evidence(ref=action.id, source="user")]),
-                                 conversation_id=bus.MAIN, author="kip", action_id=action.id)
+                                 conversation_id=bus.MAIN, author="ken", action_id=action.id)
             elif reply:
                 await bus.append_renderable(Renderable(
-                    id=new_id(), conversation_id=bus.MAIN, kind=RenderableKind.ADVICE, author="kip",
+                    id=new_id(), conversation_id=bus.MAIN, kind=RenderableKind.ADVICE, author="ken",
                     body={"text": reply, "reply_to": action.id, "outcome": "advice", "cards": [],
                           "result": []}, at=now_ms()))
             await bus.mark_handled_many([seq])
@@ -39,11 +39,11 @@ async def _fake_engine(reply: str | None, *, card: bool = False):
 
 async def _nudge(text: str):
     await bus.append_renderable(Renderable(
-        id=new_id(), conversation_id=bus.MAIN, kind=RenderableKind.ADVICE, author="kip",
+        id=new_id(), conversation_id=bus.MAIN, kind=RenderableKind.ADVICE, author="ken",
         body={"text": text}, at=now_ms()))
 
 
-async def test_tell_posts_a_tagged_message_and_returns_kips_reply(tmp_path):
+async def test_tell_posts_a_tagged_message_and_returns_kens_reply(tmp_path):
     await _setup(tmp_path)
     task = asyncio.create_task(_fake_engine("Marked done."))
     out = json.loads(await mcp_server.tell("  finished the   LICENSE task ", "claude-code", timeout=5))
@@ -129,7 +129,7 @@ def test_server_builds_with_every_tool():
 
 def test_http_serves_mcp_and_the_plain_routes_behind_one_token(tmp_path):
     """`ken-mcp --http`: a real uvicorn on a free port. A wrong token is refused on every
-    route; POST / answers with kip's plain reply; GET /today the day; /mcp lists both tools
+    route; POST / answers with Ken's plain reply; GET /today the day; /mcp lists both tools
     and tell_ken round-trips through the same fake engine."""
     import socket
     import threading
@@ -295,10 +295,10 @@ async def test_get_context_relates_by_name_and_evidence_and_computes_gaps(tmp_pa
     from ken.contracts import Proposal
     await gate.apply(Proposal(intent="event", content="Mei flies to Spain on the 12th",
                               at=now, evidence=[Evidence(ref="m2", source="user")]),
-                     conversation_id=bus.MAIN, author="kip")
+                     conversation_id=bus.MAIN, author="ken")
     await gate.apply(Proposal(intent="event", content="found 3 shops in Valencia", at=now,
                               evidence=[Evidence(ref=tid, source="report")]),
-                     conversation_id=bus.MAIN, author="kip")
+                     conversation_id=bus.MAIN, author="ken")
     await store.upsert_structured(StructuredEntry(id="people.al", kind="people.al", subject="Al",
                                                   content="my barber", evidence=[Evidence(ref="b1", source="user")],
                                                   provenance=Provenance.USER_STATED, updated_at=now), change_note="t")
@@ -324,7 +324,7 @@ async def test_get_context_respects_its_budget_oldest_events_first(tmp_path):
     for i in range(60):
         await gate.apply(Proposal(intent="event", content=f"report note {i} " + "x" * 200, at=now - i * 60_000,
                                   evidence=[Evidence(ref=f"e{i}", source="user")]),
-                         conversation_id=bus.MAIN, author="kip")
+                         conversation_id=bus.MAIN, author="ken")
     out = json.loads(await mcp_server.get_context(tid, now=now, budget_chars=3000))
     assert len(json.dumps(out)) <= 3300 and out["events"][0]["what"].startswith("report note 0")
 
@@ -354,7 +354,7 @@ async def test_pending_and_decide_round_trip_through_the_engine(tmp_path):
     await _setup(tmp_path)
     await gate.apply(Proposal(intent="structured:people.jack", content="Jack is my manager",
                               evidence=[Evidence(ref="m1", source="user")]),
-                     conversation_id=bus.MAIN, author="kip", action_id="act-1")
+                     conversation_id=bus.MAIN, author="ken", action_id="act-1")
     (card,) = await mcp_server.pending_cards()
     assert card["kind"] == "people.jack" and card["action_id"] == "act-1" and card["type"] == "belief"
     assert card["evidence"] == [{"ref": "m1", "source": "user"}]          # a card shows where it came from
@@ -371,7 +371,7 @@ async def test_pending_and_decide_round_trip_through_the_engine(tmp_path):
     assert await mcp_server.pending_cards() == []
     assert json.loads(await mcp_server.who_is("Jack"))["note"] == "Jack is my manager; owns hiring"
     assert json.loads(await mcp_server.decide(card["card_id"], True))["outcome"] == "no_such_card"
-    # the tap is anchored to the card, so kip's history sees the decision
+    # the tap is anchored to the card, so the reconciler's history sees the decision
     taps = [a for a in await bus.take_unhandled_actions() if a.token]
     assert taps == [] or taps[0].anchor == card["card_id"]
 
@@ -383,7 +383,7 @@ async def test_decide_reports_the_engines_outcome_and_refuses_agent_tokens(tmp_p
     await _setup(tmp_path)
     await gate.apply(Proposal(intent="structured:people.jack", content="Jack is my manager",
                               evidence=[Evidence(ref="m1", source="user")]),
-                     conversation_id=bus.MAIN, author="kip", action_id="act-1")
+                     conversation_id=bus.MAIN, author="ken", action_id="act-1")
     (card,) = await mcp_server.pending_cards()
     tok = mcp_server._CALLER.set("mcp:agent:codex")
     try:
@@ -457,10 +457,10 @@ async def test_pending_digest_is_short_plain_text_or_empty(tmp_path):
     await _setup(tmp_path)
     assert await mcp_server.pending_digest() == ""
     await gate.apply(Proposal(intent="structured:people.jack", content="Jack is my manager"),
-                     conversation_id=bus.MAIN, author="kip")
+                     conversation_id=bus.MAIN, author="ken")
     await gate.apply(Proposal(intent="batch:hydrate", content="Save 1 from slack?",
                               meta={"items": [{"kind": "people", "name": "Ruth", "note": "PM"}]}),
-                     conversation_id=bus.MAIN, author="kip")
+                     conversation_id=bus.MAIN, author="ken")
     text = await mcp_server.pending_digest()
     lines = text.splitlines()
     assert lines[0] == "Ken · 2 open questions"
@@ -478,7 +478,7 @@ async def test_pending_digest_is_short_plain_text_or_empty(tmp_path):
         async def __call__(self, proposal, *, message, existing):
             return judge.conflict("people.ann", reason="differs")
     await gate.apply(Proposal(intent="structured:people.ann", content="Ann is my manager"),
-                     conversation_id=bus.MAIN, author="kip", judge=_Conflict())
+                     conversation_id=bus.MAIN, author="ken", judge=_Conflict())
     card = next(c for c in await mcp_server.pending_cards() if c["kind"] == "people.ann")
     assert card["existing"] == "a peer"
     text = await mcp_server.pending_digest()
@@ -486,7 +486,7 @@ async def test_pending_digest_is_short_plain_text_or_empty(tmp_path):
     # a backlog is capped, never an attachment-sized body
     for i in range(12):
         await gate.apply(Proposal(intent=f"structured:people.p{i}", content=f"person {i}"),
-                         conversation_id=bus.MAIN, author="kip")
+                         conversation_id=bus.MAIN, author="ken")
     text = await mcp_server.pending_digest()
     assert text.startswith("Ken · 15 open questions") and "… and 7 more: ken cards" in text
     assert len(text.encode()) < 4096
@@ -502,7 +502,7 @@ async def test_last_report_is_the_newest_logged_even_within_one_second_and_the_u
     tid, _ = await store.add_task("decide on coffee beans while Alex is in Spain", Provenance.USER_STATED)
     for what in ("found 3 shops", "bought a box, done"):
         await gate.apply(Proposal(intent="event", content=what, at=now, evidence=[Evidence(ref=tid, source="report")]),
-                         conversation_id=bus.MAIN, author="kip")
+                         conversation_id=bus.MAIN, author="ken")
     out = json.loads(await mcp_server.get_context(tid, now=now))
     assert out["last_report"]["what"] == "bought a box, done"
     assert not any("'Alex'" in q for q in out["questions_for_agent"])
@@ -522,7 +522,7 @@ async def test_decide_no_on_an_identity_card_returns_the_fresh_cards_id(tmp_path
         async def __call__(self, proposal, *, message, existing):
             return judge.collapse("people.lucas")
     await gate.apply(Proposal(intent="structured:people.lucas_tallyhouse", content="vendor"),
-                     conversation_id=bus.MAIN, author="kip", judge=_Collapse())
+                     conversation_id=bus.MAIN, author="ken", judge=_Collapse())
     (card,) = await mcp_server.pending_cards()
     assert card["existing"] == "Tallyhouse contact"
     eng = Engine()
@@ -575,7 +575,7 @@ async def test_get_context_follows_exactly_one_hop_of_links_and_shows_urls(tmp_p
     # a card carries its links and url for the client, and the digest prints them
     await gate.apply(Proposal(intent="structured:assets.ledger", content="the finance sheet",
                               meta={"url": "https://sheets/1", "links": [{"dst": "projects.recipes", "rel": "part_of", "name": "Recipes"}]}),
-                     conversation_id=bus.MAIN, author="kip")
+                     conversation_id=bus.MAIN, author="ken")
     (card,) = await mcp_server.pending_cards()
     assert card["url"] == "https://sheets/1" and card["links"] == [{"rel": "part_of", "name": "Recipes"}]
     text = mcp_server.render_card(card)
@@ -724,7 +724,7 @@ async def test_a_task_carries_its_project_from_capture_to_world(tmp_path):
 
     def cap(provenance):
         ctx = Context(conversation_id=bus.MAIN, now=now, message="")
-        ctx.memory = MemoryReader(); ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+        ctx.memory = MemoryReader(); ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
         return Captures(ctx, parse_when=_parse_when, provenance=provenance)
 
     # the user's own task: one distinctive word names the project; the text alone would not
@@ -790,7 +790,7 @@ async def test_a_project_name_must_be_distinctive_and_an_open_card_adopts_one(tm
 
     def cap(provenance):
         ctx = Context(conversation_id=bus.MAIN, now=now, message="")
-        ctx.memory = MemoryReader(); ctx.propose = Proposer(conversation_id=bus.MAIN, author="kip")
+        ctx.memory = MemoryReader(); ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
         return Captures(ctx, parse_when=_parse_when, provenance=provenance)
 
     # a generic word names nothing; a long name does not fall onto a short title inside it
@@ -839,7 +839,7 @@ async def test_discard_closes_a_task_as_dropped_not_done(tmp_path):
     tid, _ = await store.add_task("buy the briefcase", Provenance.USER_STATED)
     kept, _ = await store.add_task("call mom", Provenance.USER_STATED)
     out = await gate.apply(Proposal(intent="discard", content=tid, provenance=Provenance.USER_INSTRUCTED,
-                                    meta={"reason": "no longer needed"}), conversation_id=bus.MAIN, author="kip")
+                                    meta={"reason": "no longer needed"}), conversation_id=bus.MAIN, author="ken")
     assert out == "discarded"
     t = await store.task_by_id(tid)
     assert (t.status, t.drop_reason) == ("dropped", "no longer needed") and t.completed_at
@@ -849,7 +849,7 @@ async def test_discard_closes_a_task_as_dropped_not_done(tmp_path):
     assert (row["status"], row["drop_reason"]) == ("dropped", "no longer needed")  # history says why
     # a second discard, or a discard of a missing task, changes nothing
     assert await gate.apply(Proposal(intent="discard", content=tid, provenance=Provenance.USER_INSTRUCTED),
-                            conversation_id=bus.MAIN, author="kip") == "task_absent"
+                            conversation_id=bus.MAIN, author="ken") == "task_absent"
 
 
 async def test_a_discard_from_an_agent_asks_first(tmp_path):
@@ -858,7 +858,7 @@ async def test_a_discard_from_an_agent_asks_first(tmp_path):
     await _setup(tmp_path)
     tid, _ = await store.add_task("investigate the Larder bug", Provenance.USER_STATED)
     out = await gate.apply(Proposal(intent="discard", content=tid, provenance=Provenance.WORLD,
-                                    meta={"reason": "fixed upstream"}), conversation_id=bus.MAIN, author="kip")
+                                    meta={"reason": "fixed upstream"}), conversation_id=bus.MAIN, author="ken")
     assert out == "pending"
     (card,) = await mcp_server.pending_cards()
     assert card["title"] == "Discard?" and "fixed upstream" in card["note"]
@@ -873,7 +873,7 @@ async def test_a_discard_report_supersedes_an_open_done_card_and_never_applies_t
     for intent in ("complete", "discard"):
         assert await gate.apply(Proposal(intent=intent, content=tid, provenance=Provenance.WORLD,
                                          meta={"reason": "line one\nline two " + "x" * 3000}),
-                                conversation_id=bus.MAIN, author="kip") == "pending"
+                                conversation_id=bus.MAIN, author="ken") == "pending"
     (card,) = await mcp_server.pending_cards()                                      # one card, the newer verb
     assert card["title"] == "Discard?" and "\n" not in card["note"] and len(card["note"]) < 400
     assert "Yes drops it" in card["note"]                                           # the instruction survives a long reason

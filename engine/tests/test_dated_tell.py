@@ -16,7 +16,7 @@ async def _setup(tmp_path):
 
 
 class ModelThatReadsTheDate:
-    """Stands in for kip's model: resolves 'by the 14th' from the date the prompt gives it,
+    """Stands in for the reconciler's model: resolves 'by the 14th' from the date the prompt gives it,
     and logs the happening with no `when` (so it must default to when it was said)."""
     async def complete(self, system, messages, *, tools=None):
         self.system = system

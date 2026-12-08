@@ -102,7 +102,7 @@ export function NeedsYou({ slot, ...p }: Props) {
         </h2>
         <span className="sp" />
         {p.queue.length > 1 && front && (
-          <button type="button" className="btn sm" aria-keyshortcuts="S" onClick={() => p.onSkip(front.card_id)}>
+          <button type="button" className="btn" aria-keyshortcuts="S" onClick={() => p.onSkip(front.card_id)}>
             Skip<Icon name="go" />
           </button>
         )}
@@ -183,11 +183,11 @@ function Answers(p: {
 }) {
   return (
     <>
-      <button type="button" className="btn sm" disabled={p.busy} aria-describedby={p.describe}
+      <button type="button" className="btn" disabled={p.busy} aria-describedby={p.describe}
         aria-keyshortcuts={p.describe && "Y"} onClick={(e) => p.onAnswer(p.card, true, e)}>
         {p.card.show.yes}
       </button>
-      <button type="button" className="btn sm" disabled={p.busy} aria-describedby={p.describe}
+      <button type="button" className="btn" disabled={p.busy} aria-describedby={p.describe}
         aria-keyshortcuts={p.describe && "N"} onClick={(e) => p.onAnswer(p.card, false, e)}>
         {p.card.show.no}
       </button>
@@ -356,9 +356,9 @@ function AllClear({ answered, over }: { answered: Answer[]; over: boolean }) {
       <p>{answered.length ? `You said ${counts}.` : "When an agent proposes a change that Ken cannot settle alone, it waits here."}</p>
       <div className="hints">
         {qs.slice(0, plug ? 2 : 3).map((q) => (
-          <Link key={q} className="btn sm" to="/ask" state={{ ask: q }}><Icon name="chat" /><span>{q}</span></Link>
+          <Link key={q} className="btn" to="/ask" state={{ ask: q }}><Icon name="chat" /><span>{q}</span></Link>
         ))}
-        {plug && <Link className="btn sm" to="/agents/new"><Icon name="plug" /><span>Plug in an agent</span></Link>}
+        {plug && <Link className="btn" to="/agents/new"><Icon name="plug" /><span>Plug in an agent</span></Link>}
       </div>
     </div>
   );

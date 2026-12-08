@@ -24,7 +24,7 @@ export function Login() {
     <main className="login">
       <form className="card" onSubmit={submit}>
         <h1 style={{ margin: 0 }}>Log in to Ken</h1>
-        <label htmlFor="token" className="muted">
+        <label htmlFor="token" className="dim">
           The owner's token (<code>http.token</code> in config.yaml)
         </label>
         <input
@@ -36,8 +36,8 @@ export function Login() {
           onChange={(e) => setToken(e.target.value)}
           required
         />
-        {error && <p role="alert" style={{ color: "var(--alarm)", margin: 0 }}>{error}</p>}
-        <button className="button" type="submit" disabled={busy || !token.trim()}>
+        {error && <p role="alert" style={{ color: "var(--red)", margin: 0 }}>{error}</p>}
+        <button className="btn pri" type="submit" disabled={busy || !token.trim()}>
           Log in
         </button>
       </form>

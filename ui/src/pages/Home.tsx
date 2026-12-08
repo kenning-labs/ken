@@ -10,7 +10,7 @@ import { NeedsYou } from "../home/NeedsYou";
 import { Timeline } from "../home/Timeline";
 import "../home/home.css";
 import { Boundary, toast } from "../parts";
-import { DAY, dayKey, hm, isoLocal, lastVisit, longDate, markSeen, shortDate } from "../time";
+import { DAY, dayKey, hm, isoLocal, lastVisit, markSeen, shortDate } from "../time";
 
 const omit = <T,>(o: Record<string, T>, k: string) => Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
 
@@ -126,7 +126,6 @@ export function Home() {
   return (
     <div className="home">
       <div className="hh">
-        <p className="dt">{longDate(now)}</p>
         <h1>
           <span>{cards.isPending ? "Ken" : n ? `${n} ${n === 1 ? "needs" : "need"} you` : "All clear"}</span>
           <span className="sep"> · </span>

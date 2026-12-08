@@ -234,7 +234,10 @@ describe("Plug in an agent", () => {
     const copies = () => screen.getAllByRole("button", { name: "Copy", hidden: true });
     expect(copies().every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
     const make = screen.getByRole("button", { name: "Make the token" }) as HTMLButtonElement;
-    expect(make.disabled).toBe(true);                                         // no name yet
+    fireEvent.click(make);                                                    // no name yet: it says so, and makes nothing
+    expect(screen.getByRole("alert").textContent).toBe("Give it a name first. Ken shows it on every change it makes.");
+    expect(document.activeElement).toBe(screen.getByLabelText("Name"));
+    expect(mtok.add).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Writer Bot" } });
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("writer-bot");
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "writer" } });
@@ -285,7 +288,7 @@ describe("Plug in an agent", () => {
 
   it("starts a bot that reads the web Write-only, and warns when you give it Read", async () => {
     show("/agents/new");
-    const warned = () => !screen.getByText(/^Grok reads the web\./).closest(".off");
+    const warned = () => { const w = screen.queryByText(/^Grok reads the web\./); return !!w && !w.closest(".off"); };
     for (const grok of ["Grok Bot", "Grok Build"]) {
       fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
       fireEvent.click(screen.getByRole("button", { name: grok }));
@@ -295,7 +298,7 @@ describe("Plug in an agent", () => {
       expect(screen.getByRole("button", { name: "Read + propose" })).toHaveProperty("ariaPressed", "true");
       expect(warned()).toBe(true);
     }
-    expect(document.querySelector(".snips > :not(.off) pre")!.textContent).toContain("grok mcp add --transport http ken");
+    expect(document.querySelector(".snip pre")!.textContent).toContain("grok mcp add --transport http ken");
     fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
     expect(warned()).toBe(false);                                              // only for Grok
   });
@@ -307,11 +310,9 @@ describe("Plug in an agent", () => {
     expect(screen.getByText(/^Grok reads the web\./).classList.contains("off")).toBe(false);
   });
 
-  it("keeps every platform's setup in one cell, so a switch never changes the height", () => {
+  it("shows the setup of the platform you pick", () => {
     show("/agents/new");
-    const cell = document.querySelector(".snips")!;
-    expect(cell.children).toHaveLength(7);
-    const shown = () => [...cell.children].filter((c) => !c.classList.contains("off"));
+    const shown = () => document.querySelectorAll(".snip pre");
     expect(shown()).toHaveLength(1);
     expect(shown()[0]!.textContent).toContain("claude mcp add");
     fireEvent.click(screen.getByRole("button", { name: "Codex" }));
@@ -321,7 +322,7 @@ describe("Plug in an agent", () => {
   });
 
   it("puts the host's MCP address in the setup, else this page's origin + /mcp", () => {
-    const setup = () => document.querySelector(".snips > :not(.off) pre")!.textContent;
+    const setup = () => document.querySelector(".snip pre")!.textContent;
     show("/agents/new");
     expect(setup()).toContain(`  ${location.origin}/mcp \\\n`);
     cleanup();
@@ -338,7 +339,8 @@ describe("Plug in an agent", () => {
 
   it("takes the name of a revoked agent as a new name, and the agent is live again", async () => {
     const old = { id: "old11111", revoked: true, last_used_at: null };
-    mtok.list.mockResolvedValueOnce([agent("notes", { revoked: true, revoked_at: NOW - 60_000, tokens: [old] })])
+    const gone = [agent("notes", { revoked: true, revoked_at: NOW - 60_000, tokens: [old] })];
+    mtok.list.mockResolvedValueOnce(gone).mockResolvedValueOnce(gone)      // Agents, then Plug in reads it again
       .mockResolvedValue([agent("notes", { tokens: [old, { id: "ab12cd34", revoked: false, last_used_at: null }] })]);
     mtok.add.mockResolvedValue({ name: "notes", id: "ab12cd34", token: TOKEN });
     show("/agents");
@@ -360,6 +362,52 @@ describe("Plug in an agent", () => {
   it("takes the name from the address: Plug it in again, from a revoked agent's page", () => {
     show("/agents/new?name=notes");
     expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("notes");
+  });
+
+  it("checks the name before it makes a token: a live agent has it", async () => {
+    mtok.list.mockResolvedValue([agent("writer")]);
+    show("/agents/new");
+    await waitFor(() => expect(mtok.list).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "writer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Make the token" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("writer is already plugged in. Pick another name.");
+    expect(mtok.add).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "writer-2" } });   // the line goes as you fix it
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("on a host, Claude and ChatGPT sign in at the shared address: no name, no rights, no token", () => {
+    const shown = () => document.querySelector(".snip")!;
+    show("/agents/new");
+    expect(screen.queryByRole("button", { name: "Claude" })).toBeNull();    // a self-hosted engine has no sign-in
+    cleanup();
+    const meta = Object.assign(document.createElement("meta"), { name: "ken-mcp-url", content: "https://api.kenninglabs.com/u/u-abc123/mcp" });
+    document.head.append(meta);
+    try {
+      show("/agents/new");
+      fireEvent.click(screen.getByRole("button", { name: "ChatGPT" }));
+      expect(shown().querySelector("pre")!.textContent).toBe("https://api.kenninglabs.com/mcp");
+      expect(within(shown() as HTMLElement).getByText(/^In ChatGPT: Settings, Apps, Create\./)).toBeTruthy();
+      expect((within(shown() as HTMLElement).getByRole("button", { name: "Copy" }) as HTMLButtonElement).disabled).toBe(false);
+      expect((screen.getByLabelText("Name") as HTMLInputElement).disabled).toBe(true);
+      expect(screen.queryByRole("button", { name: "Make the token" })).toBeNull();          // hidden: no token
+      expect(screen.getByText("No token: ChatGPT signs in with your Ken account.")).toBeTruthy();
+      expect(screen.getByText("Ken does not see this sign-in here")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));                // back to a token
+      expect(shown().querySelector("pre")!.textContent).toContain("https://api.kenninglabs.com/u/u-abc123/mcp");
+    } finally {
+      meta.remove();
+    }
+  });
+
+  it("shows the rights kind by kind in place, and says Kind by kind when no preset fits", () => {
+    show("/agents/new");
+    fireEvent.click(screen.getByRole("button", { name: "Kind by kind" }));
+    fireEvent.click(screen.getByRole("button", { name: "Propose people" }));
+    expect(screen.getByText(/^Kind by kind: reads all · proposes 7 kinds\./)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Read + propose" })).toHaveProperty("ariaPressed", "false");
+    fireEvent.click(screen.getByRole("button", { name: "Hide the kinds" }));
+    expect(screen.queryByRole("button", { name: "Propose people" })).toBeNull();
   });
 
   it("says why when the engine refuses the name", async () => {

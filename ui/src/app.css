@@ -228,6 +228,23 @@ a.chip:hover { text-decoration: underline; }
   font: 400 13px/1.5 "Silkscreen", ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase;
 }
 
+/* a commitment: the same row on Home (Due this week) and in the Ledger. A tick, the text, one line of meta */
+.todo { list-style: none; margin: 0; padding: 0; }
+.du { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; }
+.du + .du { border-top: 1px solid var(--hair); }
+.du .x { flex: 1; min-width: 0; }
+.du .tx { display: block; font-weight: 500; overflow-wrap: anywhere; }
+.du .m { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 13px; line-height: 16px; color: var(--soft); }
+.du .m .late { color: var(--red); }
+.du.done .tx { color: var(--dim); text-decoration: line-through; }
+.chk {
+  position: relative; flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-top: 0; padding: 0;
+  border: 0; border-radius: 50%; background: none; box-shadow: inset 0 0 0 1.5px var(--dim); cursor: pointer;
+}
+.chk::before { content: ""; position: absolute; inset: -11px; }   /* a 44 px hit area */
+.chk[aria-checked="true"] { background: color-mix(in srgb, var(--ok) 16%, transparent); box-shadow: inset 0 0 0 1.5px var(--ok); cursor: default; }
+.chk[aria-checked="true"]::after { content: ""; width: 8px; height: 4px; border: solid var(--ok); border-width: 0 0 2px 2px; transform: rotate(-45deg) translate(1px, -1px); }
+
 /* one cell that holds several states: as tall as the tallest, only one shows */
 .stk { display: grid; }
 .stk > * { grid-area: 1 / 1; min-width: 0; }
@@ -541,6 +558,15 @@ a.chip:hover { text-decoration: underline; }
   .seg > * { min-height: 28px; padding: 0 10px; font-size: 13px; }
   .sw { --t: 28px; width: 32px; height: 32px; }
   .tag { padding: 1px 6px; border-radius: 5px; font-size: 12px; line-height: 16px; letter-spacing: 0.09em; }
+  .du { gap: 10px; padding: 6px 0; }
+  .du .tx { font-size: 14px; line-height: 18px; }
+  .du .m { margin-top: 2px; font-size: 12px; }
+  .chk { width: 16px; height: 16px; margin: 1px 6px 0 6px; }
+  .chk::before { inset: -6px; }
+  .chk[aria-checked="true"]::after { width: 6px; height: 3px; }
+  /* a wide page (Home, a Ledger kind): its sections draw their own 16 px inset, so hairlines run wide */
+  .page.wide { padding-inline: 10px; }
+  .page.wide > .head, .page.wide > .bar { padding-inline: 16px; }
 }
 @media (pointer: coarse) {
   a.chip, button.chip { min-height: 44px; }

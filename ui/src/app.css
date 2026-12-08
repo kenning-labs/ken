@@ -280,28 +280,36 @@ a.chip:hover { text-decoration: underline; }
   color: var(--soft); font-size: var(--t13); line-height: calc(18px * var(--k));
 }
 
-/* the peek: a closer look over the page, from the right (a bottom sheet on a phone) */
+/* the peek: a closer look, on the ground, at the right. From 1280 px with a mouse it pushes the page aside (the
+   rule near the end); below 900 px it is a sheet over a dim layer. Its head: the kind and ×; the title opens
+   its body; links at its foot */
 .scrim { position: fixed; inset: 0; z-index: 40; background: var(--scrim); }
 .peek {
   position: fixed; z-index: 41; top: 0; right: 0; bottom: 0; width: min(420px, 100vw);
-  display: flex; flex-direction: column; overflow: hidden; outline: none;
-  background: var(--well); color: var(--ink); border-left: 1px solid var(--hair); box-shadow: var(--shadow);
-  animation: pkin 0.18s ease-out;
+  display: flex; flex-direction: column; overflow: hidden; outline: none; background: var(--ground); color: var(--ink);
+  box-shadow: -1px 0 0 var(--hair), -28px 0 56px -28px light-dark(rgb(31 31 28 / 0.25), rgb(0 0 0 / 0.65));
+  animation: pkin 0.2s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 @keyframes pkin { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
-.pkh { flex: none; display: flex; align-items: flex-start; gap: 8px; padding: 12px 8px 12px 20px; border-bottom: 1px solid var(--hair); }
-.pkh .x { flex: 1; min-width: 0; padding-top: 6px; }
-.pkh small { display: block; font-size: 12px; line-height: 16px; color: var(--soft); }
-.pkh h2 { margin: 2px 0 0; font: 600 16px/22px var(--font); overflow-wrap: anywhere; }
+.pkh {
+  flex: none; display: flex; align-items: center; gap: 4px; min-height: 52px; padding: 4px 4px 4px 16px;
+  border-bottom: 1px solid var(--hair); color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k));
+}
+.pkh .x { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pkb {
-  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px 32px;
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 16px 24px;
   display: flex; flex-direction: column; gap: 16px;
 }
-.pkb h3 { margin: 0; font: 600 12px/16px var(--font); color: var(--soft); }
-.pkb .note { margin: 0; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.pkb > h2 {
+  margin: 0 0 -10px; color: var(--ink); font: 600 var(--t16)/calc(22px * var(--k)) var(--font); letter-spacing: -0.01em;
+  overflow-wrap: anywhere; outline: none;
+}
+.pkb > h2:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
+.pkb h3 { margin: 0; font: 500 var(--t12)/calc(16px * var(--k)) var(--font); color: var(--soft); }
+.pkb .note { margin: 0; font-size: var(--t14); line-height: calc(20px * var(--k)); overflow-wrap: anywhere; }
 .pkft {
-  flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
-  padding: 12px 20px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--hair);
+  flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--hair); font-size: var(--t13);
 }
 .pkft .btn { min-width: 72px; }
 .pkf { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin: 0; }
@@ -548,14 +556,14 @@ a.chip:hover { text-decoration: underline; }
   /* with the peek open, a toast goes to the top left, over the scrim, off the peek's buttons */
   body:has(.peek) .toasts { top: 16px; bottom: auto; align-items: flex-start; }
 }
-@media (max-width: 600px) {
+@media (max-width: 899px) {
   .peek {
-    top: auto; left: 0; width: 100%; height: 85dvh; border-left: 0; border-top: 1px solid var(--hair);
-    border-radius: 14px 14px 0 0; animation-name: pkup;
+    top: auto; left: 0; width: auto; max-height: 86dvh; border-radius: 16px 16px 0 0; animation-name: pkup;
+    box-shadow: 0 -1px 0 var(--hair), 0 -24px 48px -24px light-dark(rgb(31 31 28 / 0.25), rgb(0 0 0 / 0.6));
   }
-  .pkh { padding-left: 16px; }
-  .pkb { padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px)); }
-  .pkft { padding-inline: 16px; }
+  .pkh { position: relative; min-height: 44px; padding-top: 14px; border-bottom: 0; touch-action: none; }
+  .pkh::before { content: ""; position: absolute; top: 6px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--edge); }
+  .pkb { padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
 }
 @keyframes pkup { from { transform: translateY(32px); opacity: 0; } to { transform: none; opacity: 1; } }
 /* a desktop with a mouse or a trackpad: one denser scale. A touch screen keeps the 44 px targets above. */
@@ -594,6 +602,11 @@ a.chip:hover { text-decoration: underline; }
 }
 @media (pointer: coarse) {
   a.chip, button.chip { min-height: 44px; }
+}
+/* a wide desktop with a mouse: the open peek pushes the page aside, so nothing hides behind it */
+@media (min-width: 1280px) and (pointer: fine) {
+  .app { transition: padding-right 0.2s cubic-bezier(0.2, 0.7, 0.2, 1); }
+  body:has(.peek) .app { padding-right: 420px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }

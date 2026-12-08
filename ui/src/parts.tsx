@@ -1,6 +1,6 @@
 // Shared parts for every screen: icons, faces, the peek panel, toasts and the states of a block.
 import * as Dialog from "@radix-ui/react-dialog";
-import { Component, type CSSProperties, type ReactNode, createContext, useContext, useRef, useSyncExternalStore } from "react";
+import { Component, type CSSProperties, type PointerEvent, type ReactNode, createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import { type Mood, faceUri, hash, useFacesReady } from "./faces";
 
 // ── icons: 16 px, one stroke ──
@@ -136,9 +136,22 @@ export function KenCharacter({ size = 64 }: { size?: number }) {
   );
 }
 
-// ── the peek: one panel for a closer look, over the page. From the right on a desktop, a bottom sheet
-// on a phone. The page under it never moves. Esc, the close button or a click outside closes it, and
-// focus goes back to what opened it (or to `fallback` when that is gone). ──
+// ── the peek: one panel for a closer look. A desktop: a panel at the right, and from 1280 px with a mouse it
+// pushes the page aside, so nothing hides behind it; the page stays live, and only Esc or × closes it. A phone
+// (below 900 px): a sheet over a dim layer; a tap on the layer, a swipe down on its top, Esc or × closes it.
+// Focus goes to the title when it opens or its title changes, and back to what opened it when it closes (or to
+// `returnTo`, then `fallback` when that is gone). ──
+const PHONE = "(max-width: 899px)";
+const phoneNow = () => typeof matchMedia === "function" && matchMedia(PHONE).matches;
+function usePhone() {
+  return useSyncExternalStore((f) => {
+    if (typeof matchMedia !== "function") return () => {};
+    const q = matchMedia(PHONE);
+    q.addEventListener("change", f);
+    return () => q.removeEventListener("change", f);
+  }, phoneNow);
+}
+
 export function Peek(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -147,32 +160,66 @@ export function Peek(props: {
   children: ReactNode;
   footer?: ReactNode;
   fallback?: () => HTMLElement | null;
+  returnTo?: () => HTMLElement | null;
 }) {
   const opener = useRef<HTMLElement | null>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const y0 = useRef<number | null>(null);
+  const phone = usePhone();
+  const { open, title: name } = props;
+  useEffect(() => {   // a new entry in the same panel: its title takes the focus, as on open
+    if (open) title.current?.focus({ preventScroll: true });
+  }, [open, name]);
+  // the sheet: drag its top down to close it
+  const drag = {
+    onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
+      if (!phoneNow() || (e.target as HTMLElement).closest("button")) return;
+      y0.current = e.clientY;
+      e.currentTarget.setPointerCapture(e.pointerId);
+    },
+    onPointerMove: (e: PointerEvent<HTMLDivElement>) => {
+      if (y0.current !== null && panel.current) panel.current.style.transform = `translateY(${Math.max(0, e.clientY - y0.current)}px)`;
+    },
+    onPointerUp: (e: PointerEvent<HTMLDivElement>) => {
+      if (y0.current === null) return;
+      const dy = e.clientY - y0.current;
+      y0.current = null;
+      if (panel.current) panel.current.style.transform = "";
+      if (dy > 80) props.onOpenChange(false);
+    },
+  };
   return (
-    <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
+    <Dialog.Root open={open} onOpenChange={props.onOpenChange} modal={phone}>
       <Dialog.Portal>
         <Dialog.Overlay className="scrim" />
         <Dialog.Content
+          ref={panel}
           className="peek"
           aria-describedby={undefined}
-          onOpenAutoFocus={() => (opener.current = document.activeElement as HTMLElement | null)}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            opener.current = document.activeElement as HTMLElement | null;
+            title.current?.focus({ preventScroll: true });
+          }}
           onCloseAutoFocus={(e) => {
             e.preventDefault();
-            const el = opener.current?.isConnected ? opener.current : props.fallback?.();
+            const back = props.returnTo?.() ?? opener.current;
+            const el = back?.isConnected ? back : props.fallback?.();
             el?.focus({ preventScroll: true });
           }}
+          onInteractOutside={(e) => !phone && e.preventDefault()}   // the page beside it stays live
         >
-          <div className="pkh">
-            <div className="x">
-              <small>{props.kicker}</small>
-              <Dialog.Title>{props.title}</Dialog.Title>
-            </div>
+          <div className="pkh" {...drag}>
+            <div className="x">{props.kicker}</div>
             <Dialog.Close className="ib" aria-label="Close">
               <Icon name="x" />
             </Dialog.Close>
           </div>
-          <div className="pkb">{props.children}</div>
+          <div className="pkb">
+            <Dialog.Title ref={title} tabIndex={-1}>{props.title}</Dialog.Title>
+            {props.children}
+          </div>
           {props.footer && <div className="pkft">{props.footer}</div>}
         </Dialog.Content>
       </Dialog.Portal>

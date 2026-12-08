@@ -19,7 +19,7 @@
 .trk { position: relative; height: calc(var(--rows) * var(--lh)); border-top: 1px solid var(--line); }
 .tc {
   display: inline-flex; align-items: center; gap: 6px; max-width: 248px; height: var(--ch); margin: 0; padding: 0 8px;
-  border: 0; border-radius: var(--r-pill); background: none; color: var(--soft); font: 400 14px/1 var(--font);
+  border: 0; border-radius: var(--r-pill); background: none; color: var(--soft); font: 400 var(--t12)/1 var(--font);
   white-space: nowrap; cursor: pointer;
 }
 .trk > .tc { position: absolute; top: calc(var(--i) * var(--lh) + (var(--lh) - var(--ch)) / 2); z-index: 1; }
@@ -29,34 +29,34 @@
 .tc.wait, .vr.wait .tc { color: var(--ink); }
 .tc.wait::before, .vr.wait .tc::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--sky); }
 .tc.no > span:first-child, .vr.no .tc > span { text-decoration: line-through; text-decoration-color: var(--dim); }
-.ynone { position: absolute; top: calc((var(--lh) - 16px) / 2); font-size: 12px; line-height: 16px; color: var(--soft); white-space: nowrap; }
+.ynone { position: absolute; top: calc((var(--lh) - 16px) / 2); font-size: var(--t12); line-height: 16px; color: var(--soft); white-space: nowrap; }
 .tl > .now { position: absolute; top: 0; bottom: 24px; width: 1px; background: var(--edge); pointer-events: none; }
 .hours { position: relative; height: 24px; }
-.hours .nowt { position: absolute; top: 6px; transform: translateX(-50%); font-size: 12px; line-height: 16px; color: var(--soft); }
+.hours .nowt { position: absolute; top: 6px; transform: translateX(-50%); font-size: var(--t12); line-height: 16px; color: var(--soft); }
 /* the list form: time, face, name */
 .vl { list-style: none; margin: 0; padding: 0; }
 .vr {
   display: grid; grid-template-columns: 48px 34px minmax(0, 1fr); align-items: center; width: 100%; min-height: 46px;
   padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer;
 }
-.vr time { font-size: 13px; line-height: 16px; color: var(--soft); font-variant-numeric: tabular-nums; }
-.vr time small { display: block; font-size: 12px; }
+.vr time { font-size: var(--t12); line-height: calc(16px * var(--k)); color: var(--soft); font-variant-numeric: tabular-nums; }
+.vr time small { display: block; font-size: var(--t11); }
 .vr .tc { justify-self: start; max-width: 100%; }
 /* who read Ken: one quiet line */
-.reads { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 12px 0 0; font-size: 13px; line-height: 18px; color: var(--soft); }
+.reads { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 12px 0 0; font-size: var(--t12); line-height: calc(16px * var(--k)); color: var(--soft); }
 .reads b { font-weight: 500; color: var(--ink); }
 .rdi { display: inline-flex; align-items: center; gap: 6px; }
 /* a closer look at an item, over the page (Radix Popover) */
 .pop {
   position: relative; z-index: 30; display: flex; flex-direction: column; gap: 12px; width: max-content; max-width: min(330px, calc(100vw - 32px));
   padding: 12px 14px; border-radius: 12px; background: var(--well); box-shadow: inset 0 0 0 1px var(--edge), var(--shadow);
-  font-size: 13px; line-height: 1.4; color: var(--soft); outline: none; animation: popin 0.14s ease-out;
+  font-size: var(--t12); line-height: 1.4; color: var(--soft); outline: none; animation: popin 0.14s ease-out;
 }
 .pop p { margin: 0; }
 .pop .pt { display: flex; align-items: center; gap: 8px; padding-right: 28px; }
 .pop .pt b { font-weight: 500; color: var(--ink); }
 .pop .pt time { margin-left: auto; padding-left: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.pop .po { margin-top: 8px; font-size: 14px; font-weight: 500; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; }
+.pop .po { margin-top: 8px; font-size: var(--t13); font-weight: 500; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; }
 .pop .ps { margin-top: 4px; }
 .pop .pa { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
 .pop .cx {
@@ -78,7 +78,7 @@
 .rcpt { display: flex; align-items: flex-start; gap: 12px 16px; outline: none; }
 .rcpt.over { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--well); }
 .rcpt.clear { flex-direction: column; align-items: center; justify-content: center; gap: 0; padding-block: 16px; text-align: center; }
-.rcpt.clear b { margin-top: 10px; font: 600 22px/1.18 var(--font); letter-spacing: -0.02em; }
+.rcpt.clear b { margin-top: 10px; font: 600 var(--t18)/calc(24px * var(--k)) var(--font); letter-spacing: -0.01em; }
 .rcpt.clear p { max-width: 420px; margin: 6px 0 0; color: var(--soft); }
 .rcpt.clear .hints { margin-top: 16px; }
 /* under the card: what you answered, the keys, Skip */
@@ -95,22 +95,22 @@
   display: flex; flex-direction: column; align-items: center; gap: 5px; min-height: 44px; padding: 0; border: 0;
   background: none; color: var(--ink); cursor: pointer;
 }
-.dc small { font-size: 13px; color: var(--soft); }
-.dc b { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.dc small { font-size: var(--t12); color: var(--soft); }
+.dc b { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font-size: var(--t13); font-weight: 500; font-variant-numeric: tabular-nums; }
 .dc.td b { font-weight: 600; }
 .dc[aria-pressed="true"] b { box-shadow: inset 0 0 0 1.5px var(--ink); }
 .dc i { display: flex; gap: 3px; height: 5px; }
 .dc u { width: 5px; height: 5px; border-radius: 50%; background: var(--dim); }
 .dc u.k { background: var(--edge); }
-.dayh, .lh { margin: 0; font-size: 14px; font-weight: 400; line-height: 1.4; color: var(--soft); }
+.dayh, .lh { margin: 0; font-size: var(--t13); font-weight: 400; line-height: 1.4; color: var(--soft); }
 .dayh span { margin-left: 4px; }
-.lh { padding-top: 12px; font-size: 13px; }
+.lh { padding-top: 12px; font-size: var(--t12); }
 .todo { list-style: none; margin: 0; padding: 0; }
 .du { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; }
 .du + .du { border-top: 1px solid var(--hair); }
 .du .x { flex: 1; min-width: 0; }
-.du .tx { display: block; font-weight: 500; overflow-wrap: anywhere; }
-.du .m { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 13px; line-height: 16px; color: var(--soft); }
+.du .tx { display: block; font-size: var(--t14); line-height: calc(18px * var(--k)); font-weight: 500; overflow-wrap: anywhere; }
+.du .m { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: var(--t12); line-height: calc(16px * var(--k)); color: var(--soft); }
 .du .m .late { color: var(--red); }
 .du.done .tx { color: var(--dim); text-decoration: line-through; }
 .chk {
@@ -120,7 +120,7 @@
 .chk::before { content: ""; position: absolute; inset: -11px; }   /* a 44 px hit area */
 .chk[aria-checked="true"] { background: color-mix(in srgb, var(--ok) 16%, transparent); box-shadow: inset 0 0 0 1.5px var(--ok); cursor: default; }
 .chk[aria-checked="true"]::after { content: ""; width: 8px; height: 4px; border: solid var(--ok); border-width: 0 0 2px 2px; transform: rotate(-45deg) translate(1px, -1px); }
-.due .emp0 { margin: 0; font-size: 14px; color: var(--soft); }
+.due .emp0 { margin: 0; font-size: var(--t13); color: var(--soft); }
 .due .all { align-self: flex-start; margin-top: auto; }
 
 /* a desktop with a mouse: the denser scale. Home sections draw their own 16 px inset, so hairlines run wide */
@@ -129,32 +129,21 @@
   .page.wide > .head, .page.wide > .bar { padding-inline: 16px; }
   .home section { padding: 14px 16px 16px; }
   .tl { --lh: 28px; --ch: 22px; }
-  .lnl { font-size: 13px; }
-  .tc { font-size: 12px; }
   .vr { grid-template-columns: 44px 28px minmax(0, 1fr); min-height: 32px; }
-  .vr time { font-size: 12px; }
-  .reads { font-size: 12px; line-height: 16px; }
-  .pop { border-radius: var(--r-md); font-size: 12px; }
-  .pop .po { font-size: 13px; }
-  .pop .btn { min-height: 26px; font-size: 12px; }
+  .pop { border-radius: var(--r-md); }
+  .pop .btn { min-height: 26px; font-size: var(--t12); }
   .pop .cx { width: 28px; height: 28px; }
   .nslot { padding: 14px 16px; }
-  .rcpt.clear b { font-size: 18px; line-height: 24px; }
   .needs .ft { min-height: 28px; }
-  .needs .ft .keys { display: block; visibility: hidden; font-size: 12px; color: var(--soft); }
+  .needs .ft .keys { display: block; visibility: hidden; font-size: var(--t12); color: var(--soft); }
   .needs:hover .ft .keys, .needs:focus-within .ft .keys { visibility: visible; }
   .dc { min-height: 0; gap: 3px; }
-  .dc small { font-size: 12px; }
-  .dc b { width: 26px; height: 26px; font-size: 13px; }
-  .dayh { font-size: 13px; }
-  .lh { font-size: 12px; }
+  .dc b { width: 26px; height: 26px; }
   .du { gap: 10px; padding: 6px 0; }
-  .du .tx { font-size: 14px; line-height: 18px; }
-  .du .m { margin-top: 2px; font-size: 12px; }
+  .du .m { margin-top: 2px; }
   .chk { width: 16px; height: 16px; margin: 1px 6px 0 6px; }
   .chk::before { inset: -6px; }
   .chk[aria-checked="true"]::after { width: 6px; height: 3px; }
-  .due .emp0 { font-size: 13px; }
 }
 /* a phone: Needs you first, then the timeline as a list, then Due */
 @media (max-width: 899px) {

@@ -1,4 +1,4 @@
-/* Ask, in the look of Home (the Ask prototype v2): a 760 px column at the page's left, the thread, then the box
+/* Ask, in the look of Home (the Ask prototype v2): a 760 px column in the middle of the page, the thread, then the box
    docked at the window's foot. An answer is text on the ground with hairlines, no box in a box. One surface, the
    card, only for what waits for you: a choice, the pinned card. Blue only for what waits; ink buttons; the faces
    carry the brand. Type from the tokens: --t12 meta, --t13 secondary, --t14 text and names (a phone reads
@@ -6,7 +6,7 @@
 
 /* the column, tall enough to dock the box at the window's foot */
 .page:has(> .askp) { display: flex; flex-direction: column; padding-bottom: 0; }
-.askp { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.askp { flex: 1; display: flex; flex-direction: column; width: 100%; min-width: 0; margin-inline: auto; }
 /* the top line: on an empty Ask, what Ken answers from; the list of chats at its right */
 .atop { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .atop .intro { flex: 1; margin: 0; font-size: var(--t14); line-height: calc(20px * var(--k)); color: var(--soft); }
@@ -246,9 +246,10 @@ button.pk:hover { text-decoration-color: currentColor; }
 }
 
 /* the card thread: Home's card, pinned and compact (the tag beside the question, the hint beside the answers).
-   One line once the thread scrolls, and always on a phone; a tap on the line opens the whole card over the
-   thread. The line keeps its place, so nothing below moves */
-.cthw { position: sticky; top: 0; z-index: 6; padding: 2px 0 10px; background: var(--ground); }
+   On a desktop it scrolls with the thread; once it is out of view, and always on a phone, it is one line pinned on
+   top. A tap on the line opens the whole card over the thread. Nothing below moves: on a phone the line keeps its
+   place; on a desktop it lies over the thread (.ov) and the card's place keeps its height */
+.cthw { padding: 2px 0 10px; background: var(--ground); }
 .cth.card { max-width: none; padding: 10px 14px; border-radius: var(--r-lg); }   /* Home's card sits in a slot; this one spans the column */
 .cth .ph1 {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; width: 100%; min-width: 0; padding: 0; border: 0; background: none;
@@ -277,7 +278,8 @@ button.ph1 { cursor: pointer; }
 }
 .okd .si { width: 12px; height: 12px; stroke-width: 2; }
 .prow .bk { margin-left: -6px; }
-.cthw.small { height: 56px; }
+.cthw.small { position: sticky; top: 0; z-index: 6; height: 56px; }
+.cthw.ov { margin-bottom: -56px; }
 .cthw.small .cth { position: absolute; left: 0; right: 0; top: 2px; }
 .cthw.small .cth:has(> button.ph1:only-child) { padding: 0; }   /* the whole line is the button */
 .cthw.small:not(.open) .ph1 { flex-wrap: nowrap; min-height: 44px; padding: 0 14px; }
@@ -318,6 +320,7 @@ button.ph1 { cursor: pointer; }
   .sendb { width: 28px; height: 28px; }
   .sendb .si { width: 14px; height: 14px; }
   .cthw.small { height: 48px; }
+  .cthw.ov { margin-bottom: -48px; }
   .cthw.small:not(.open) .ph1 { min-height: 36px; }
 }
 /* a phone: the box sits above the tab bar; the pinned card sits under the top bar */

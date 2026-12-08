@@ -499,15 +499,18 @@ describe("each message type", () => {
     return (await screen.findByText(over.lead ?? "Here it is.")).closest(".mkn") as HTMLElement;
   };
 
-  it("entry: the object, its links as underlined names that open the peek", async () => {
-    A.whoIs.mockResolvedValue({ known: true, name: "Mira", kind: "person", note: "Mira runs the print shop.", links: [], history: [] });
+  it("entry: the object, its links as underlined names that open the Ledger's peek", async () => {
+    const mira = { known: true, name: "Mira", kind: "person", note: "Mira runs the print shop.", links: [], history: [] };
+    CT.mockImplementation(async (name: string) => (name === "who_is" ? mira : name === "world" ? { people: [{ name: "Mira" }] }
+      : name === "reads" ? { since: "2026-11-03T00:00", agents: [] } : {}) as never);
     const m = await show({ lead: "Atlas is a launch.", type: "entry", data: FX.entry });
     expect(within(m).getByText("atlas", { selector: ".en" })).toBeTruthy();
     expect(within(m).getByText("The Atlas launch.")).toBeTruthy();
     fireEvent.click(within(m).getByRole("button", { name: "Mira" }));
-    expect(A.whoIs).toHaveBeenCalledWith("Mira");
+    expect(CT).toHaveBeenCalledWith("who_is", expect.objectContaining({ name: "Mira" }));
     const peek = await screen.findByRole("dialog");
     expect(await within(peek).findByText("Mira runs the print shop.")).toBeTruthy();
+    expect(within(peek).getByRole("link", { name: "Open the full page" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Mira" })).toBeNull();   // nothing navigates away from Ask
   });
 

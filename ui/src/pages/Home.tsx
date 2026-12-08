@@ -7,6 +7,7 @@ import { type Card, type Commitment, api } from "../api";
 import { DueRail } from "../home/DueRail";
 import { buildLanes, cardLabel, type Session } from "../home/model";
 import { NeedsYou } from "../home/NeedsYou";
+import { EntryPeek } from "../ledger/Entry";
 import { Timeline } from "../home/Timeline";
 import "../home/home.css";
 import { Boundary, toast } from "../parts";
@@ -166,6 +167,7 @@ export function Home() {
   });
 
   return (
+    <EntryPeek>
     <div className="home">
       <h1 className="sr-only">Home</h1>
       <Boundary>
@@ -184,5 +186,6 @@ export function Home() {
         </Boundary>
       </div>
     </div>
+    </EntryPeek>
   );
 }

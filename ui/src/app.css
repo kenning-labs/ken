@@ -192,7 +192,7 @@ h2 { margin: 24px 0 8px; font: 500 var(--t13)/calc(18px * var(--k)) var(--font);
 .btn.pri:hover { background: color-mix(in srgb, var(--ink) 86%, var(--ground)); }
 .btn.danger { background: light-dark(#B9472F, #C8372B); color: #fff; box-shadow: none; }   /* only the confirm of a step that cannot be undone */
 .btn.danger:hover { background: light-dark(#A33D27, #B3301F); }
-.btn:disabled { opacity: 0.5; cursor: default; }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 .btn .si { width: 14px; height: 14px; }
 /* a link that acts: quiet text, ink on hover */
 .lnk {

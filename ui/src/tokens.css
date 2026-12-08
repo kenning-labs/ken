@@ -34,5 +34,13 @@
   --r-pill: 999px;
 }
 
+/* the type scale: a phone and a touch screen read larger (labels 13, body 15, names 16, the focal heading 22); a
+   desktop with a mouse keeps 12, 13, 14, 18. A rule writes var(--t13) for "13 px on a desktop", and grows its line
+   height with --k: line-height: calc(18px * var(--k)). */
+:root { --t11: 12px; --t12: 13px; --t13: 15px; --t14: 16px; --t15: 17px; --t16: 18px; --t18: 22px; --k: 1.15; }
+@media (min-width: 900px) and (pointer: fine) {
+  :root { --t11: 11px; --t12: 12px; --t13: 13px; --t14: 14px; --t15: 15px; --t16: 16px; --t18: 18px; --k: 1; }
+}
+
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }

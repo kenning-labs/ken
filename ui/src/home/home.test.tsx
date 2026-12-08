@@ -228,7 +228,7 @@ describe("Since you left", () => {
     expect(mine.map((l) => l.key)).toEqual(["agent:writer", "you"]);
     expect(mine[1]!.items.map((i) => i.entry)).toEqual(["launch"]);
     renderHome();
-    expect(await screen.findByText("Nothing from you yet")).toBeTruthy();
+    expect(await screen.findByText("Nothing changed since you left.")).toBeTruthy();   // the list form: no lanes
   });
 
   it("puts an answer on its card's item, not on a chip of its own", () => {
@@ -265,7 +265,7 @@ describe("Due", () => {
     expect(mock.completeTask).toHaveBeenCalledWith("t1");
     await waitFor(() => expect(box.getAttribute("aria-checked")).toBe("true"));
     expect(box.isConnected).toBe(true);
-    // your tick lands in your row on the timeline
-    expect(await screen.findByText("marked done")).toBeTruthy();
+    // your tick lands on the timeline, as yours
+    expect(await screen.findByRole("button", { name: /^You marked done Send the draft/ })).toBeTruthy();
   });
 });

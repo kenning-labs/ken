@@ -1,6 +1,6 @@
-// Home: a facts headline, Since you left (the standout, full width), then Needs you beside the Due
-// rail. On a phone, Needs you comes first. Each fact shows in one place: the lanes show what landed and
-// what waits, Needs you is the one place that asks, the Due rail owns the week.
+// Home (v12): Since you left (full width), then Needs you beside Due this week. On a phone, Needs you comes
+// first. Each fact shows in one place: the lanes show what landed and what waits, Needs you is the one place
+// that asks, Due owns the week. The one count of what waits is the badge in the sidebar.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { type Card, type Commitment, api } from "../api";
@@ -10,7 +10,7 @@ import { NeedsYou } from "../home/NeedsYou";
 import { Timeline } from "../home/Timeline";
 import "../home/home.css";
 import { Boundary, toast } from "../parts";
-import { DAY, dayKey, hm, isoLocal, lastVisit, markSeen, shortDate } from "../time";
+import { isoLocal, lastVisit, markSeen } from "../time";
 
 const omit = <T,>(o: Record<string, T>, k: string) => Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
 
@@ -119,30 +119,19 @@ export function Home() {
   const lanes = buildLanes({
     changes: changes.data?.changes ?? [], cards: cards.data ?? [], tasks: open, session, since, now,
   });
-  const n = queue.length;
-  const c = changes.data?.changes.length ?? 0;
-  const at = dayKey(since) === dayKey(now) || now - since < DAY ? hm(since) : shortDate(since);
 
   return (
     <div className="home">
-      <div className="hh">
-        <h1>
-          <span>{cards.isPending ? "Ken" : n ? `${n} ${n === 1 ? "needs" : "need"} you` : "All clear"}</span>
-          <span className="sep"> · </span>
-          <span>
-            {changes.isPending ? `since ${at}` : `${c}${changes.data?.more ? "+" : ""} ${c === 1 ? "change" : "changes"} since ${at}`}
-          </span>
-        </h1>
-      </div>
+      <h1 className="sr-only">Home</h1>
       <Boundary>
         <Timeline lanes={lanes} since={since} now={now} loading={changes.isPending} failed={changes.isError}
-          retry={() => void changes.refetch()} onOpenCard={openCard} onTick={tick} reads={reads.data} />
+          retry={() => void changes.refetch()} onOpenCard={openCard} reads={reads.data} />
       </Boundary>
       <div className="hgrid">
         <Boundary>
           <NeedsYou cards={visit} queue={queue} answered={answered} busy={busy} loading={cards.isPending}
             failed={cards.isError} retry={() => void cards.refetch()} now={now} slot={slot} onAnswer={answer}
-            onSkip={toEnd} onFront={setFront} />
+            onSkip={toEnd} />
         </Boundary>
         <Boundary>
           <DueRail tasks={open} ticks={session.ticks} loading={tasks.isPending} failed={tasks.isError}

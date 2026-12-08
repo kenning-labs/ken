@@ -2,7 +2,7 @@
 // (pending), what is due (tasks), plus what you did on this page. Pure functions: the screens draw them.
 import type { Card, Change, Commitment } from "../api";
 import type { Actor, IconName } from "../parts";
-import { dateOnly, dayKey, dayLabel, hm, parseLocal } from "../time";
+import { hm, parseLocal } from "../time";
 
 /** What you did on this page: your answers and your ticks. Kept until the page reloads. */
 export interface Answer {
@@ -52,10 +52,10 @@ export function iconOf(kind: string): IconName {
     : ns === "projects" ? "project" : ns === "assets" ? "asset" : ns === "preferences" || ns === "facts" ? "rule" : "plus";
 }
 
-export type St = "in" | "wait" | "no" | "late" | "due";
+export type St = "in" | "wait" | "no";
 export type Zone = "before" | "axis" | "later";
 
-/** One thing on the timeline: a change, a card, or a commitment that is due. */
+/** One thing on the timeline: a change, a card, or a tick of yours. What is due lives in Due alone. */
 export interface Item {
   key: string;
   lane: string;
@@ -69,12 +69,11 @@ export interface Item {
   verb: string;
   status: string;
   card?: Card; // waits for you: opens the card
-  task?: Commitment; // due and open: Mark done
 }
 
 export interface Lane {
   key: string;
-  actor: Actor | null; // null: the Due lane
+  actor: Actor;
   items: Item[];
 }
 
@@ -135,30 +134,6 @@ export function buildLanes(a: {
     });
   }
 
-  // due: what was overdue when you came, and today's slots. A tick keeps its item, with a check.
-  for (const t of a.tasks) {
-    const done = t.id in a.session.ticks;
-    const actor = ownerOf(t);
-    if (t.lane === "overdue" && t.deadline) {
-      const d = parseLocal(t.deadline);
-      add({
-        key: `d${t.id}`, lane: "due", m: d, actor, label: t.text, entry: t.text, icon: "commitment",
-        st: done ? "in" : "late", verb: "overdue",
-        status: done ? "Marked done" : `Overdue since ${dayKey(d) === dayKey(a.now) ? hm(d) : dayLabel(d, a.now)}`,
-        task: done ? undefined : t,
-      });
-    } else if (t.lane === "today" && (t.slot || t.deadline)) {
-      const s = parseLocal(t.slot?.start ?? t.deadline!);   // when you work on it, else by when
-      const timed = !!t.slot || !dateOnly(t.deadline!);   // a date alone: due all day
-      add({
-        key: `d${t.id}`, lane: "due", m: s, actor, label: s > a.now ? hm(s) : t.text,   // later today: the time is what fits the gutter
-        entry: t.text, icon: "commitment",
-        st: done ? "in" : "due", verb: "due today",
-        status: done ? "Marked done" : timed ? `Due today, ${t.slot ? "slot" : "by"} ${hm(s)}` : "Due today",
-        task: done ? undefined : t,
-      });
-    }
-  }
   for (const t of a.tasks) {
     if (t.id in a.session.ticks) {
       add({
@@ -169,22 +144,22 @@ export function buildLanes(a: {
     }
   }
 
-  // lanes: Ken, the agents by name, unknown, You (always), Due
+  // lanes: Ken, the agents by name, unknown, You (always)
   const by = new Map<string, Item[]>();
   for (const it of items) by.set(it.lane, [...(by.get(it.lane) ?? []), it]);
   const agents = [...by.keys()].filter((k) => k.startsWith("agent:")).sort();
-  const order = ["ken", ...agents, "unknown", "you", "due"];
+  const order = ["ken", ...agents, "unknown", "you"];
   return order
     .filter((k) => k === "you" || by.has(k))
     .map((k) => {
       const its = (by.get(k) ?? []).sort((x, y) => x.m - y.m);
-      return { key: k, actor: k === "due" ? null : k === "you" ? YOU : its[0]!.actor, items: its };
+      return { key: k, actor: k === "you" ? YOU : its[0]!.actor, items: its };
     });
 }
 
 // ── the axis: from when you left to now. A gap longer than QUIET folds into a narrow band; a gutter on
 // each side holds what came before you left and what comes later today. Sizes in px. ──
-export const LBL = 96; // the lane label column
+export const LBL = 150; // the lane label column
 export const GUT = 96; // each gutter
 export const QUIET = 90 * 60_000;
 const BAND = 28;
@@ -256,10 +231,10 @@ export interface Chip {
   items: Item[];
 }
 
-const RANK: St[] = ["wait", "late", "due", "in", "no"];
-// the width never depends on the state (a check is always counted), so an answer never re-packs a lane
+const RANK: St[] = ["wait", "in", "no"];
+// the width never depends on the state (the dot of a wait is always counted), so an answer never re-packs a lane
 const width = (label: string, more: number, gut: boolean) =>
-  Math.min(gut ? GUT : 248, 62 + label.length * 6.4 + (more ? 12 + String(more).length * 7 : 0));
+  Math.min(gut ? GUT : 248, 30 + label.length * 6.2 + (more ? 12 + String(more).length * 7 : 0));
 
 export function chips(items: Item[], ax: Axis, w: number, rows = 2): Chip[] {
   const span = (c: Chip) => {

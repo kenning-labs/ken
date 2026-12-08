@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Card, type Commitment, type Principal, api, callTool, tokens } from "../api";
-import { Home } from "../pages/Home";
+import { Home, undoWindow } from "../pages/Home";
 import { Toasts } from "../parts";
 import { Shell, onQueryError } from "../Shell";
 import { isoLocal } from "../time";
@@ -49,6 +49,7 @@ const agent = (id: string): Principal => ({ id, rights: ["read"], revoked: false
 
 beforeEach(() => {
   vi.resetAllMocks();
+  undoWindow.ms = 0;   // an answer goes at once; the Undo tests set their own window
   mock.changes.mockResolvedValue({ since: isoLocal(NOW), changes: [] });
   mock.tasks.mockResolvedValue({ tasks: [], open_questions: 0 });
   mock.pending.mockResolvedValue([]);
@@ -84,7 +85,7 @@ describe("Needs you", () => {
     const slot = (await screen.findByText("Add nina?")).closest(".nslot") as HTMLElement;
     expect(slot).not.toBeNull();
     fireEvent.click(within(slot).getByRole("button", { name: "Yes, add" }));
-    expect(mock.decide).toHaveBeenCalledWith("c1", true);
+    await waitFor(() => expect(mock.decide).toHaveBeenCalledWith("c1", true, false));
     // the next card shows in the same cell; the answered one stays in it, hidden, so the height holds
     expect((await within(slot).findByText("Add omar?")).closest(".nslot")).toBe(slot);
     expect(slot.querySelector('[data-card="c1"]')!.className).toContain("off");
@@ -102,6 +103,8 @@ describe("Needs you", () => {
     await screen.findByRole("button", { name: /You answered · 1/ });
     fireEvent.click(yes(), { detail: 2 });   // the second click of the double click lands on the next card
     fireEvent.click(yes(), { detail: 1 });   // and so does one within 400 ms of it
+    await waitFor(() => expect(mock.decide).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 20));
     expect(mock.decide).toHaveBeenCalledTimes(1);
   });
 
@@ -115,6 +118,8 @@ describe("Needs you", () => {
     fireEvent.keyDown(await front(), { key: "y" });
     await screen.findByRole("button", { name: /You answered · 1/ });
     for (let i = 0; i < 5; i++) fireEvent.keyDown(await front(), { key: "y", repeat: true });
+    await waitFor(() => expect(mock.decide).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 20));
     expect(mock.decide).toHaveBeenCalledTimes(1);
   });
 
@@ -160,6 +165,31 @@ describe("Needs you", () => {
     expect(within(clear).getByText("You said yes to 1.")).toBeTruthy();
     expect(await within(clear).findByRole("link", { name: "What can you help me with?" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /You answered · 1/ })).toBeTruthy();   // the list is in the peek
+  });
+
+  it("holds an answer for the undo window, and Undo takes it back", async () => {
+    undoWindow.ms = 60_000;
+    mock.pending.mockResolvedValue([card("c1", "nina"), card("c2", "omar")]);
+    renderHome();
+    const slot = (await screen.findByText("Add nina?")).closest(".nslot") as HTMLElement;
+    fireEvent.click(within(slot).getByRole("button", { name: "Yes, add" }));
+    expect(await screen.findByText("Yes, add", { selector: ".last b" })).toBeTruthy();   // Noted: Yes, add
+    expect(slot.querySelector('[data-card="c1"]')!.className).toContain("off");
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(slot.querySelector('[data-card="c1"]')!.className).not.toContain("off"));
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(mock.decide).not.toHaveBeenCalled();
+  });
+
+  it("sends a held answer at once when the page closes", async () => {
+    undoWindow.ms = 60_000;
+    mock.pending.mockResolvedValue([card("c1", "nina")]);
+    mock.decide.mockResolvedValue({ outcome: "applied" });
+    renderHome();
+    fireEvent.click(await screen.findByRole("button", { name: "No" }));
+    expect(mock.decide).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(mock.decide).toHaveBeenCalledWith("c1", false, true);   // keepalive: the call outlives the page
   });
 
   it("puts the card back when the answer fails", async () => {
@@ -228,7 +258,7 @@ describe("Since you left", () => {
     expect(mine.map((l) => l.key)).toEqual(["agent:writer", "you"]);
     expect(mine[1]!.items.map((i) => i.entry)).toEqual(["launch"]);
     renderHome();
-    expect(await screen.findByText("Nothing from you yet")).toBeTruthy();
+    expect(await screen.findByText("Nothing changed since you left.")).toBeTruthy();   // the list form: no lanes
   });
 
   it("puts an answer on its card's item, not on a chip of its own", () => {
@@ -265,7 +295,7 @@ describe("Due", () => {
     expect(mock.completeTask).toHaveBeenCalledWith("t1");
     await waitFor(() => expect(box.getAttribute("aria-checked")).toBe("true"));
     expect(box.isConnected).toBe(true);
-    // your tick lands in your row on the timeline
-    expect(await screen.findByText("marked done")).toBeTruthy();
+    // your tick lands on the timeline, as yours
+    expect(await screen.findByRole("button", { name: /^You marked done Send the draft/ })).toBeTruthy();
   });
 });

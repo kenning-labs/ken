@@ -1,0 +1,119 @@
+/* Agents (v2 prototype, 8 Dec): the list as a hairline table, and one agent's page: its week, its rights by kind
+   with ink switches, and its actions with a confirm in place. Blue only for what waits; red only in the Revoke
+   confirm. Type: the shared scale (--t12 labels, --t13 text, --t14 names, --t18 the agent's name). */
+.page > .agx { max-width: 1120px; }
+.agx h1, .agx h2, .agx p { margin: 0; }
+.agx .dim { color: var(--soft); }
+
+/* the line under the page head: the counts and Plug in, or the way back */
+.agbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 44px; padding: 0 0 12px;
+  border-bottom: 1px solid var(--hair); color: var(--soft); font-size: var(--t13); line-height: calc(18px * var(--k));
+}
+.agbar .btn { margin-left: auto; }
+.agx .back { margin: 0 0 0 -4px; min-height: 28px; font: 400 var(--t13)/1 var(--font); }
+
+/* a count of what waits: a blue dot, ink text, to Home */
+.agx .w { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; color: var(--ink); text-decoration: none; }
+.agx .w::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--sky); }
+.agx a.w:hover { text-decoration: underline; text-decoration-color: var(--edge); }
+
+/* the list: a table with hairlines; the whole row opens the agent */
+.agt { width: 100%; margin-top: 2px; border-collapse: collapse; font-size: var(--t13); line-height: calc(18px * var(--k)); }
+.agt th {
+  padding: 12px 16px 6px 0; border-bottom: 1px solid var(--hair); color: var(--soft); font-size: var(--t12); font-weight: 400;
+  text-align: left; white-space: nowrap;
+}
+.agt td { padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.agt tr { position: relative; }
+.agt tbody tr:last-child td { border-bottom: 0; }
+.agt .who2 { display: flex; align-items: center; gap: 12px; }
+.agt .nm { display: block; color: var(--ink); font-size: var(--t14); line-height: calc(20px * var(--k)); font-weight: 500; text-decoration: none; }
+.agt .nm::after { content: ""; position: absolute; inset: 0; }
+.agt tr:hover .nm { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
+.agt .mt { display: block; color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); white-space: nowrap; }
+.agt .go { width: 16px; padding-right: 0; color: var(--dim); }
+.agnone { max-width: 620px; padding-top: 14px; color: var(--soft); font-size: var(--t13); line-height: calc(19px * var(--k)); }
+.agnone b { color: var(--ink); font-weight: 500; }
+.agx .agnote { margin-top: 12px; font-size: var(--t12); }
+
+/* one agent: the main column and the side column */
+.one { display: grid; grid-template-columns: minmax(0, 720px) 240px; justify-content: start; align-items: start; gap: 0 40px; padding-top: 14px; }
+.ahd { display: flex; align-items: center; gap: 14px; }
+.ahd h1 { font: 600 var(--t18)/calc(24px * var(--k)) var(--font); letter-spacing: -0.01em; overflow-wrap: anywhere; outline: none; }
+.ahd p { color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); }
+.ahd p b { color: var(--ink); font-weight: 500; }
+.agx .sec { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--hair); }
+.agx .sh { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: var(--t13); line-height: calc(18px * var(--k)); }
+.agx .sh h2 { color: var(--soft); font: 500 var(--t13)/calc(18px * var(--k)) var(--font); }
+.agx .sh > span { color: var(--soft); }
+.agx .sh .tolg { margin-left: auto; color: var(--soft); font-size: var(--t12); }
+
+/* the week: a day, then its rows (time · what · your answer) */
+.agx .day { margin: 12px 0 2px; color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); }
+.wk { list-style: none; margin: 0; padding: 0; }
+.wk li {
+  display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line);
+  font-size: var(--t13); line-height: calc(18px * var(--k));
+}
+.wk li:first-child { border-top: 0; }
+.wk time { color: var(--soft); font-size: var(--t12); font-variant-numeric: tabular-nums; }
+.wk b { display: block; font-size: var(--t14); line-height: calc(20px * var(--k)); font-weight: 500; overflow-wrap: anywhere; }
+.wk b a { color: inherit; text-decoration: none; }
+.wk b a:hover { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
+.wk small { display: block; color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); overflow-wrap: anywhere; }
+.wk .r { color: var(--soft); font-size: var(--t12); text-align: right; white-space: nowrap; }
+.wk .r.no { color: var(--ink); }
+.dif del { text-decoration-color: var(--dim); }
+.dif ins { text-decoration: none; }
+.agx .showall { margin-top: 4px; padding: 0; font-size: var(--t12); }
+.agx .none { padding-top: 10px; color: var(--soft); font-size: var(--t13); }
+
+/* rights: the kinds with two ink switches, their meaning beside them */
+.rg2 { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 32px; margin-top: 8px; }
+.rgt { min-width: 300px; border-collapse: collapse; font-size: var(--t13); line-height: calc(18px * var(--k)); }
+.rgt th { padding: 0 16px 6px 0; border-bottom: 1px solid var(--hair); color: var(--soft); font-size: var(--t12); font-weight: 400; text-align: left; }
+.rgt td { padding: 0 16px 0 0; border-bottom: 1px solid var(--line); }
+.rgt tbody tr:last-child td { border-bottom: 0; }
+.rgt :is(th, td):not(:first-child) { text-align: center; }
+.rgt td:not(:first-child) .sw { margin-inline: auto; }
+.colt { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.colt:hover:not(:disabled) { color: var(--ink); text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
+.mean { flex: 1; min-width: 200px; max-width: 320px; color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); }
+.mean p + p { margin-top: 6px; }
+.mean b { color: var(--ink); font-weight: 500; }
+.agx .warn { display: flex; gap: 8px; max-width: 560px; margin-top: 10px; font-size: var(--t13); line-height: calc(18px * var(--k)); }
+.agx .warn .si { margin-top: 1px; }
+.agx .had { margin-top: 8px; font-size: var(--t13); line-height: calc(18px * var(--k)); }
+.agx .had p + p { margin-top: 4px; color: var(--soft); }
+/* what a change did: "Saved … Undo" */
+.agx .agst { min-height: calc(16px * var(--k)); margin-top: 6px; color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); }
+.agx .agst:empty { min-height: 0; margin: 0; }
+
+/* the side column: the properties, then the actions */
+.props h2 { color: var(--soft); font: 500 var(--t13)/calc(18px * var(--k)) var(--font); }
+.props dl { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 12px; margin: 8px 0 0; font-size: var(--t13); line-height: calc(18px * var(--k)); }
+.props dt { color: var(--soft); font-size: var(--t12); }
+.props dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.agx .acts { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.agx .row { display: flex; flex-wrap: wrap; gap: 6px; }
+.agx .rv { font-size: var(--t13); line-height: calc(18px * var(--k)); outline: none; }
+.agx .rv p { margin-bottom: 10px; color: var(--soft); }
+.agx .rv p b { color: var(--ink); font-weight: 500; }
+.agx p.rv { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--soft); }
+
+@media (max-width: 899px) {
+  .agbar { padding-top: 6px; }
+  .agt thead { display: none; }
+  .agt tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .agt td { display: block; padding: 2px 0; border: 0; }
+  .agt td.go { display: none; }
+  .agt td[data-l]::before { content: attr(data-l) " "; color: var(--soft); font-size: var(--t12); }
+  .one { grid-template-columns: minmax(0, 1fr); }
+  .props { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--hair); }
+  .rgt { width: 100%; min-width: 0; }
+}
+@media (max-width: 899px), (pointer: coarse) {
+  .agx .back, .agx .showall, .colt { min-height: 44px; }
+  .agx .w, .agx .tolg { padding-block: 12px; margin-block: -12px; }
+}

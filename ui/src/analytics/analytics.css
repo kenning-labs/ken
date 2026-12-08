@@ -1,0 +1,139 @@
+/* Analytics v3 (8 Dec prototype): lanes across the ledger's life. Colour by job: ink = in the ledger, a ring = you
+   said no, blue only = waits for you, grey = plain counts (the lower row). No box: the lanes sit on the ground. */
+.page > .anx { max-width: none; }
+.anx p, .anx h2, .anx h3 { margin: 0; }
+.anx a { color: inherit; text-decoration: none; }
+.anx a:hover { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
+.anx .anbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-height: 44px; padding: 0 0 12px;
+  border-bottom: 1px solid var(--hair); color: var(--soft); font-size: var(--t13); line-height: calc(18px * var(--k));
+}
+.anx .anbar .vw { margin-left: auto; }
+.anx .w { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
+.anx .w::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--sky); }
+.anx .hnt { margin-top: 10px; color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); }
+
+/* the lede: what happened, in one sentence */
+.anx .lede { max-width: 62ch; margin-top: 20px; color: var(--soft); font-size: var(--t18); line-height: calc(26px * var(--k)); letter-spacing: -0.01em; }
+.anx .lede b, .anx .lede .w { color: var(--ink); font-weight: 600; }
+.anx .lede .w { display: inline; }
+.anx .lede .w::before { display: inline-block; vertical-align: middle; margin: 0 6px 3px 2px; }
+.anx .lgd { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 14px; color: var(--soft); font-size: var(--t12); }
+.anx .lgd span { display: inline-flex; align-items: center; gap: 6px; }
+.anx .lgd .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c1); }
+.anx .lgd .dot.no { background: none; box-shadow: inset 0 0 0 1.5px var(--soft); }
+.anx .lgd .pill { width: 20px; height: 12px; border-radius: var(--r-pill); background: var(--wait); box-shadow: inset 0 0 0 1px var(--sky); }
+.anx .lgd .sq { width: 10px; height: 10px; border-radius: 3px; background: var(--c1); }
+.anx .lgd .sq.n { background: none; box-shadow: inset 0 0 0 1px var(--soft); }
+.anx .lgd .sq.wt { background: var(--c3); }
+
+/* the lanes: head · plot · totals; one layer over the plots holds the folds, the day lines and the now line */
+.anx .lanes { --hw: 176px; --tw: 150px; position: relative; margin-top: 12px; }
+.anx .lane { display: grid; grid-template-columns: var(--hw) minmax(0, 1fr) var(--tw); align-items: center; border-top: 1px solid var(--line); }
+.anx .lane:first-child, .anx .lane.you { border-top-color: var(--hair); }
+.anx .lnh { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 12px 10px 0; }
+.anx .lnh > span:last-child { min-width: 0; }
+.anx .lnh b { display: block; overflow: hidden; font-size: var(--t14); line-height: calc(18px * var(--k)); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
+.anx .lnh small { display: block; overflow: hidden; color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); white-space: nowrap; text-overflow: ellipsis; }
+.anx .lp { position: relative; z-index: 1; height: 44px; }
+.anx .lt { padding-left: 16px; color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); text-align: right; font-variant-numeric: tabular-nums; }
+.anx .lt b, .anx .lt > span { display: block; }
+.anx .lt b { color: var(--ink); font-size: var(--t13); line-height: calc(18px * var(--k)); font-weight: 500; }
+.anx .lt .w { justify-content: flex-end; }
+.anx .nil { position: absolute; left: 0; top: 50%; transform: translateY(-50%); color: var(--soft); font-size: var(--t12); }
+.anx .ovl { position: absolute; top: 0; bottom: 24px; left: var(--hw); right: var(--tw); pointer-events: none; }
+.anx .fold { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--line) 50%, transparent); border-inline: 1px dashed var(--hair); }
+.anx .nwl, .anx .mdl { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -0.5px; background: var(--edge); }
+.anx .mdl { background: var(--hair); }
+.anx .xa { position: relative; height: 24px; margin: 0 var(--tw) 0 var(--hw); color: var(--soft); font-size: var(--t12); font-variant-numeric: tabular-nums; }
+.anx .xa span { position: absolute; top: 6px; white-space: nowrap; transform: translateX(-50%); }
+.anx .xa .s { transform: none; }
+.anx .xa .e { transform: translateX(-100%); }
+.anx .xa .now { color: var(--ink); font-weight: 500; }
+
+/* a mark: the dot sits at its time; the name runs right, or left near the end */
+.anx .mk {
+  position: absolute; top: var(--y, 50%); left: var(--x); display: flex; align-items: center; gap: 6px; height: 24px; margin-left: -4px;
+  padding: 0 6px 0 0; border: 0; border-radius: 6px; background: none; color: var(--soft); font: 400 var(--t12)/1 var(--font);
+  white-space: nowrap; cursor: pointer; transform: translateY(-50%);
+}
+.anx .mk.flip { flex-direction: row-reverse; margin-left: 4px; padding: 0 0 0 6px; transform: translate(-100%, -50%); }
+.anx .mk > i, .anx .sp i, .anx .an1 { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c1); }
+.anx .mk.no > i, .anx .sp i.no, .anx .an1.no { background: var(--ground); box-shadow: inset 0 0 0 1.5px var(--soft); }
+.anx .mk:hover .lb, .anx .mk[aria-pressed="true"] .lb { color: var(--ink); }
+.anx .mk[aria-pressed="true"] .lb { font-weight: 500; }
+.anx .mk[aria-pressed="true"] > i, .anx .mk[aria-pressed="true"] .sp i { box-shadow: 0 0 0 2px var(--ground), 0 0 0 3.5px var(--c1); }
+.anx .mk.wait > i { background: var(--sky); }
+.anx .mk.wait .lb { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: var(--r-pill); background: var(--wait); color: var(--waitink); font-weight: 500; }
+.anx .mk.wait[aria-pressed="true"] .lb { box-shadow: inset 0 0 0 1px var(--sky); }
+.anx .mk.wait[aria-pressed="true"] > i { box-shadow: 0 0 0 2px var(--ground), 0 0 0 3.5px var(--sky); }
+.anx .mk.nolab .lb { display: none; }
+.anx .sp { position: relative; flex: none; height: 8px; }
+.anx .sp::before { content: ""; position: absolute; left: 4px; right: 4px; top: 3px; height: 2px; border-radius: 1px; background: var(--c1); opacity: 0.4; }
+.anx .sp i { position: absolute; top: 0; }
+.anx .an1 { position: absolute; top: 50%; margin: -4px 0 0 -4px; }
+
+/* a long ledger: one column a day */
+.anx .stp { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); padding: 4px 0; }
+.anx .dc { display: flex; flex-direction: column-reverse; align-items: center; padding: 0 0 1px; border: 0; border-radius: 4px; background: none; cursor: pointer; }
+.anx .dc:hover { background: var(--line); }
+.anx .dc[aria-pressed="true"] { background: var(--row); }
+.anx .dc i { display: block; flex: none; width: 60%; max-width: 24px; }
+.anx .dc i + i { margin-bottom: 2px; }
+.anx .dc i:last-child { border-radius: 3px 3px 0 0; }
+.anx .dc .y { background: var(--c1); }
+.anx .dc .n { box-shadow: inset 0 0 0 1px var(--soft); }
+.anx .dc .wt { background: var(--c3); }
+.anx .xa.dx { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
+.anx .xa.dx span { position: static; padding-top: 6px; overflow: visible; transform: none; text-align: center; }
+
+/* the picked changes, under the lanes */
+.anx .dt { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.anx .dth { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: var(--t13); line-height: calc(18px * var(--k)); }
+.anx .dth h3 { font-size: var(--t13); font-weight: 500; }
+.anx .dth p { color: var(--soft); }
+.anx .dth .lnk:last-child { margin-left: auto; }
+.anx .rows { list-style: none; margin: 4px 0 0; padding: 0; }
+.anx .rows li {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 34px; padding: 5px 0;
+  border-top: 1px solid var(--line); font-size: var(--t13); line-height: calc(18px * var(--k));
+}
+.anx .rows li:first-child { border-top: 0; }
+.anx .rows li > span { min-width: 0; overflow-wrap: anywhere; }
+.anx .rows b { font-weight: 500; }
+.anx .rows .when { color: var(--soft); font-size: var(--t12); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.anx .days h3 { margin-top: 16px; color: var(--soft); font-size: var(--t13); font-weight: 500; }
+
+/* the lower row: grey bars are plain counts */
+.anx .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 48px; margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--hair); }
+.anx .two h2 { font: 500 var(--t13)/calc(18px * var(--k)) var(--font); }
+.anx .two h2 span { color: var(--soft); font-weight: 400; }
+.anx .hb { list-style: none; margin: 6px 0 0; padding: 0; }
+.anx .hb li { display: grid; grid-template-columns: minmax(0, 180px) minmax(0, 1fr); align-items: center; gap: 12px; min-height: 28px; font-size: var(--t13); }
+.anx .hb .nm { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.anx .hb .tr { display: flex; align-items: center; gap: 8px; color: var(--soft); font-size: var(--t12); font-variant-numeric: tabular-nums; }
+.anx .hb .tr i { display: block; height: 6px; border-radius: 0 3px 3px 0; background: var(--c2); }
+.anx .hb .tr b { color: var(--ink); font-weight: 500; }
+
+/* tables: the same numbers */
+.anx .tblx { overflow-x: auto; }
+.anx .tbl { width: 100%; margin-top: 12px; border-collapse: collapse; font-size: var(--t13); line-height: calc(18px * var(--k)); }
+.anx .tbl th { padding: 0 16px 6px 0; border-bottom: 1px solid var(--hair); color: var(--soft); font-size: var(--t12); font-weight: 400; text-align: left; white-space: nowrap; }
+.anx .tbl td { padding: 6px 16px 6px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; vertical-align: top; }
+.anx .tbl tr:last-child td { border-bottom: 0; }
+.anx .tbl .num { text-align: right; }
+.anx .tbl .nw { white-space: nowrap; }
+
+@media (max-width: 899px) {
+  .anx .anbar { padding-top: 6px; }
+  .anx .anbar .vw { margin-left: 0; }
+  .anx .lede { margin-top: 16px; }
+  .anx .two { grid-template-columns: minmax(0, 1fr); }
+  .anx .hb li { grid-template-columns: minmax(0, 130px) minmax(0, 1fr); }
+  .anx .rows li { grid-template-columns: 20px minmax(0, 1fr); row-gap: 2px; padding: 8px 0; }
+  .anx .rows .when { grid-column: 2; white-space: normal; }
+}
+@media (max-width: 899px), (pointer: coarse) {
+  .anx .rows li { min-height: 44px; }
+  .anx .hb li { min-height: 44px; }
+}

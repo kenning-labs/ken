@@ -153,78 +153,9 @@ section.gone li a:hover b { text-decoration: underline; }
 .dots i:nth-child(3) { animation-delay: 0.3s; }
 @keyframes blink { 0%, 80%, 100% { opacity: 0.3; } 40% { opacity: 1; } }
 
-/* ── Analytics: several charts on one page ── */
-.cc { min-width: 0; padding: 18px 20px; }
-.cc h2 { margin: 0; font: 600 14px/20px var(--font); }
-.cc .cs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 2px 0 12px; font-size: 12px; line-height: 16px; color: var(--soft); }
-.cs > span { display: inline-flex; align-items: center; gap: 6px; }
-.cbody { height: 264px; overflow-y: auto; overscroll-behavior: contain; }   /* six rows */
-.cgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr)); gap: 16px; margin-top: 16px; }
-.lgk { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
-.lgk.y { background: var(--c1); }
-.lgk.n { background: var(--c2); }
-.lgk.w { border: 1.5px dashed var(--c3); }
-
-.chartw { padding: 20px 4px 4px 32px; }
-.plot { position: relative; height: 170px; }
-.gl { position: absolute; left: 0; right: 0; height: 1px; background: var(--hair); }
-.gl i { position: absolute; right: calc(100% + 10px); top: -8px; font: 400 12px/16px var(--font); color: var(--soft); font-variant-numeric: tabular-nums; }
-.gl.base { background: var(--dim); }
-.slots { position: absolute; inset: 0; display: flex; }
-.slot { position: relative; flex: 1; min-width: 0; display: flex; align-items: flex-end; justify-content: center; }
-/* the button fills its slot, so neighbours' hit areas never overlap; the bar is drawn inside it */
-.bar2 { position: relative; display: flex; justify-content: center; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
-.bar2 .bk { position: relative; display: flex; flex-direction: column; width: min(18px, 72%); height: 100%; }
-.bar2 i { display: block; min-height: 3px; }
-.bar2 i.n { background: var(--c1); border-radius: 3px 3px 0 0; }
-.bar2 i.w { border: 1.5px dashed var(--c3); border-bottom: 0; border-radius: 3px 3px 0 0; background: var(--well); }
-.bar2 i.w + i.n { border-radius: 0; }
-.bar2::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; top: -26px; min-height: 44px; }
-.bar2:hover i.n { filter: brightness(1.12); }
-.bar2:focus-visible { outline: none; }
-.bar2:focus-visible .bk { outline: 2px solid var(--sky); outline-offset: 3px; border-radius: 3px; }
-.bar2[aria-pressed="true"] .bk { outline: 2px solid var(--sky); outline-offset: 3px; border-radius: 3px; }
-.bar2 .cap {
-  position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%);
-  font: 600 12px/16px var(--font); color: var(--ink); font-variant-numeric: tabular-nums;
-}
-.xl { position: relative; height: 24px; margin-top: 8px; font: 400 12px/16px var(--font); color: var(--soft); }
-.xl span { position: absolute; white-space: nowrap; }
-.xl .nowt { right: 0; color: var(--sky); font-weight: 600; background: var(--well); padding-left: 6px; }
-.hrl { margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--hair); }
-.hrl h3 { display: flex; align-items: baseline; gap: 8px; margin: 0; overflow: hidden; font: 600 13px/18px var(--font); white-space: nowrap; }
-/* three rows, scrolling inside, so a bar pick never moves the cards below */
-.hrl .chg { height: 144px; margin: 4px 0 0; overflow-y: auto; overscroll-behavior: contain; }
-.chg { list-style: none; padding: 0; }
-.chg li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 48px; padding: 6px 0; border-top: 1px solid var(--hair); }
-.chg li:first-child { border-top: 0; }
-.chg li.dim { font-size: 13px; }
-.chg .x { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }
-.chg .x b { font-weight: 600; }
-.chg .st { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--soft); white-space: nowrap; }
-.chg .st .si { width: 12px; height: 12px; color: var(--ok); }
-.chg .x .chip { vertical-align: middle; max-width: 100%; }
-.chg .x .df { margin-top: 2px; }
-.chg .st.w { color: var(--sky); font-weight: 500; text-decoration: none; }
-.chg time { width: 44px; text-align: right; font-size: 12px; color: var(--soft); font-variant-numeric: tabular-nums; }
-
-.hb2 .rw, .pb .rw { display: grid; grid-template-columns: minmax(0, 170px) minmax(0, 1fr); align-items: center; gap: 10px; min-height: 44px; }
-.hb2 .chip { justify-self: start; max-width: 100%; }
-.tyk { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; }
-.tyk .si { color: var(--soft); }
-.nobar { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; font-size: 13px; color: var(--soft); }
+/* a face and a name (Ledger, an entry, Next steps) */
 .who { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; }
 .who > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tr { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.br { flex: 0 1 auto; min-width: 3px; height: 14px; border-radius: 0 4px 4px 0; background: var(--c1); }
-.br.n { background: var(--c2); }
-.v { font: 500 13px/18px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.rw2 { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 6px 0; }
-.pbar { display: flex; gap: 2px; min-width: 3px; height: 14px; }
-.pbar i { display: block; border-radius: 2px; }
-.pbar i.y { background: var(--c1); }
-.pbar i.n { background: var(--c2); }
-.pbar i.w { border: 1.5px dashed var(--c3); }
 
 /* ── Settings ── */
 .sec2 + .sec2 { margin-top: 28px; }
@@ -249,14 +180,6 @@ section.gone li a:hover b { text-decoration: underline; }
 @media (max-width: 600px) {
   .wr { grid-template-columns: 40px minmax(0, 1fr); }
   .wr .st { grid-column: 2; }
-  .hb2 .rw, .pb .rw { grid-template-columns: minmax(0, 112px) minmax(0, 1fr); }
-  .chartw { padding-left: 24px; }
-  .xl .alt { display: none; }
-  .chg li { display: grid; grid-template-columns: 24px minmax(0, 1fr) 40px; align-items: start; column-gap: 10px; row-gap: 2px; padding: 10px 0; }
-  .chg .x { grid-column: 2; }
-  .chg .st { grid-column: 2; grid-row: 2; }
-  .chg time { grid-column: 3; grid-row: 1; width: auto; line-height: 24px; }
-  .chg li.dim { display: block; }
 }
 @media (max-width: 899px), (pointer: coarse) {
   .back { min-height: 44px; }

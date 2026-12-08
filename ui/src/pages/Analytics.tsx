@@ -1,383 +1,476 @@
-// Analytics: the ledger's own activity, several charts on one page. No KPIs and no business numbers (those
-// live in the KPI plugin). The data: changes(since) with its counts over every row (by hour, kind, who and
-// answer), reads(since) for the reads and the most-read entries, pending for what waits, GET /tokens for
-// the agents. Two ranges: the last 36 hours by hour, the last 30 days by day (24 and 14 on a phone).
-// ponytail: hours and days are the browser's, as in time.ts: a browser in another zone than the engine
-// shifts the bins by the difference.
-import { useQuery } from "@tanstack/react-query";
-import { type CSSProperties, type ReactNode, useState, useSyncExternalStore } from "react";
+// Analytics: lanes across the ledger's life. One lane for each agent and one for you; each change a named mark at its
+// time: an ink dot is in the ledger, a ring is a card you said no to, a blue pill waits for you. 3 or more changes of
+// one lane close together are one span; a quiet gap over 3 h folds. A ledger older than 3 days (or with more rows
+// than one read gives) shows one column a day in each lane. Under the lanes: what is in the ledger, and what the
+// agents read most. Charts or tables. On a phone: a list by day.
+// The data: changes since the start (every row, with counts), pending, GET /tokens, world and tasks for the
+// ledger's size, reads. A long ledger asks changes for each day (counts only): the engine has no count by agent and day.
+// ponytail: days are the browser's, as in time.ts.
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
-import { type Card, type Change, type Principal, api, tokens } from "../api";
-import { canRead, kindLabel } from "../agents/rights";
+import { type Card, type ChangesResult, type Principal, api, tokens } from "../api";
+import { canRead } from "../agents/rights";
+import "../analytics/analytics.css";
+import { type Mark, YOU, axis, groups, marks as toMarks, place, scale, textW } from "../analytics/model";
 import { entryPath, kindOfNoun } from "../ledger/data";
-import { type Actor, Face, Icon, type IconName, State } from "../parts";
-import { DAY, hm, isoLocal, parseLocal, shortDate, startOfDay } from "../time";
-import { Diff, entryLink } from "./Agents";
-import "../screens.css";
+import { useTasks, useWorld } from "../ledger/shared";
+import { type Actor, Face, State } from "../parts";
+import { DAY, dayKey, hm, isoLocal, parseLocal, startOfDay } from "../time";
+import { entryLink } from "./Agents";
 
-const HOUR = 3_600_000;
-const SHORT = 36;            // hours in the hour view
-const LONG = 30;             // days in the day view
-const plural = (n: number, w: string) => `${n} ${n === 1 ? w : `${w}s`}`;
+const BEGIN = "2000-01-01";   // "since it began": every change the engine holds
+const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
+const waitsW = (n: number) => `${n} ${n === 1 ? "waits" : "wait"} for you`;
+const short = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short" });
+const longDay = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long" });
 
-function floorHour(ms: number) {
-  const d = new Date(ms);
-  d.setMinutes(0, 0, 0);
-  return d.getTime();
-}
-function next(ms: number, unit: "hour" | "day") {
-  const d = new Date(ms);
-  if (unit === "hour") d.setHours(d.getHours() + 1);
-  else d.setDate(d.getDate() + 1);
-  return d.getTime();
-}
-
-type Bin = { lo: number; hi: number; n: number; w: number };
-
-/** One bar per hour or day from `lo` to now: the changes in the ledger (n) and the cards that wait (w). */
-export function bins(lo: number, now: number, unit: "hour" | "day", byHour: Record<string, number>, cards: Card[]): Bin[] {
-  const out: Bin[] = [];
-  for (let t = lo; t <= now; t = next(t, unit)) out.push({ lo: t, hi: next(t, unit), n: 0, w: 0 });
-  const find = (ms: number) => out.find((b) => b.lo <= ms && ms < b.hi);
-  for (const [k, n] of Object.entries(byHour)) {
-    const b = find(parseLocal(`${k}:00`));
-    if (b) b.n += n;
-  }
-  for (const c of cards) {
-    const b = c.at ? find(parseLocal(c.at)) : undefined;
-    if (b) b.w += 1;
-  }
-  return out;
-}
-
-function who(c: { who?: string | null; by?: string | null }): Actor {
-  if (c.by === "ken" || c.who === "ken") return { key: "ken", kind: "ken", name: "Ken" };
-  if (c.by === "owner" || c.who === "owner") return { key: "you", kind: "you", name: c.who && c.who !== "owner" ? c.who : "You" };
-  if (!c.who) return { key: "?", kind: "unknown", name: "Someone" };
-  return { key: c.who, kind: "agent", name: c.who };
-}
-
-const VERB: Record<string, string> = {
-  created: "added", updated: "updated", done: "marked done", dropped: "dropped", rescheduled: "moved the deadline of",
-  assigned: "assigned", linked: "linked", unlinked: "unlinked", forgotten: "forgot", answered: "answered a card on",
-};
-const ANSWER: Record<string, string> = { yes: "Yes", no: "No", not_same: "Not the same", failed: "Could not apply" };
-
-// the window: a phone gets fewer, wider slots, so every bar keeps a readable value on it (rule 9)
-const narrow = () => typeof matchMedia === "function" && matchMedia("(max-width: 600px)").matches;
-const onResize = (f: () => void) => {
+const phoneQ = () => typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches;
+const onPhone = (f: () => void) => {
   if (typeof matchMedia !== "function") return () => {};
-  const m = matchMedia("(max-width: 600px)");
+  const m = matchMedia("(max-width: 899px)");
   m.addEventListener("change", f);
   return () => m.removeEventListener("change", f);
 };
 
+/** The first change the engine holds: the oldest row, or the oldest hour in the counts when the rows were cut. */
+function firstAt(r: ChangesResult | undefined): number | null {
+  if (r && !r.more && r.changes.length) return Math.min(...r.changes.map((c) => parseLocal(c.at)));
+  const hours = Object.keys(r?.counts?.by_hour ?? {}).sort();
+  return hours.length ? parseLocal(`${hours[0]}:00`) : null;
+}
+
+type Lane = { key: string; actor: Actor; sub: string; p?: Principal };
+
+/** A count of what waits: a blue dot, to Home. */
+const Waits = ({ n, children }: { n: number; children?: ReactNode }) => <Link className="w" to="/">{children ?? waitsW(n)}</Link>;
+
 export function Analytics() {
   const [now] = useState(Date.now);
-  const [unit, setUnit] = useState<"hour" | "day">("hour");
-  const [pick, setPick] = useState(-1);
-  const phone = useSyncExternalStore(onResize, narrow, () => false);
-  const hours = phone ? 24 : SHORT;
-  const days = phone ? 14 : LONG;
-  const ranges = { hour: { lo: floorHour(now) - (hours - 1) * HOUR, label: `Last ${hours} hours` },
-    day: { lo: startOfDay(now - (days - 1) * DAY), label: `Last ${days} days` } };
-  const r = ranges[unit];
-  const ch = useQuery({ queryKey: ["changes", "since", r.lo], queryFn: () => api.changes(isoLocal(r.lo)) });
-  const reads = useQuery({ queryKey: ["reads", r.lo], queryFn: () => api.reads(isoLocal(r.lo)) });
+  const [view, setView] = useState<"chart" | "table">("chart");
+  const [range, setRange] = useState(7);
+  const phone = useSyncExternalStore(onPhone, phoneQ, () => false);
+  const all = useQuery({ queryKey: ["changes", "all"], queryFn: () => api.changes(BEGIN) });
   const cards = useQuery({ queryKey: ["pending"], queryFn: api.pending });
-  const list = useQuery({ queryKey: ["tokens"], queryFn: tokens.list });
-  const plat = (id: string) => list.data?.find((p) => p.id === id)?.platform;
+  const agents = useQuery({ queryKey: ["tokens"], queryFn: tokens.list });
+  const world = useWorld();
+  const tasks = useTasks();
+  const first = firstAt(all.data);
+  const reads = useQuery({ queryKey: ["reads", "all", first], queryFn: () => api.reads(isoLocal(first!)), enabled: first !== null });
+  const ms = toMarks(all.data?.changes ?? [], cards.data ?? []);
+  const long = !!all.data && first !== null && (!!all.data.more || now - first > 3 * DAY);
+  const ageDays = first === null ? 0 : Math.round((startOfDay(now) - startOfDay(first)) / DAY) + 1;
+  const ranges = ageDays <= 7 ? [ageDays] : ageDays <= 30 ? [7, ageDays] : [7, 30];
+  const days = Math.min(range, ranges[ranges.length - 1]!);
 
-  const B = bins(r.lo, now, unit, ch.data?.counts?.by_hour ?? {}, cards.data ?? []);
-  const last = B.map((b) => b.n + b.w > 0).lastIndexOf(true);
-  const sel = pick >= 0 && pick < B.length && B[pick]!.n + B[pick]!.w > 0 ? pick : last;
-  const choose = (u: "hour" | "day") => { setUnit(u); setPick(-1); };
-
-  return (
-    <div className="xwide">
-      <Head>
-        <div className="seg" role="group" aria-label="Range">
-          <button type="button" aria-pressed={unit === "hour"} onClick={() => choose("hour")}>{ranges.hour.label}</button>
-          <button type="button" aria-pressed={unit === "day"} onClick={() => choose("day")}>{ranges.day.label}</button>
-        </div>
-      </Head>
-
-      <section className="card cc" aria-labelledby="c-hr">
-        <h2 id="c-hr">Changes by {unit}</h2>
-        <p className="cs">
-          <span><span className="lgk y" /> In the ledger</span><span><span className="lgk w" /> Waits for you</span>
-          <span>Pick a bar to see its changes.</span>
-        </p>
-        {ch.isError ? <State retry={() => void ch.refetch()}>Could not load the changes: {ch.error.message}</State>
-          : <Bars bins={B} unit={unit} sel={sel} now={now} onPick={setPick} />}
-        <BinList bin={sel >= 0 ? B[sel] : undefined} unit={unit} cards={cards.data ?? []} plat={plat} />
-      </section>
-
-      <div className="cgrid">
-        <AgentsChart label={r.label} changes={ch.data?.counts?.by_who} reads={reads.data?.agents} list={list.data} loading={ch.isPending || reads.isPending} />
-        <CardsChart label={r.label} answers={ch.data?.counts?.answers_by_type} cards={cards.data ?? []} loading={ch.isPending || cards.isPending} />
-        <KindsChart label={r.label} byKind={ch.data?.counts?.by_kind} loading={ch.isPending} />
-        <MostRead label={r.label} entries={reads.data?.entries} readers={reads.data?.agents.map((a) => a.who) ?? []} loading={reads.isPending} />
+  if (all.isError) {
+    return (
+      <div className="anx">
+        <div className="anbar"><span>Analytics did not load.</span></div>
+        <State retry={() => void all.refetch()}>Your ledger is safe; nothing in it changed. {all.error.message}</State>
       </div>
-    </div>
-  );
-}
+    );
+  }
 
-function Head({ children }: { children?: ReactNode }) {
+  // the lanes: each agent with a token (a revoked one only with changes), then anyone else with changes, then you
+  const lanesOf = (have: Set<string>): Lane[] => {
+    const ps = [...(agents.data ?? [])].filter((p) => !p.revoked || have.has(p.id))
+      .sort((a, b) => Math.max(0, ...b.tokens.map((t) => t.last_used_at ?? 0)) - Math.max(0, ...a.tokens.map((t) => t.last_used_at ?? 0)));
+    const read = (id: string) => reads.data?.agents.find((a) => a.who === id)?.reads ?? 0;
+    const sub = (p: Principal) => p.revoked ? "revoked" : !canRead(p.rights) ? "reads nothing" : plural(read(p.id), "read");
+    const others = [...have].filter((k) => k !== YOU && !ps.some((p) => p.id === k)).sort();
+    return [
+      ...ps.map((p) => ({ key: p.id, actor: { key: p.id, kind: "agent" as const, name: p.id }, sub: sub(p), p })),
+      ...others.map((k) => k === "ken" ? { key: k, actor: { key: k, kind: "ken" as const, name: "Ken" }, sub: "its own changes" }
+        : k === "unknown" ? { key: k, actor: { key: k, kind: "unknown" as const, name: "Someone" }, sub: "not known" }
+        : { key: k, actor: { key: k, kind: "agent" as const, name: k }, sub: plural(read(k), "read") }),
+      { key: YOU, actor: { key: "you", kind: "you", name: "You" }, sub: "answers and changes" },
+    ];
+  };
+  const lanes = lanesOf(new Set(ms.map((m) => m.lane)));
+  const busy = lanes.filter((l) => l.key === YOU || ms.some((m) => m.lane === l.key));
+  const idle = lanes.filter((l) => !busy.includes(l)).map((l) => l.key);
+
+  const fromAgents = ms.filter((m) => m.lane !== YOU && m.lane !== "ken");
+  const answered = ms.filter((m) => m.aAt !== undefined).length;
+  const waiting = (cards.data ?? []).length;
+  const kinds = ledgerKinds(world.data?.counts, tasks.data?.tasks.length);
+  const entries = kinds.reduce((t, k) => t + k.n, 0);
+  const loading = all.isPending || cards.isPending;
+  const bar = loading ? "Loading…" : first === null ? "No changes yet" : `Since it began · ${short.format(first)}, ${hm(first)} · updated ${hm(all.dataUpdatedAt || now)}`;
+
   return (
-    <div className="ph">
-      <h1>Analytics</h1>
-      <span className="sp" />
-      {children}
-    </div>
-  );
-}
-
-const binLabel = (b: Bin, unit: "hour" | "day") => (unit === "hour" ? `${shortDate(b.lo)}, ${hm(b.lo)}–${hm(b.hi)}` : shortDate(b.lo));
-
-function Bars({ bins: B, unit, sel, now, onPick }: { bins: Bin[]; unit: "hour" | "day"; sel: number; now: number; onPick: (i: number) => void }) {
-  const max = Math.max(1, ...B.map((b) => b.n + b.w));
-  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find((s) => s >= max / 3) ?? 10_000;
-  const top = Math.ceil(max / step) * step;
-  const ticks = Array.from({ length: top / step + 1 }, (_, i) => i * step);
-  const every = Math.ceil(B.length / 6);
-  const labels = B.flatMap((b, i) => {
-    const h = new Date(b.lo).getHours();
-    if ((unit === "hour" ? h % 6 !== 0 : i % every !== 0) || i / B.length > 0.86) return [];   // the end is "now"
-    return [{ i, text: unit === "day" || h === 0 ? shortDate(b.lo) : hm(b.lo), alt: unit === "hour" ? h % 12 !== 0 : i % (every * 2) !== 0 }];
-  });
-  return (
-    <div className="chartw hrc">
-      <div className="plot">
-        {ticks.map((t) => (
-          <span key={t} className={t ? "gl" : "gl base"} style={{ bottom: `${(t / top) * 100}%` }}><i>{t}</i></span>
-        ))}
-        {!B.some((b) => b.n + b.w) && <p className="nobar">No change in this range.</p>}
-        <div className="slots">
-          {B.map((b, i) => (
-            <span key={b.lo} className="slot">
-              {b.n + b.w > 0 && (
-                <button type="button" className="bar2" aria-pressed={i === sel} style={{ height: `${((b.n + b.w) / top) * 100}%` }}
-                  aria-label={`${binLabel(b, unit)}: ${plural(b.n, "change")}${b.w ? `, ${b.w} waiting for you` : ""}. Shows them below.`}
-                  onClick={() => onPick(i)}>
-                  <span className="bk">
-                    {b.w > 0 && <i className="w" style={{ flex: b.w }} />}
-                    {b.n > 0 && <i className="n" style={{ flex: b.n }} />}
-                    <span className="cap" aria-hidden="true">{b.n + b.w}</span>
-                  </span>
-                </button>
-              )}
-            </span>
-          ))}
+    <div className="anx">
+      <div className="anbar">
+        <span>{bar}</span>
+        {long && ranges.length > 1 && (
+          <div className="seg" role="group" aria-label="Range">
+            {ranges.map((n, i) => (
+              <button key={n} type="button" aria-pressed={days === n} onClick={() => setRange(n)}>{i && n === ageDays ? `All · ${n} days` : `${n} days`}</button>
+            ))}
+          </div>
+        )}
+        <div className="seg vw" role="group" aria-label="View">
+          <button type="button" aria-pressed={view === "chart"} onClick={() => setView("chart")}>Charts</button>
+          <button type="button" aria-pressed={view === "table"} onClick={() => setView("table")}>Tables</button>
         </div>
       </div>
-      <div className="xl" aria-hidden="true">
-        {labels.map((l) => (
-          <span key={l.i} className={l.alt ? "alt" : undefined} style={{ left: `${(l.i / B.length) * 100}%` }}>{l.text}</span>
-        ))}
-        <span className="nowt">{unit === "hour" ? `now ${hm(now)}` : "today"}</span>
-      </div>
-    </div>
-  );
-}
 
-/** The changes of the bar you picked, in a box of one height: it scrolls inside, so the cards below never move. */
-function BinList({ bin, unit, cards, plat }: { bin?: Bin; unit: "hour" | "day"; cards: Card[]; plat: (id: string) => string | null | undefined }) {
-  const q = useQuery({
-    queryKey: ["changes", "bin", bin?.lo, bin?.hi],
-    queryFn: () => api.changes(isoLocal(bin!.lo), isoLocal(bin!.hi)),
-    enabled: !!bin,
-  });
-  const all: Change[] = (q.data?.changes ?? []).filter((c) => bin && parseLocal(c.at) < bin.hi);
-  // a yes that applied a write is that write: one row, the write, marked with the answer
-  const wrote = new Set(all.filter((c) => c.change !== "answered" && c.card_id).map((c) => c.card_id));
-  const answer = new Map(all.filter((c) => c.change === "answered").map((c) => [c.card_id, c]));
-  const rows = all.filter((c) => c.change !== "answered" || !wrote.has(c.card_id));
-  const waits = bin ? cards.filter((c) => c.at && bin.lo <= parseLocal(c.at) && parseLocal(c.at) < bin.hi) : [];
-  return (
-    <div className="hrl">
-      <h3>
-        {bin ? binLabel(bin, unit) : "No bar picked"}{" "}
-        {bin && <span className="n">{plural(bin.n, "change")}{bin.w ? ` · ${bin.w} waiting` : ""}</span>}
-      </h3>
-      <ol className="chg" aria-label="The changes of the picked bar">
-        {!bin ? null : q.isPending ? <li className="dim">Loading…</li>
-          : q.isError ? <li className="dim">Could not load them: {q.error.message}</li>
-          : (
-            <>
-              {waits.map((c) => (
-                <li key={c.card_id}>
-                  <Face actor={who(c)} size={24} platform={c.who ? plat(c.who) : null} />
-                  <span className="x"><b>{who(c).name}</b> proposed <span>{c.subject || c.title}</span></span>
-                  <Link className="st w" to="/">Waits for you</Link>
-                  <time>{c.at ? hm(parseLocal(c.at)) : ""}</time>
-                </li>
-              ))}
-              {rows.map((c, i) => {
-                const to = entryLink(c);
-                const k = kindOfNoun(c.kind);
-                const yes = c.card_id ? answer.get(c.card_id) : undefined;
-                return (
-                  <li key={i}>
-                    <Face actor={who(c)} size={24} platform={c.by === "agent" && c.who ? plat(c.who) : null} />
-                    <span className="x">
-                      <b>{who(c).name}</b> {VERB[c.change] ?? c.change}{" "}
-                      {to ? <Link className="chip" to={to}>{k && <Icon name={k.icon} />}<span>{c.entry}</span></Link> : <span>{c.entry}</span>}
-                      <Diff c={c} />
-                    </span>
-                    <span className="st">
-                      {c.answer ? ANSWER[c.answer] ?? c.answer
-                        : yes ? <><Icon name="check" />Yes {yes.who === "owner" || yes.by === "owner" ? "here" : `in ${yes.who}`}</>
-                        : c.card_id ? <><Icon name="check" />Yes</> : null}
-                    </span>
-                    <time>{hm(parseLocal(c.at))}</time>
-                  </li>
-                );
-              })}
-              {q.data?.more && <li className="dim">Only the newest 200 show here.</li>}
-            </>
+      {loading ? <State>Loading the ledger's changes…</State> : (
+        <>
+          <p className="lede">
+            {first === null ? "The ledger has no changes yet. When your agents send changes, each one shows here, with your answer." : (
+              <>Since {short.format(first)} at {hm(first)} your agents made <b>{plural(fromAgents.length, "change")}</b>
+                {world.data && <>, and the ledger holds <b>{plural(entries, "entry", "entries")}</b></>}.
+                {" "}You answered {answered}{waiting > 0 && <>; <Waits n={waiting} /></>}.</>
+            )}
+          </p>
+          {all.data?.more && !long && <p className="hnt">Only the newest 200 changes are drawn.</p>}
+          {first !== null && view === "chart" && !phone && (
+            <p className="lgd" aria-hidden="true">
+              {long ? <><span><i className="sq" />In the ledger</span><span><i className="sq n" />You said no</span><span><i className="sq wt" />Waits for you</span><span>One column a day</span></>
+                : <><span><i className="dot" />In the ledger</span><span><i className="dot no" />You said no</span><span><i className="pill" />Waits for you</span></>}
+            </p>
           )}
-      </ol>
+          <h2 className="sr-only">Changes over time: one lane for each agent, and one for you</h2>
+          {first === null ? null
+            : long ? <Days lanes={lanesOf(new Set([...(agents.data ?? []).map((p) => p.id), ...ms.map((m) => m.lane)]))} days={days} now={now} cards={cards.data ?? []} view={view} phone={phone} />
+            : view === "table" ? <ChangeTable ms={ms} />
+            : phone ? <DayList ms={ms} now={now} />
+            : <Lanes lanes={busy} ms={ms} now={now} />}
+          {first !== null && !long && view === "chart" && idle.length > 0 && <p className="hnt">No changes from {list(idle)}.</p>}
+          <Lower kinds={kinds} entries={entries} view={view} reads={reads.data?.entries} loading={world.isPending || reads.isPending} />
+        </>
+      )}
     </div>
   );
 }
 
-const w = (v: number, max: number, room = 80): CSSProperties => ({ width: `${(v / Math.max(1, max)) * room}%` });
+/** "a, b and c" */
+const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0] ?? "");
 
-/** One chart card. Its body has one height in every state and range, and scrolls inside: a pick never moves the page. */
-function Chart(props: { id: string; title: string; legend: ReactNode; children: ReactNode }) {
-  return (
-    <section className="card cc" aria-labelledby={props.id}>
-      <h2 id={props.id}>{props.title}</h2>
-      <p className="cs">{props.legend}</p>
-      <div className="cbody">{props.children}</div>
-    </section>
-  );
+/** "Rules", "Commitments", … with their counts: the world's counts, and the commitments from tasks. */
+function ledgerKinds(counts: Record<string, number> | undefined, commitments: number | undefined) {
+  if (!counts) return [];
+  return [["tasks", commitments ?? 0] as const, ...Object.entries(counts)].map(([ns, n]) => ({ ns, n, k: kindOfNoun(ns) }))
+    .filter((x) => x.n > 0).sort((a, b) => b.n - a.n);
 }
 
-function AgentsChart(p: { label: string; changes?: Record<string, number>; reads?: { who: string; reads: number }[]; list?: Principal[]; loading: boolean }) {
-  const ids = new Set([...(p.list ?? []).map((x) => x.id), ...(p.reads ?? []).map((x) => x.who),
-    ...Object.keys(p.changes ?? {}).filter((k) => !["owner", "ken", "unknown"].includes(k))]);
-  const rows = [...ids].map((id) => ({ id, r: p.reads?.find((x) => x.who === id)?.reads ?? 0, n: p.changes?.[id] ?? 0, p: p.list?.find((x) => x.id === id) }))
-    .filter((x) => !x.p?.revoked || x.r + x.n > 0)       // a revoked agent shows only while its reads or writes are in range
-    .sort((a, b) => b.r + b.n - (a.r + a.n) || a.id.localeCompare(b.id));
-  const max = Math.max(1, ...rows.flatMap((x) => [x.r, x.n]));
+const ansW = (m: Mark) => m.ans === "wait" ? "waits for you" : m.ans === "applied" ? "applied at once"
+  : `you said ${m.ans}${m.aAt !== undefined && m.aAt !== m.at ? ` at ${hm(m.aAt)}` : ""}`;
+const nameOf = (lane: string) => (lane === YOU ? "you" : lane === "ken" ? "Ken" : lane === "unknown" ? "someone" : lane);
+const tip = (m: Mark) => `${hm(m.at)} · ${nameOf(m.lane)} ${m.verb} ${m.entry} · ${ansW(m)}`;
+
+// ── the short ledger: named marks on the lanes ──
+function Lanes({ lanes, ms, now }: { lanes: Lane[]; ms: Mark[]; now: number }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [pick, setPick] = useState<string | null>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(([e]) => setWidth(Math.round(e!.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const [hw, tw] = width >= 1060 ? [176, 150] : [150, 128];
+  const W = Math.max(200, width - hw - tw - 16);
+  const sc = scale([...ms.map((m) => m.at), ...ms.flatMap((m) => (m.aAt === undefined ? [] : [m.aAt])), now], W);
+  const picked = pick ? ms.filter((m) => pick.split(",").includes(m.id)) : [];
+
+  // the axis: now, each day's start, the folds, then the hours that fit
+  const mids: number[] = [];
+  sc.segs.forEach((g) => { for (let t = startOfDay(g.lo) + DAY; t <= g.hi; t += DAY) mids.push(t); });
+  const labels = axis(W, [
+    { x: W, t: `now ${hm(now)}`, al: "e", now: true },
+    { x: 0, t: short.format(sc.segs[0]!.lo), al: "s" },
+    ...mids.map((t) => ({ x: sc.x(t), t: short.format(t) })),
+    ...sc.folds.map((f) => ({ x: f.x + f.w / 2, t: `${Math.round(f.gap / 3_600_000)} h quiet` })),
+    ...sc.segs.flatMap((g) => {
+      const out = [];
+      for (let t = Math.ceil(g.lo / 3_600_000) * 3_600_000; t <= g.hi; t += 3_600_000) if (!mids.includes(t)) out.push({ x: sc.x(t), t: hm(t) });
+      return out;
+    }),
+  ]);
+
+  // arrows move through the marks in time order; Esc closes the pick
+  const keys = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && pick) return setPick(null);
+    const all = [...(box.current?.querySelectorAll<HTMLButtonElement>(".mk") ?? [])].sort((a, b) => +a.dataset.x! - +b.dataset.x!);
+    const i = all.indexOf(e.target as HTMLButtonElement);
+    if (i < 0 || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
+    e.preventDefault();
+    all[Math.max(0, Math.min(all.length - 1, i + (e.key === "ArrowRight" ? 1 : -1)))]?.focus();
+  };
+
   return (
-    <Chart id="c-rw" title="Reads and writes by agent"
-      legend={<><span><span className="lgk y" /> Reads</span><span><span className="lgk n" /> Writes</span><span>{p.label}</span></>}>
-      {p.loading ? <State>Loading…</State> : !rows.length ? <State>No agent yet. Plug one in on Agents.</State> : (
-        <div className="pb">
-          {rows.map((x) => (
-            <div key={x.id} className="rw">
-              <span className="who"><Face actor={{ key: x.id, kind: "agent", name: x.id }} size={24} platform={x.p?.platform} off={x.p?.revoked} /><span>{x.id}</span></span>
-              {!x.r && !x.n ? <span className="dim">No reads or writes in this range</span> : (
-                <span className="rw2">
-                  <span className="tr">
-                    {x.p && !canRead(x.p.rights) ? <span className="v dim">Write-only: reads nothing</span>
-                      : <><span className="br" style={w(x.r, max)} /><span className="v">{plural(x.r, "read")}</span></>}
-                  </span>
-                  <span className="tr"><span className="br n" style={w(x.n, max)} /><span className="v">{plural(x.n, "write")}</span></span>
+    <>
+      <div className="lanes" ref={box} style={{ "--hw": `${hw}px`, "--tw": `${tw}px` } as CSSProperties} onKeyDown={keys}>
+        {width > 0 && lanes.map((l) => {
+          const mine = ms.filter((m) => m.lane === l.key);
+          const gs = groups(mine);
+          const items = gs.map((g) => {
+            const x = sc.x(g[0]!.at), x2 = sc.x(g[g.length - 1]!.at);
+            const lb = label(g);
+            const w0 = g.length > 1 ? x2 - x + 8 : 8;
+            return { x, x2, w0, w: w0 + 6 + textW(lb) + (g[0]!.ans === "wait" ? 22 : 6), wait: g[0]!.ans === "wait", g, lb };
+          });
+          const { at, rows } = place(items, W);
+          const Y = [["50%"], ["30%", "70%"], ["22%", "50%", "78%"]][rows - 1]!;
+          const n = mine.filter((m) => l.key !== YOU || m.aAt === undefined).length;
+          const waits = mine.filter((m) => m.ans === "wait").length;
+          const answers = l.key === YOU ? ms.filter((m) => m.aAt !== undefined) : [];
+          return (
+            <div key={l.key} className={l.key === YOU ? "lane you" : "lane"}>
+              <div className="lnh">
+                <Face actor={l.actor} size={24} platform={l.p?.platform} off={l.p?.revoked} />
+                <span>
+                  {l.p ? <Link to={`/agents/${encodeURIComponent(l.key)}`}><b>{l.actor.name}</b></Link> : <b>{l.actor.name}</b>}
+                  <small>{l.sub}</small>
                 </span>
-              )}
+              </div>
+              <div className="lp" style={{ height: [44, 64, 84][rows - 1] }}>
+                {answers.map((m) => (
+                  <i key={`a${m.id}`} className={`an1 ${m.ans === "no" ? "no" : ""}`} style={{ left: sc.x(m.aAt!) }}
+                    title={`${hm(m.aAt!)} · you said ${m.ans === "no" ? "no" : "yes"}: ${m.entry}`} />
+                ))}
+                {items.map((it, i) => {
+                  const k = it.g.map((m) => m.id).join(",");
+                  const { row, flip, label: showLb } = at[i]!;
+                  const t = it.g.length > 1 ? `${hm(it.g[0]!.at)}–${hm(it.g[it.g.length - 1]!.at)} · ${nameOf(l.key)}: ${it.lb}` : tip(it.g[0]!);
+                  return (
+                    <button key={k} type="button" className={`mk ${it.g.length > 1 ? "ses" : it.g[0]!.ans}${flip ? " flip" : ""}${showLb ? "" : " nolab"}`}
+                      data-x={it.x} aria-pressed={pick === k} aria-label={t} title={t} onClick={() => setPick(pick === k ? null : k)}
+                      style={{ "--x": `${flip ? it.x2 : it.x}px`, "--y": Y[row] } as CSSProperties}>
+                      {it.g.length > 1 ? (
+                        <span className="sp" style={{ width: it.x2 - it.x + 8 }}>
+                          {it.g.map((m) => <i key={m.id} className={m.ans} style={{ left: sc.x(m.at) - it.x }} />)}
+                        </span>
+                      ) : <i />}
+                      <span className="lb">{it.lb}</span>
+                    </button>
+                  );
+                })}
+                {!mine.length && !answers.length && <span className="nil">{l.p?.revoked ? "Revoked" : "No changes"}</span>}
+              </div>
+              <div className="lt">
+                {l.key === YOU ? (
+                  <><b>{plural(answers.length, "answer")}</b><span>{answers.filter((m) => m.ans !== "no").length} yes · {answers.filter((m) => m.ans === "no").length} no</span></>
+                ) : n ? (
+                  <><b>{plural(n, "change")}</b>{waits > 0 && <span><Waits n={waits} /></span>}</>
+                ) : "no changes"}
+              </div>
             </div>
-          ))}
+          );
+        })}
+        <div className="ovl" aria-hidden="true">
+          {sc.folds.map((f) => <span key={f.x} className="fold" style={{ left: f.x, width: f.w }} />)}
+          {mids.map((t) => <span key={t} className="mdl" style={{ left: sc.x(t) }} />)}
+          <span className="nwl" style={{ left: sc.x(now) }} />
         </div>
-      )}
-    </Chart>
+        <div className="xa" aria-hidden="true">
+          {labels.map((l) => <span key={`${l.x}${l.t}`} className={`${l.al ?? ""}${l.now ? " now" : ""}`} style={{ left: l.x }}>{l.t}</span>)}
+        </div>
+      </div>
+      <div className="dt" role="region" aria-label="The picked changes" aria-live="polite">
+        {picked.length ? <Picked ms={picked} onClose={() => setPick(null)} /> : <p className="hnt">Pick a change to see it. The arrow keys move between changes; Esc closes.</p>}
+      </div>
+    </>
   );
 }
 
-const TYPES: [string, string, IconName][] = [["fact", "New fact", "plus"], ["change", "Change", "pen"],
-  ["commitment", "Commitment", "commitment"], ["conflict", "Conflict", "alert"]];
-
-/** A waiting card's type, as the engine gives an answered one (changes() `type`). */
-export function cardType(c: Card): string {
-  const t = c.type ?? "belief";
-  return t === "task" || t === "act" ? "commitment" : t === "identity" ? "conflict" : t === "retire" || t === "links" ? "change"
-    : t === "belief" && c.existing ? "conflict" : t === "belief" && c.current ? "change" : "fact";
+/** The name on a mark: what it changed, or "6 changes" for a span. A card that waits asks: "Ines?" */
+function label(g: Mark[]): string {
+  if (g.length > 1) return plural(g.length, "change");
+  const m = g[0]!;
+  return m.ans === "wait" ? `${m.entry}?` : m.entry;
 }
 
-function CardsChart(p: { label: string; answers?: Record<string, Record<string, number>>; cards: Card[]; loading: boolean }) {
-  const waiting: Record<string, number> = {};
-  p.cards.forEach((c) => (waiting[cardType(c)] = (waiting[cardType(c)] ?? 0) + 1));
-  // "not the same" is a no to the merge; "could not apply" was a yes that nothing could carry out. A conflict
-  // is settled by either answer: it counts as a yes (v10).
-  const rows = TYPES.map(([t, label, icon]) => {
-    const a = p.answers?.[t] ?? {};
-    const y = (a.yes ?? 0) + (a.failed ?? 0), n = (a.no ?? 0) + (a.not_same ?? 0);
-    return { t, label, icon, y: t === "conflict" ? y + n : y, n: t === "conflict" ? 0 : n, wt: waiting[t] ?? 0 };
+function Picked({ ms, onClose }: { ms: Mark[]; onClose: () => void }) {
+  const t1 = ms[0]!.at, t2 = ms[ms.length - 1]!.at;
+  const by = (a: Mark["ans"][]) => ms.filter((m) => a.includes(m.ans)).length;
+  const sum = ms.length > 1 ? [`${ms.length} changes`, by(["yes", "applied"]) && `${by(["yes", "applied"])} in the ledger`, by(["no"]) && `${by(["no"])} no`,
+    by(["wait"]) && waitsW(by(["wait"]))].filter(Boolean).join(" · ")
+    : ms[0]!.ans === "wait" ? "Waits for you" : ms[0]!.ans === "no" ? "You said no: nothing went into the ledger" : "In the ledger";
+  return (
+    <>
+      <div className="dth">
+        <h3>{nameOf(ms[0]!.lane) === "you" ? "You" : nameOf(ms[0]!.lane)} · {short.format(t1)}, {hm(t1)}{t2 > t1 ? `–${hm(t2)}` : ""}</h3>
+        <p>{sum}</p>
+        <button type="button" className="lnk" onClick={onClose}>Close</button>
+      </div>
+      <ul className="rows">{ms.map((m) => <ChangeRow key={m.id} m={m} />)}</ul>
+    </>
+  );
+}
+
+function ChangeRow({ m }: { m: Mark }) {
+  const to = m.ans === "wait" ? "/" : m.c && m.ans !== "no" ? entryLink(m.c) : undefined;
+  const actor: Actor = m.lane === YOU ? { key: "you", kind: "you", name: "You" } : m.lane === "ken" ? { key: "ken", kind: "ken", name: "Ken" }
+    : { key: m.lane, kind: m.lane === "unknown" ? "unknown" : "agent", name: m.lane === "unknown" ? "Someone" : m.lane };
+  return (
+    <li>
+      <Face actor={actor} size={20} />
+      <span><b>{actor.name}</b> {m.verb} {to ? <Link to={to}>{m.entry}</Link> : m.entry}</span>
+      <span className="when">{hm(m.at)} · {m.ans === "wait" ? <Waits n={1}>waits for you</Waits> : ansW(m)}</span>
+    </li>
+  );
+}
+
+/** A phone: the changes as a list, by day, newest first. */
+function DayList({ ms, now }: { ms: Mark[]; now: number }) {
+  const ds = [...new Set(ms.map((m) => dayKey(m.at)))].sort().reverse();
+  return (
+    <div className="days">
+      {ds.map((d) => (
+        <section key={d}>
+          <h3>{dayKey(now) === d ? "Today" : longDay.format(parseLocal(d))}</h3>
+          <ul className="rows">{ms.filter((m) => dayKey(m.at) === d).reverse().map((m) => <ChangeRow key={m.id} m={m} />)}</ul>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function ChangeTable({ ms }: { ms: Mark[] }) {
+  return (
+    <div className="tblx">
+      <table className="tbl">
+        <thead><tr><th>When</th><th>Who</th><th>Change</th><th>Answer</th></tr></thead>
+        <tbody>
+          {[...ms].reverse().map((m) => (
+            <tr key={m.id}>
+              <td className="nw">{short.format(m.at)}, {hm(m.at)}</td>
+              <td className="nw">{nameOf(m.lane)}</td>
+              <td>{m.verb} {m.entry}</td>
+              <td className="nw">{m.ans === "wait" ? <Waits n={1}>Waits for you</Waits> : ansW(m)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ── a long ledger: one column a day in each lane, from one changes() read for each day ──
+type Cell = { yes: number; no: number; wait: number };
+function Days({ lanes, days, now, cards, view, phone }: { lanes: Lane[]; days: number; now: number; cards: Card[]; view: "chart" | "table"; phone: boolean }) {
+  const starts = Array.from({ length: days }, (_, i) => startOfDay(now) - (days - 1 - i) * DAY);
+  const qs = useQueries({
+    queries: starts.map((lo) => ({ queryKey: ["changes", "day", lo], queryFn: () => api.changes(isoLocal(lo), isoLocal(Math.min(lo + DAY, now))), staleTime: lo + DAY < now ? Infinity : 0 })),
   });
-  const max = Math.max(1, ...rows.map((x) => x.y + x.n + x.wt));
-  const answered = rows.reduce((t, x) => t + x.y + x.n, 0);
-  const waits = rows.reduce((t, x) => t + x.wt, 0);
+  const [pick, setPick] = useState<string | null>(null);
+  const cell = (i: number, lane: string): Cell => {
+    const c = qs[i]?.data?.counts;
+    const wait = cards.filter((k) => (k.who ?? "unknown") === lane && k.at && dayKey(parseLocal(k.at)) === dayKey(starts[i]!)).length;
+    if (lane === YOU) {
+      const a = Object.values(c?.answers ?? {});
+      return { yes: a.reduce((t, x) => t + (x.yes ?? 0), 0), no: a.reduce((t, x) => t + (x.no ?? 0) + (x.not_same ?? 0), 0), wait: 0 };
+    }
+    const a = c?.answers?.[lane] ?? {};
+    return { yes: c?.by_who?.[lane] ?? 0, no: (a.no ?? 0) + (a.not_same ?? 0), wait };
+  };
+  if (qs.some((q) => q.isPending)) return <State>Loading {days} days…</State>;
+  const failed = qs.find((q) => q.isError);
+  if (failed) return <State retry={() => qs.forEach((q) => q.isError && void q.refetch())}>Could not load a day: {failed.error?.message}</State>;
+  const every = lanes.map((l) => ({ l, cells: starts.map((_, i) => cell(i, l.key)) }));
+  const grid = every.filter((g) => g.l.key === YOU || g.cells.some((c) => c.yes + c.no + c.wait > 0));
+  const idle = every.filter((g) => !grid.includes(g)).map((g) => g.l.key);
+  const tot = (cs: Cell[], k: keyof Cell) => cs.reduce((t, c) => t + c[k], 0);
+  if (view === "table" || phone) {
+    return (
+      <div className="tblx">
+        <table className="tbl">
+          <thead><tr><th>Day</th><th className="num">Changes</th><th className="num">In the ledger</th><th className="num">No</th><th className="num">Waits for you</th></tr></thead>
+          <tbody>
+            {[...starts].reverse().map((d) => {
+              const i = starts.indexOf(d);
+              const cs = grid.filter((g) => g.l.key !== YOU).map((g) => g.cells[i]!);
+              return (
+                <tr key={d}><td className="nw">{short.format(d)}</td><td className="num">{tot(cs, "yes") + tot(cs, "no") + tot(cs, "wait")}</td>
+                  <td className="num">{tot(cs, "yes")}</td><td className="num">{tot(cs, "no")}</td><td className="num">{tot(cs, "wait")}</td></tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+  const mx = Math.max(1, ...grid.flatMap((g) => g.cells.map((c) => c.yes + c.no + c.wait)));
+  const h = (v: number) => `${Math.max(2, Math.round((v / mx) * 32))}px`;
+  const [pl, pi] = (pick ?? ":").split(":");
+  const pc = pick ? grid.find((g) => g.l.key === pl)?.cells[+pi!] : undefined;
   return (
-    <Chart id="c-cards" title="Cards answered"
-      legend={<><span><span className="lgk y" /> Yes</span><span><span className="lgk n" /> No</span><span><span className="lgk w" /> Waits for you</span>
-        <span>{answered} answered · {waits} waiting</span></>}>
-      {p.loading ? <State>Loading…</State> : !answered && !waits ? <State>No card in this range. A write Ken is not sure of becomes a card for you.</State> : (
-        <div className="pb">
-          {rows.map((x) => (
-            <div key={x.t} className="rw">
-              <span className="tyk"><Icon name={x.icon} />{x.label}</span>
-              <span className="tr">
-                <span className="pbar" style={w(x.y + x.n + x.wt, max, 80)} role="img" aria-label={`${x.y} yes, ${x.n} no, ${x.wt} waiting`}>
-                  {x.y > 0 && <i className="y" style={{ flex: x.y }} />}
-                  {x.n > 0 && <i className="n" style={{ flex: x.n }} />}
-                  {x.wt > 0 && <i className="w" style={{ flex: x.wt }} />}
-                </span>
-                <span className="v">{x.y + x.n + x.wt}</span>
-              </span>
+    <>
+      <div className="lanes long" style={{ "--hw": "176px", "--tw": "150px" } as CSSProperties}>
+        {grid.map(({ l, cells }) => (
+          <div key={l.key} className={l.key === YOU ? "lane you" : "lane"}>
+            <div className="lnh">
+              <Face actor={l.actor} size={24} platform={l.p?.platform} off={l.p?.revoked} />
+              <span>{l.p ? <Link to={`/agents/${encodeURIComponent(l.key)}`}><b>{l.actor.name}</b></Link> : <b>{l.actor.name}</b>}<small>{l.sub}</small></span>
             </div>
-          ))}
+            <div className="lp stp" style={{ "--n": days } as CSSProperties}>
+              {cells.map((c, i) => c.yes + c.no + c.wait === 0 ? <span key={i} /> : (
+                <button key={i} type="button" className="dc" aria-pressed={pick === `${l.key}:${i}`} onClick={() => setPick(pick === `${l.key}:${i}` ? null : `${l.key}:${i}`)}
+                  title={`${short.format(starts[i]!)} · ${nameOf(l.key)}: ${c.yes} in the ledger, ${c.no} no${c.wait ? `, ${waitsW(c.wait)}` : ""}`}
+                  aria-label={`${short.format(starts[i]!)} · ${nameOf(l.key)}: ${c.yes} in the ledger, ${c.no} no${c.wait ? `, ${waitsW(c.wait)}` : ""}`}>
+                  {c.yes > 0 && <i className="y" style={{ height: h(c.yes) }} />}
+                  {c.no > 0 && <i className="n" style={{ height: h(c.no) }} />}
+                  {c.wait > 0 && <i className="wt" style={{ height: h(c.wait) }} />}
+                </button>
+              ))}
+            </div>
+            <div className="lt">
+              {l.key === YOU ? <><b>{plural(tot(cells, "yes") + tot(cells, "no"), "answer")}</b><span>{tot(cells, "yes")} yes · {tot(cells, "no")} no</span></>
+                : <><b>{plural(tot(cells, "yes") + tot(cells, "no") + tot(cells, "wait"), "change")}</b>{tot(cells, "wait") > 0 && <span><Waits n={tot(cells, "wait")} /></span>}</>}
+            </div>
+          </div>
+        ))}
+        <div className="xa dx" aria-hidden="true" style={{ "--n": days } as CSSProperties}>
+          {starts.map((d, i) => <span key={d}>{i === days - 1 ? "today" : days <= 10 || new Date(d).getDay() === 1 ? short.format(d).slice(4) : ""}</span>)}
         </div>
-      )}
-    </Chart>
+      </div>
+      {idle.length > 0 && <p className="hnt">No changes in these days from {list(idle)}.</p>}
+      <div className="dt" role="region" aria-label="The picked day" aria-live="polite">
+        {pc ? (
+          <div className="dth">
+            <h3>{pl === YOU ? "You" : pl} · {short.format(starts[+pi!]!)}</h3>
+            <p>{pc.yes} in the ledger · {pc.no} no{pc.wait ? ` · ${waitsW(pc.wait)}` : ""}</p>
+            {pl !== YOU && <Link className="lnk" to={`/ledger/commitments?by=${encodeURIComponent(pl!)}`}>Changed by {pl} in the Ledger</Link>}
+            <button type="button" className="lnk" onClick={() => setPick(null)}>Close</button>
+          </div>
+        ) : <p className="hnt">Pick a day to see it.</p>}
+      </div>
+    </>
   );
 }
 
-function KindsChart(p: { label: string; byKind?: Record<string, number>; loading: boolean }) {
-  const rows = Object.entries(p.byKind ?? {}).sort((a, b) => b[1] - a[1]);
-  const max = Math.max(1, ...rows.map((x) => x[1]));
+// ── the lower row: what is in the ledger, and what the agents read most ──
+function Lower(p: { kinds: ReturnType<typeof ledgerKinds>; entries: number; view: "chart" | "table"; reads?: { entry: string; kind: string | null; key: string; count: number }[]; loading: boolean }) {
+  const most = (p.reads ?? []).slice(0, 8);
+  const bars = (rows: { key: string; name: ReactNode; n: number }[]) => {
+    const mx = Math.max(1, ...rows.map((r) => r.n));
+    return p.view === "table" ? (
+      <table className="tbl"><tbody>{rows.map((r) => <tr key={r.key}><td>{r.name}</td><td className="num">{r.n.toLocaleString("en-GB")}</td></tr>)}</tbody></table>
+    ) : (
+      <ul className="hb">{rows.map((r) => <li key={r.key}><span className="nm">{r.name}</span><span className="tr"><i style={{ width: `${(r.n / mx) * 72}%` }} /><b>{r.n.toLocaleString("en-GB")}</b></span></li>)}</ul>
+    );
+  };
   return (
-    <Chart id="c-kind" title="Changes by kind" legend={<span>{p.label}. Writes and card answers, by the kind they touch.</span>}>
-      {p.loading ? <State>Loading…</State> : !rows.length ? <State>No change in this range.</State> : (
-        <div className="hb2">
-          {rows.map(([k, n]) => {
-            const kind = kindOfNoun(k);
-            return (
-            <div key={k} className="rw">
-              {kind ? <Link className="chip" to={`/ledger/${kind.seg}`}><Icon name={kind.icon} /><span>{kind.label}</span></Link>
-                : <span className="chip"><Icon name="ledger" /><span>{k === "batch" ? "Set-up batches" : kindLabel(k)}</span></span>}
-              <span className="tr"><span className="br" style={w(n, max, 85)} /><span className="v">{n}</span></span>
-            </div>
-            );
-          })}
-        </div>
-      )}
-    </Chart>
-  );
-}
-
-function MostRead(p: { label: string; entries?: { entry: string; kind: string | null; key: string; count: number }[]; readers: string[]; loading: boolean }) {
-  const rows = (p.entries ?? []).slice(0, 8);
-  const max = Math.max(1, ...rows.map((x) => x.count));
-  return (
-    <Chart id="c-read" title="Most read"
-      legend={<span>{p.label}{p.readers.length ? `, by ${p.readers.join(", ")}` : ""}. A read that asks for one entry by name.</span>}>
-      {p.loading ? <State>Loading…</State> : !rows.length ? <State>No agent asked for an entry by name in this range.</State> : (
-        <div className="hb2">
-          {rows.map((x) => {
-            const k = x.kind ? kindOfNoun(x.kind) : undefined;
-            return (
-            <div key={`${x.kind}:${x.key}`} className="rw">
-              {k ? <Link className="chip" title={x.entry} to={entryPath(k, x.key)}><Icon name={k.icon} /><span>{x.entry}</span></Link>
-                : <span className="chip" title={x.entry}><span>{x.entry}</span></span>}
-              <span className="tr"><span className="br" style={w(x.count, max, 85)} /><span className="v">{x.count}</span></span>
-            </div>
-            );
-          })}
-        </div>
-      )}
-    </Chart>
+    <div className="two">
+      <section>
+        <h2>What's in the ledger <span>· {plural(p.entries, "entry", "entries")}</span></h2>
+        {p.loading && !p.kinds.length ? <State>Loading…</State> : !p.kinds.length ? <p className="hnt">Nothing in the ledger yet.</p>
+          : bars(p.kinds.map((k) => ({ key: k.ns, n: k.n, name: k.k ? <Link to={`/ledger/${k.k.seg}`}>{k.k.label}</Link> : k.ns })))}
+      </section>
+      <section>
+        <h2>Most read by agents <span>· since it began</span></h2>
+        {p.loading && !most.length ? <State>Loading…</State> : !most.length ? <p className="hnt">Your agents have not asked for an entry by name yet.</p>
+          : bars(most.map((r) => {
+            const k = r.kind ? kindOfNoun(r.kind) : undefined;
+            return { key: `${r.kind}:${r.key}`, n: r.count, name: k ? <Link to={entryPath(k, r.key)}>{r.entry}</Link> : r.entry };
+          }))}
+      </section>
+    </div>
   );
 }

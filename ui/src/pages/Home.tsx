@@ -2,7 +2,7 @@
 // first. Each fact shows in one place: the lanes show what landed and what waits, Needs you is the one place
 // that asks, Due owns the week. The one count of what waits is the badge in the sidebar.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type Card, type Commitment, api } from "../api";
 import { DueRail } from "../home/DueRail";
 import { buildLanes, cardLabel, type Session } from "../home/model";
@@ -13,6 +13,11 @@ import { Boundary, toast } from "../parts";
 import { isoLocal, lastVisit, markSeen } from "../time";
 
 const omit = <T,>(o: Record<string, T>, k: string) => Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
+
+/** How long an answer waits before it goes to the engine: Undo takes it back in that time. An object, so a test
+ *  can set it. */
+export const undoWindow = { ms: 5000 };
+type Held = { card: Card; yes: boolean };
 
 export function Home() {
   const qc = useQueryClient();
@@ -33,6 +38,8 @@ export function Home() {
   const tasks = useQuery({ queryKey: ["tasks"], queryFn: () => api.tasks(), staleTime: Infinity, refetchOnWindowFocus: false });
   const [session, setSession] = useState<Session>({ answers: {}, ticks: {}, gone: {} });
   const [busy, setBusy] = useState(false);
+  const [held, setHeld] = useState<Held | null>(null);   // the last answer, not sent yet: Undo takes it back
+  const hold = useRef<{ answer: Held; timer: number } | null>(null);
   const [front, setFront] = useState("");
   const [skips, setSkips] = useState<Record<string, number>>({});
   const slot = useRef<HTMLDivElement>(null);
@@ -53,16 +60,54 @@ export function Home() {
     setFront((f) => (f === id ? "" : f));
   };
 
+  // an answer shows as given at once and goes to the engine after the undo window: on the next answer, when you
+  // leave Home, or when the page closes, it goes at once.
+  const answer = (card: Card, yes: boolean) => {
+    flush();
+    setSession((s) => ({ ...s, answers: { ...s.answers, [card.card_id]: { card, yes, at: Date.now() } } }));
+    hold.current = { answer: { card, yes }, timer: window.setTimeout(flush, undoWindow.ms) };
+    setHeld({ card, yes });
+  };
+  // send the held answer now. `closing`: the page closes, so the call must outlive it
+  const flush = (closing = false) => {
+    const h = hold.current;
+    if (!h) return;
+    clearTimeout(h.timer);
+    hold.current = null;
+    setHeld(null);
+    send(h.answer.card, h.answer.yes, closing);
+  };
+  // Undo: the answer never leaves the page; the card comes back to the front
+  const takeBack = () => {
+    const h = hold.current;
+    if (!h) return;
+    clearTimeout(h.timer);
+    hold.current = null;
+    setHeld(null);
+    const id = h.answer.card.card_id;
+    setSession((s) => ({ ...s, answers: omit(s.answers, id) }));
+    setFront(id);
+  };
+  const flushRef = useRef(flush);
+  useEffect(() => { flushRef.current = flush; });
+  useEffect(() => {
+    const close = () => flushRef.current(true);
+    addEventListener("pagehide", close);
+    return () => {
+      removeEventListener("pagehide", close);
+      flushRef.current();   // you leave Home: the answer goes now
+    };
+  }, []);
+
   // an answer counts only when Ken took it (applied, rejected, queued). Otherwise the page says what
   // happened and reads the cards again; a card that failed goes behind the one you now read.
-  const answer = (card: Card, yes: boolean) => {
+  const send = (card: Card, yes: boolean, closing: boolean) => {
     const id = card.card_id;
     setBusy(true);
-    setSession((s) => ({ ...s, answers: { ...s.answers, [id]: { card, yes, at: Date.now() } } }));
     const undo = (gone: boolean) => setSession((s) => ({
       ...s, answers: omit(s.answers, id), gone: gone ? { ...s.gone, [id]: card } : s.gone,
     }));
-    api.decide(id, yes).then(
+    api.decide(id, yes, closing).then(
       (r) => {
         if (r.outcome === "applied" || r.outcome === "rejected") toast(`${card.show.done[yes ? 0 : 1]}.`);
         else if (r.outcome === "queued") toast("Ken saves your answer when its engine runs.");
@@ -131,7 +176,7 @@ export function Home() {
         <Boundary>
           <NeedsYou cards={visit} queue={queue} answered={answered} busy={busy} loading={cards.isPending}
             failed={cards.isError} retry={() => void cards.refetch()} now={now} slot={slot} onAnswer={answer}
-            onSkip={toEnd} />
+            onSkip={toEnd} held={held && (held.yes ? held.card.show.yes : held.card.show.no)} onUndo={takeBack} />
         </Boundary>
         <Boundary>
           <DueRail tasks={open} ticks={session.ticks} loading={tasks.isPending} failed={tasks.isError}

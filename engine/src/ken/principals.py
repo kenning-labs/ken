@@ -118,15 +118,22 @@ def _hash(token: str) -> str:
 _TOUCHED: dict[str, int] = {}             # token hash -> when its last_used_at was last written (ms)
 
 
+class Paused(PermissionError):
+    """A live token of a principal the owner paused: the HTTP gate refuses the call with this text."""
+
+
 async def by_token(token: str) -> Principal | None:
-    """The principal a stored token belongs to, or None (unknown or revoked). It stamps nothing: the
-    HTTP gate calls touch() once the call has succeeded."""
+    """The principal a stored token belongs to, or None (unknown or revoked). A paused principal raises
+    Paused. It stamps nothing: the HTTP gate calls touch() once the call has succeeded."""
     if not token:
         return None
     async with _db.get_db() as c:
         row = await (await c.execute(
-            "SELECT t.principal FROM tokens t JOIN principals p ON p.id = t.principal "
+            "SELECT t.principal, p.paused_at FROM tokens t JOIN principals p ON p.id = t.principal "
             "WHERE t.hash=? AND t.revoked_at IS NULL AND p.revoked_at IS NULL", (_hash(token),))).fetchone()
+    if row and row["paused_at"]:
+        raise Paused(f"forbidden: this agent ({row['principal']}) is paused by the owner. Its token, rights and "
+                     "data stay; it works again when the owner resumes it.")
     return await resolve(row["principal"]) if row else None
 
 
@@ -206,7 +213,7 @@ async def add(name: str, rights: list[str] | None, platform: str = "", *, new: b
                                  else f"'{name}' is revoked; give --rights to make it live again")
             await c.execute("INSERT INTO principals (id, rights, created_at, platform) VALUES (?,?,?,?) "
                             "ON CONFLICT(id) DO UPDATE SET rights=excluded.rights, created_at=excluded.created_at, "
-                            "platform=excluded.platform, revoked_at=NULL",
+                            "platform=excluded.platform, revoked_at=NULL, paused_at=NULL",
                             (name, json.dumps(sorted(set(rights))), now, platform or None))
             # a token of the name's earlier life never works again (revoke() stamped each one; this makes sure)
             await c.execute("UPDATE tokens SET revoked_at=? WHERE principal=? AND revoked_at IS NULL", (now, name))
@@ -236,8 +243,23 @@ async def set_rights(name: str, rights: list[str]) -> bool:
     return cur.rowcount > 0
 
 
+async def set_paused(name: str, paused: bool) -> bool:
+    """Pause or resume the live principal `name`. Paused, each of its tokens is refused (Paused); its rights,
+    tokens and data stay, and Resume undoes it. False when there is no such principal, or it is revoked."""
+    async with _db.get_db() as c:
+        row = await (await c.execute("SELECT paused_at FROM principals WHERE id=? AND revoked_at IS NULL", (name,))).fetchone()
+        if row is None:
+            return False
+        if bool(row["paused_at"]) == paused:
+            return True                       # already so: no change, no audit row
+        await c.execute("UPDATE principals SET paused_at=? WHERE id=?", (now_ms() if paused else None, name))
+        await c.commit()
+    await _audit("paused" if paused else "resumed", name)
+    return True
+
+
 async def listing() -> list[dict]:
-    """Every principal made with `ken token add`, with its rights, platform, when it was made and revoked (ms
+    """Every principal made with `ken token add`, with its rights, platform, when it was made, revoked and paused (ms
     epoch) and its tokens (short ids only), each with last_used_at (ms epoch, None = never): when it last authenticated."""
     async with _db.get_db() as c:
         ps = await (await c.execute("SELECT * FROM principals ORDER BY created_at")).fetchall()
@@ -245,7 +267,7 @@ async def listing() -> list[dict]:
                                     "ORDER BY created_at")).fetchall()
     return [{"id": p["id"], "rights": json.loads(p["rights"]), "revoked": bool(p["revoked_at"]),
              "platform": p["platform"], "created_at": p["created_at"],
-             "revoked_at": p["revoked_at"],
+             "revoked_at": p["revoked_at"], "paused": bool(p["paused_at"]), "paused_at": p["paused_at"],
              "tokens": [{"id": t["hash"][:8], "revoked": bool(t["revoked_at"]), "last_used_at": t["last_used_at"]}
                         for t in ts if t["principal"] == p["id"]]}
             for p in ps]

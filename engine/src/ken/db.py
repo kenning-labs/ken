@@ -228,7 +228,8 @@ CREATE TABLE IF NOT EXISTS principals (
   rights      TEXT NOT NULL,                   -- json: ["read", "propose", ...]
   created_at  INTEGER NOT NULL,
   revoked_at  INTEGER,
-  platform    TEXT                             -- where it runs ("Claude Code"), set when it is made
+  platform    TEXT,                            -- where it runs ("Claude Code"), set when it is made
+  paused_at   INTEGER                          -- when the owner paused it: its tokens are refused until Resume
 );
 CREATE TABLE IF NOT EXISTS tokens (
   hash        TEXT PRIMARY KEY,                -- sha256 of the token
@@ -516,6 +517,7 @@ async def init_db() -> None:
         await _add_column(conn, "audit", "card", "TEXT")          # the card it went through (CARD)
         await _add_column(conn, "tokens", "last_used_at", "INTEGER")  # when the token last authenticated
         await _add_column(conn, "principals", "platform", "TEXT")     # where a caller runs, set when it is made
+        await _add_column(conn, "principals", "paused_at", "INTEGER")  # when the owner paused it; NULL = live
         await _add_column(conn, "changes", "valid_from", "INTEGER")   # NULL on older rows: their `at`
         await _add_column(conn, "chat_turns", "unsearched", "INTEGER")  # NULL = in the search index
         # the connector layer is gone (agents fetch through their own tools), and so are the

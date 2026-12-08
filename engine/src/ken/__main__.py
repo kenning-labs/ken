@@ -203,7 +203,8 @@ def _cmd_token(action: str, name: str, rights: str, token_id: str) -> int:
             for r in rows:
                 live = [t["id"] for t in r["tokens"] if not t["revoked"]]
                 print(f"{r['id']:<20} {','.join(r['rights']):<36} "
-                      + ("revoked" if r["revoked"] else f"tokens: {', '.join(live) or 'none'}"))
+                      + ("revoked" if r["revoked"] else ("paused · " if r["paused"] else "")
+                         + f"tokens: {', '.join(live) or 'none'}"))
             if not rows:
                 print("no principals yet: ken token add NAME --rights read,propose")
             return 0

@@ -57,7 +57,8 @@ async def test_a_new_token_is_shown_once_and_stored_as_its_hash(client):
     (made,) = listed.json()["principals"]
     assert made.pop("created_at") > 0
     assert made == {"id": "coder", "rights": ["propose:tasks", "read:tasks"], "revoked": False, "platform": "Claude Code",
-                    "revoked_at": None, "tokens": [{"id": new["id"], "revoked": False, "last_used_at": None}]}
+                    "revoked_at": None, "paused": False, "paused_at": None,
+                    "tokens": [{"id": new["id"], "revoked": False, "last_used_at": None}]}
     full_hash = hashlib.sha256(new["token"].encode()).hexdigest()
     assert new["token"] not in listed.text and full_hash not in listed.text  # no secret, no hash
     async with db.get_db() as c:
@@ -237,3 +238,42 @@ async def test_with_no_token_anywhere_no_caller_is_the_owner_of_these_routes(tmp
     await principals.add("phone", ["read"])                                 # the CLI makes the first token
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=mcp_server.http_app(None)), base_url="http://t") as c:
         assert (await c.get("/tokens")).status_code == 401                 # now the gate is on: a Bearer is needed
+
+
+async def test_a_paused_agent_is_refused_on_every_call_until_the_owner_resumes_it(client):
+    made = (await client.post("/tokens", headers=OWNER, json={"name": "coder", "rights": ["read", "propose"]})).json()
+    me = {"authorization": f"Bearer {made['token']}"}
+    calls = (("GET", "/today"), ("GET", "/pending"), ("POST", "/"), ("POST", "/mcp"))
+    assert (await client.get("/today", headers=me)).status_code == 200
+    for who in (me, AGENT, {}):                                              # only the owner pauses
+        assert (await client.patch("/tokens/coder", headers=who, json={"paused": True})).status_code in (401, 403)
+    r = await client.patch("/tokens/coder", headers=OWNER, json={"paused": True})
+    assert r.status_code == 200 and r.json() == {"name": "coder", "paused": True}
+    for method, path in calls:                                               # every call, the MCP endpoint too
+        r = await client.request(method, path, headers=me, content=b"hello")
+        assert r.status_code == 403 and "paused by the owner" in r.text, (path, r.status_code, r.text)
+    (p,) = (await client.get("/tokens", headers=OWNER)).json()["principals"]
+    assert p["paused"] and p["paused_at"] and p["rights"] == ["propose", "read"] and not p["revoked"]
+    assert [t["revoked"] for t in p["tokens"]] == [False]                    # its token and rights stay
+    assert (await client.patch("/tokens/coder", headers=me, json={"paused": False})).status_code == 403
+    r = await client.patch("/tokens/coder", headers=OWNER, json={"paused": False})
+    assert r.status_code == 200 and r.json() == {"name": "coder", "paused": False}
+    for method, path in calls[:3]:                                           # the same token works again
+        assert (await client.request(method, path, headers=me, content=b"hello")).status_code == 200, path
+    assert not (await client.get("/tokens", headers=OWNER)).json()["principals"][0]["paused"]
+    for body in ({"paused": "yes"}, {"paused": True, "rights": ["read"]}):
+        assert (await client.patch("/tokens/coder", headers=OWNER, json=body)).status_code == 400, body
+    assert (await client.patch("/tokens/nobody", headers=OWNER, json={"paused": True})).status_code == 404
+    async with db.get_db() as c:
+        rows = [(r["kind"], r["principal"]) for r in await (await c.execute(
+            "SELECT kind, principal FROM audit WHERE kind IN ('paused', 'resumed') AND ref='coder' ORDER BY rowid")).fetchall()]
+    assert rows == [("paused", "owner"), ("resumed", "owner")]
+
+
+async def test_a_revoked_paused_name_comes_back_live(client):
+    await client.post("/tokens", headers=OWNER, json={"name": "coder", "rights": ["read"]})
+    await client.patch("/tokens/coder", headers=OWNER, json={"paused": True})
+    await client.delete("/tokens/coder", headers=OWNER)
+    assert (await client.patch("/tokens/coder", headers=OWNER, json={"paused": False})).status_code == 404
+    made = (await client.post("/tokens", headers=OWNER, json={"name": "coder", "rights": ["read"], "new": True})).json()
+    assert (await client.get("/today", headers={"authorization": f"Bearer {made['token']}"})).status_code == 200

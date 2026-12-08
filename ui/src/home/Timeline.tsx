@@ -189,7 +189,7 @@ function PopItem({ it, now, onOpenCard, onTick }: Props & { it: Item }) {
       )}
       {it.task && (
         <Popover.Close asChild>
-          <button type="button" className="btn sm" onClick={() => onTick(it.task!)}>
+          <button type="button" className="btn" onClick={() => onTick(it.task!)}>
             <Icon name="check" />Mark done
           </button>
         </Popover.Close>

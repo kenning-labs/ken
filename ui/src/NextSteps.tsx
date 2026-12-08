@@ -137,7 +137,7 @@ function Paste({ cloud, text }: { cloud: boolean; text: string }) {
       <ol className={copied ? "nsst ok" : "nsst"}>
         <li>
           <b><span className="nb">1</span>Copy</b>
-          <button type="button" className="btn sm pri cp" onClick={() => void copy(text, "prompt").then((ok) => {
+          <button type="button" className="btn pri cp" onClick={() => void copy(text, "prompt").then((ok) => {
             if (!ok) return;
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
@@ -233,7 +233,7 @@ export function NextSteps({ open, onOpenChange }: { open: boolean; onOpenChange:
             </span>
             {/* hidden, not gone, on the first slide: Next never moves */}
             <button type="button" className="lnk" style={at === 0 ? { visibility: "hidden" } : undefined} onClick={() => setAt(at - 1)}>Back</button>
-            <button type="button" className="btn sm" onClick={() => (at < last ? setAt(at + 1) : close(false))}>
+            <button type="button" className="btn" onClick={() => (at < last ? setAt(at + 1) : close(false))}>
               {at < last ? "Next" : "Done"}
             </button>
           </div>

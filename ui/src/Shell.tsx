@@ -5,6 +5,7 @@ import { NavLink, Outlet, useLocation, useMatch } from "react-router";
 import { Unauthorized, api, bar, hosted, logout, tokens } from "./api";
 import { NextSteps, firstOpen } from "./NextSteps";
 import { Boundary, Icon, type IconName, KenMark, Platforms, toast } from "./parts";
+import { longDate } from "./time";
 
 // tab: on a phone, the page sits in the bottom tab bar; the others are icons in the top bar.
 // In the sidebar, Settings sits apart, at the foot.
@@ -65,6 +66,7 @@ export function Shell() {
   const home = useMatch({ path: "/", end: true });     // Home is wide: its timeline spans the window
   const location = useLocation();   // a page that broke shows its message; another page draws again
   const [steps, setSteps] = useState(firstOpen);
+  const [loaded] = useState(Date.now);   // the head's date: the day this page was loaded
   return (
     <div className="app">
       <aside className="side">
@@ -96,13 +98,14 @@ export function Shell() {
           </NavLink>
         ))}
       </nav>
-      <main className={(home ? "page wide" : "page") + (barUrl ? " barred" : "")}>
+      <main className={home ? "page wide" : "page"}>
         {barUrl && (
           <p className="bar">
             {line?.text}
             {line?.text && line.url && line.link && <> · <a href={line.url}>{line.link}</a></>}
           </p>
         )}
+        <header className="head"><p className="date">{longDate(loaded)}</p></header>
         <Platforms value={platforms}>
           <Boundary key={location.pathname}><Outlet /></Boundary>
         </Platforms>

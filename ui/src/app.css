@@ -1,108 +1,103 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; }
+/* one type scale. The base is a phone's and a touch screen's; a desktop with a mouse (the rule at the end of this
+   file) has its own: labels 12, body 13, names 14, the one focal heading 18. Weights: 400, 500 for names and
+   controls, 600 only for the focal heading. */
 body {
   background: var(--ground);
   color: var(--ink);
-  font: 400 14px/20px var(--font);
+  font: 400 15px/1.4 var(--font);
   font-synthesis: none;              /* never a faked italic or bold */
   -webkit-font-smoothing: antialiased;
 }
 em, i, cite { font-style: normal; }
-a { color: var(--sky); }
+a { color: inherit; text-decoration-color: var(--edge); text-underline-offset: 3px; }
+a:hover { text-decoration-color: currentColor; }
 button, input { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
 
-/* the shell: a sidebar and a centered column */
+/* the shell: a sidebar with a hairline, and the page beside it (up to 1320 px, centered) */
 .app { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
 .side {
   position: sticky; top: 0; height: 100vh; overflow: auto;
   display: flex; flex-direction: column;
-  padding: 14px 12px; border-right: 1px solid var(--hair);
+  padding: 12px 10px; box-shadow: 1px 0 0 var(--hair);
 }
 /* the account: the Ken mark and the ledger; a click opens its menu */
 .ws {
-  display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 14px; padding: 2px 6px;
+  display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 12px; padding: 4px 6px;
   border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); text-align: left; cursor: pointer;
 }
 .ws:hover, .ws[data-state="open"] { background: var(--row); }
 .ws .x { flex: 1; min-width: 0; }
-.ws b { display: block; font: 600 14px/20px var(--font); }
-.ws small { display: block; font: 400 12px/16px var(--font); color: var(--soft); }
+.ws b { display: block; font-weight: 500; }
+.ws small { display: block; font-size: 13px; line-height: 16px; color: var(--soft); }
 .logo {
-  flex: none; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center;
+  flex: none; width: 34px; height: 34px; border-radius: var(--r-md); display: grid; place-items: center;
   background: var(--pill); color: var(--sky);
 }
 .logo svg { width: 20px; height: 20px; }
 .nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
 .nav a {
-  display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px; border-radius: var(--r-sm);
-  color: var(--soft); text-decoration: none; font-weight: 500;
+  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; border-radius: var(--r-sm);
+  color: var(--soft); text-decoration: none;
 }
-.nav a:hover { background: var(--row); color: var(--ink); }
-.nav a[aria-current="page"] { background: var(--row); color: var(--ink); font-weight: 600; }
-.nav .si { color: var(--soft); }
+.nav a:hover { color: var(--ink); }
+.nav a[aria-current="page"] { background: var(--row); color: var(--ink); font-weight: 500; }
 .nav .sp { flex: 1; min-height: 16px; }   /* Settings sits apart, at the foot */
+/* the count of open cards: the one count of what waits, so it is blue */
 .badge {
-  margin-left: auto; min-width: 20px; padding: 0 7px; border-radius: var(--r-pill); text-align: center;
-  background: var(--sky); color: var(--ground); font: 600 12px/18px var(--font);
+  display: grid; place-items: center; margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: var(--r-pill); background: var(--sky); color: var(--ground);
+  font: 600 12px/1 var(--font); font-variant-numeric: tabular-nums;
 }
-.page { width: 100%; max-width: 760px; margin-inline: auto; padding: 32px 40px 72px; }
-.page.wide { max-width: 1304px; padding-inline: 32px; }   /* Home: up to 1240 px of content, 32 px gutters */
-/* a host's line on top (ui.bar_url): a fixed slot in place of the top padding, drawn with the page, so the
-   line never pushes the page down when it arrives */
-.page.barred { padding-top: 0; }
+.page { width: 100%; max-width: 1320px; margin-inline: auto; padding: 0 26px 72px; }
+.page > * { max-width: 760px; }   /* a page's column, at the left of the page; a page that needs more says so */
+.page > .head, .page > .bar, .page.wide > * { max-width: none; }
+.page.wide { padding-inline: 10px; }   /* Home: its sections draw their own 16 px inset, so their hairlines run wide */
+/* the head of every page: today's date. The page's name is in the sidebar. */
+.head { display: flex; align-items: center; min-height: 44px; padding: 10px 0; }
+.page.wide > .head { padding-inline: 16px; }
+.date { margin: 0; font-size: 14px; color: var(--soft); }
+/* a host's line on top (ui.bar_url): a fixed slot, drawn with the page, so the line never pushes the page down
+   when it arrives */
 .bar {
-  flex: none; height: 40px; margin: 0; padding-top: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-  color: var(--soft); font: 400 12px/16px var(--font);
+  flex: none; height: 32px; margin: 0; padding-top: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  color: var(--soft); font-size: 12px; line-height: 16px;
 }
-.bar a { color: var(--sky); font-weight: 600; text-decoration: none; }
+.bar a { font-weight: 500; text-decoration: none; }
 .bar a:hover { text-decoration: underline; }
-h1 { margin: 0 0 24px; font: 600 24px/30px var(--font); letter-spacing: -0.015em; }
-h2 { margin: 32px 0 12px; font: 600 14px/20px var(--font); }
-.muted { color: var(--soft); }
+.page.wide > .bar { padding-inline: 16px; }
+h1 { margin: 0 0 16px; font: 600 20px/26px var(--font); letter-spacing: -0.01em; }
+h2 { margin: 24px 0 8px; font: 500 14px/20px var(--font); color: var(--soft); }
 
-.card { background: var(--well); border: 1px solid var(--hair); border-radius: var(--r-lg); padding: 16px 24px; }
-.stat { display: flex; align-items: baseline; gap: 10px; }
-.stat b { font: 600 32px/36px var(--font); color: var(--sky); font-variant-numeric: tabular-nums; }
-.rows { list-style: none; margin: 0; padding: 0; }
-.rows li { padding: 12px 24px; border-top: 1px solid var(--hair); }
-.rows li:first-child { border-top: 0; }
-
-.button {
-  min-height: 40px; padding: 0 16px; border: 0; border-radius: var(--r-md); cursor: pointer;
-  background: var(--sky); color: var(--ground); font-weight: 600;
-}
-.button:hover { background: var(--sky); }
-.button:disabled { opacity: 0.6; cursor: default; }
-.field {
-  width: 100%; min-height: 40px; padding: 0 12px; border: 1px solid var(--hair); border-radius: var(--r-md);
-  background: var(--well);
-}
+/* the one surface: what waits for you. Everything else sits on the ground, between hairlines */
+.card { --bg: var(--well); background: var(--well); border-radius: var(--r-lg); padding: 14px 16px; box-shadow: inset 0 0 0 1px var(--hair), 0 12px 24px -20px light-dark(rgb(31 31 28 / 0.3), transparent); }
 
 /* the account menu (Radix DropdownMenu): over the top bar and the tab bar */
 .menu {
-  z-index: 50; min-width: 200px; padding: 6px; border: 1px solid var(--hair); border-radius: var(--r-md);
-  background: var(--well); box-shadow: var(--shadow);
+  z-index: 50; min-width: 200px; padding: 6px; border-radius: var(--r-md);
+  background: var(--well); box-shadow: inset 0 0 0 1px var(--edge), var(--shadow);
 }
 .menu-label { padding: 6px 10px; color: var(--soft); font-size: 12px; }
 .menu-item {
-  display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 10px;
-  border-radius: var(--r-sm); cursor: pointer; outline: none;
+  display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px;
+  border-radius: var(--r-sm); cursor: pointer; outline: none; text-decoration: none;
 }
 .menu-item[data-highlighted] { background: var(--row); }
 
 .login { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
 .login form { width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 12px; }
 
-/* a phone (720 px and less): a top bar with the account and Analytics and Settings as icons; the pages in a
-   bottom tab bar */
+/* a phone (below 900 px): a top bar with the account, and Analytics and Settings as icons; the pages in a bottom
+   tab bar. The page sits 16 px from the screen's edge. */
 .tabs, .tops { display: none; }
-@media (max-width: 720px) {
+@media (max-width: 899px) {
   /* --topbar: the top bar's height, which keeps it on a short page; Ask's pinned card sits under it */
   .app { --topbar: 57px; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .side {   /* it stays on screen when the page scrolls */
     position: sticky; top: 0; z-index: 20; height: var(--topbar); overflow: visible; flex-direction: row; align-items: center; gap: 8px;
-    padding: 6px 8px 6px 6px; border-right: 0; border-bottom: 1px solid var(--hair); background: var(--ground);
+    padding: 6px 8px 6px 6px; box-shadow: 0 1px 0 var(--hair); background: var(--ground);
   }
   .ws { flex: 0 1 auto; width: auto; margin: 0 auto 0 0; }   /* the fill hugs the account; the icons sit right */
   .side .nav { display: none; }
@@ -110,28 +105,29 @@ h2 { margin: 32px 0 12px; font: 600 14px/20px var(--font); }
   .tops a { display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--r-sm); color: var(--soft); }
   .tops a[aria-current="page"] { background: var(--row); color: var(--ink); }
   .tabs {
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
-    background: var(--well); border-top: 1px solid var(--hair); padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    background: color-mix(in srgb, var(--ground) 92%, transparent); box-shadow: 0 -1px 0 var(--hair);
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   }
   .tabs a {
     position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-    min-height: 52px; border-radius: var(--r-sm); color: var(--soft); text-decoration: none; font: 500 12px/16px var(--font);
+    min-height: 52px; border-radius: 12px; color: var(--soft); text-decoration: none; font-size: 13px; line-height: 16px;
   }
-  .tabs a .si { width: 20px; height: 20px; }
-  .tabs a[aria-current="page"] { color: var(--sky); font-weight: 600; }
-  .tabs .badge { position: absolute; top: 2px; left: calc(50% + 6px); margin: 0; padding: 0 5px; min-width: 18px; font-size: 12px; line-height: 16px; box-shadow: 0 0 0 2px var(--well); }
-  .page, .page.wide { padding: 24px 16px calc(64px + 32px + env(safe-area-inset-bottom, 0px)); }
-  .page.barred { padding-top: 0; }
-  .bar { height: 32px; padding-top: 8px; }
+  .tabs a .si { width: 18px; height: 18px; }
+  .tabs a[aria-current="page"] { background: var(--row); color: var(--ink); font-weight: 500; }
+  .tabs .badge { position: absolute; top: 4px; left: calc(50% + 6px); margin: 0; }
+  .page, .page.wide { padding: 0 16px calc(64px + 32px + env(safe-area-inset-bottom, 0px)); }
+  .page.wide > .head, .page.wide > .bar { padding-inline: 0; }
 }
 
-/* ── shared parts: icons, faces, buttons, chips, the peek, toasts, states ── */
+/* ── shared parts: icons, faces, buttons, chips, switches, the peek, toasts, states ── */
 .si { display: block; flex: none; width: 16px; height: 16px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }   /* read aloud, not shown */
 .dim { color: var(--soft); }
 .late { color: var(--red); }
 
-/* faces: an agent on a squircle tile, a person on a round sand disc, Ken its mark */
+/* faces carry the brand: an agent in its seal on the brand's tile, a person on a round sand disc, Ken its mark */
 .fc { --s: 32px; flex: none; position: relative; display: inline-block; width: var(--s); height: var(--s); }
 .fi {
   position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; border-radius: 50%;
@@ -146,7 +142,7 @@ h2 { margin: 32px 0 12px; font: 600 14px/20px var(--font); }
 .rb {
   position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; border-radius: 50%;
   width: max(12px, calc(var(--s) * 0.4)); height: max(12px, calc(var(--s) * 0.4));
-  background: var(--sky); color: var(--ground); box-shadow: 0 0 0 2px var(--well);
+  background: var(--sky); color: var(--ground); box-shadow: 0 0 0 2px var(--bg, var(--ground));
 }
 .rb .si { width: 66%; height: 66%; stroke-width: 2; }
 .fc.zz .fi { filter: grayscale(1); opacity: 0.7; }
@@ -161,41 +157,74 @@ h2 { margin: 32px 0 12px; font: 600 14px/20px var(--font); }
 @keyframes breathe { 50% { transform: scale(1.03, 0.97); } }
 /* questions to start with, on an empty page: quiet pills, a long name cut short */
 .hints { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.hints .btn { max-width: 100%; color: var(--ink); }
+.hints .btn { max-width: 100%; }
 .hints .btn > span { overflow: hidden; text-overflow: ellipsis; }
 .hints .btn .si { color: var(--soft); }
 
+/* buttons: outlined by default; .pri is the one first answer, filled with ink. Blue is never a button. */
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 16px;
-  border: 1px solid var(--hair); border-radius: var(--r-pill); background: var(--well); color: var(--ink);
-  font: 500 14px/20px var(--font); text-decoration: none; white-space: nowrap; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 18px;
+  border: 0; border-radius: var(--r-pill); background: light-dark(var(--well), transparent); color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--edge); font: 500 15px/1 var(--font); text-decoration: none; white-space: nowrap; cursor: pointer;
 }
 .btn:hover { background: var(--row); }
-.btn.sm { min-height: 36px; padding: 0 14px; font-size: 13px; }
+.btn.pri { background: var(--ink); color: var(--ground); box-shadow: none; }
+.btn.pri:hover { background: color-mix(in srgb, var(--ink) 86%, var(--ground)); }
+.btn.danger { color: var(--red); }
 .btn:disabled { opacity: 0.5; cursor: default; }
 .btn .si { width: 14px; height: 14px; }
+/* a link that acts: quiet text, ink on hover */
 .lnk {
-  display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 6px; border: 0; background: none;
-  color: var(--sky); font: 500 13px/18px var(--font); text-decoration: none; white-space: nowrap; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 0 6px; border: 0; background: none;
+  color: var(--soft); font: 400 14px/1 var(--font); text-decoration: none; white-space: nowrap; cursor: pointer;
 }
-.lnk:hover { text-decoration: underline; }
+.lnk:hover { color: var(--ink); }
 .lnk .si { width: 14px; height: 14px; }
-.lnk.in { min-height: 0; padding: 0; }
+.lnk.in { min-height: 0; padding: 0; font: inherit; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
 .ib {
   flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: var(--r-sm);
   background: none; color: var(--soft); cursor: pointer;
 }
 .ib:hover { background: var(--row); color: var(--ink); }
+.field {
+  width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--r-sm);
+  background: light-dark(var(--well), transparent); box-shadow: inset 0 0 0 1px var(--edge);
+}
+.field::placeholder { color: var(--soft); }
+/* a chip: a record's name on a row fill; a dot when it waits for you */
 .chip {
   display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; padding: 0 10px;
-  border-radius: var(--r-pill); background: var(--row); color: var(--ink); font: 500 12px/16px var(--font);
+  border-radius: var(--r-pill); background: var(--row); color: var(--ink); font: 400 13px/16px var(--font);
   text-decoration: none; white-space: nowrap;
 }
 .chip > span { overflow: hidden; text-overflow: ellipsis; }
 .chip .si { width: 12px; height: 12px; color: var(--soft); }
-.chip.new { padding: 0 9px; border: 1px dashed var(--sky); background: none; color: var(--sky); }
-.chip.new .si { color: var(--sky); }
+.chip.new::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--sky); }
 a.chip:hover { text-decoration: underline; }
+/* a segmented choice: one pressed, on a row fill */
+.seg { display: inline-flex; gap: 2px; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.seg > * {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 0;
+  border-radius: var(--r-sm); background: none; color: var(--soft); font: 400 14px/1 var(--font);
+  text-decoration: none; white-space: nowrap; cursor: pointer;
+}
+.seg > *:hover { color: var(--ink); }
+.seg > [aria-pressed="true"], .seg > [aria-current="page"] { background: var(--row); color: var(--ink); font-weight: 500; }
+.seg > *:disabled { opacity: 0.5; cursor: default; }
+.seg > *:disabled[aria-pressed="true"] { opacity: 1; }
+/* a switch: a ring when off; filled with ink when on. The button is the hit area; --t is the track's width */
+.sw { --t: 36px; position: relative; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; cursor: pointer; }
+.sw::before {
+  content: ""; width: var(--t); height: calc(var(--t) * 0.6); border-radius: var(--r-pill);
+  box-shadow: inset 0 0 0 1.5px var(--soft); transition: background 0.15s, box-shadow 0.15s;
+}
+.sw::after {
+  content: ""; position: absolute; top: 50%; left: 50%; width: calc(var(--t) * 0.4); height: calc(var(--t) * 0.4); border-radius: 50%;
+  background: var(--soft); transform: translate(calc(-50% - var(--t) * 0.2), -50%); transition: transform 0.15s, background 0.15s;
+}
+.sw[aria-pressed="true"]::before { background: var(--ink); box-shadow: none; }
+.sw[aria-pressed="true"]::after { background: var(--ground); transform: translate(calc(-50% + var(--t) * 0.2), -50%) scale(1.15); }
+.sw:disabled { opacity: 0.45; cursor: default; }
 
 /* one cell that holds several states: as tall as the tallest, only one shows */
 .stk { display: grid; }
@@ -469,10 +498,10 @@ a.chip:hover { text-decoration: underline; }
 }
 @keyframes popin { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
-@media (max-width: 720px) {
+@media (max-width: 899px) {
   .toasts { left: 16px; right: 16px; width: auto; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); align-items: center; }
 }
-@media (max-width: 720px) {
+@media (max-width: 899px) {
   /* with the peek open, a toast goes to the top left, over the scrim, off the peek's buttons */
   body:has(.peek) .toasts { top: 16px; bottom: auto; align-items: flex-start; }
 }
@@ -486,8 +515,33 @@ a.chip:hover { text-decoration: underline; }
   .pkft { padding-inline: 16px; }
 }
 @keyframes pkup { from { transform: translateY(32px); opacity: 0; } to { transform: none; opacity: 1; } }
-@media (max-width: 860px), (pointer: coarse) {
-  .btn, .btn.sm, .lnk { min-height: 44px; }
+/* a desktop with a mouse or a trackpad: one denser scale. A touch screen keeps the 44 px targets above. */
+@media (min-width: 900px) and (pointer: fine) {
+  body { font-size: 13px; }
+  .app { grid-template-columns: 204px minmax(0, 1fr); }
+  .side { padding: 10px 8px; }
+  .ws { padding: 2px 6px; }
+  .ws b { font-size: 13px; line-height: 18px; }
+  .ws small { font-size: 12px; }
+  .logo { width: 28px; height: 28px; border-radius: var(--r-sm); }
+  .logo svg { width: 16px; height: 16px; }
+  .nav a { min-height: 32px; }
+  .head { min-height: 0; padding: 6px 0 10px; }
+  .page.wide > .head { padding: 6px 16px 10px; }
+  .date { font-size: 13px; }
+  h1 { font-size: 18px; line-height: 24px; }
+  h2 { font-size: 13px; line-height: 18px; }
+  .menu-item { min-height: 32px; }
+  .btn { min-height: 32px; padding: 0 12px; font-size: 13px; }
+  .lnk { min-height: 28px; font-size: 13px; }
+  .lnk.in { min-height: 0; }
+  .ib { width: 32px; height: 32px; }
+  .field { min-height: 32px; }
+  .seg > * { min-height: 28px; padding: 0 10px; font-size: 13px; }
+  .sw { --t: 28px; width: 32px; height: 32px; }
+}
+@media (pointer: coarse) {
+  a.chip, button.chip { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }

@@ -7,7 +7,8 @@
 }
 
 /* the shell's column, widened to 760 px of content, and tall enough to dock the box at the window's foot */
-.page:has(> .askp) { max-width: 840px; display: flex; flex-direction: column; padding-bottom: 0; }
+.page:has(> .askp) { display: flex; flex-direction: column; padding-bottom: 0; }
+.page > .askp { max-width: 840px; }
 .askp { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 /* the list of chats: a quiet link by the title; the main chat first, then the newest */
 .ph .achats { color: var(--soft); }

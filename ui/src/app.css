@@ -157,6 +157,30 @@ h2 { margin: 24px 0 8px; font: 500 var(--t13)/calc(18px * var(--k)) var(--font);
 .hints .btn > span { overflow: hidden; text-overflow: ellipsis; }
 .hints .btn .si { color: var(--soft); }
 
+/* the card template (Home's Needs you, Ask's pinned card): its tag, the question, the thing (now, then proposed),
+   who asks and why, the answers, and what each answer does */
+.nc { display: flex; flex-direction: column; align-items: flex-start; }
+.nc .q { margin: 12px 0 0; font: 600 var(--t18)/calc(24px * var(--k)) var(--font); letter-spacing: -0.01em; overflow-wrap: anywhere; text-wrap: balance; }
+/* the thing: now, an arrow, then what is proposed. No box of its own */
+.what { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 22px; margin: 14px 0; }
+.bx { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.bx > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.bx small { font-size: var(--t12); line-height: calc(16px * var(--k)); color: var(--soft); overflow-wrap: anywhere; }
+.bx small.pr { color: var(--sky); }
+.bx b { font-size: var(--t14); line-height: calc(20px * var(--k)); font-weight: 500; overflow-wrap: anywhere; }
+.bx .ik { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 28%; background: var(--row); color: var(--soft); }
+.what > .vs { display: grid; color: var(--soft); }
+.what > .vs .si { width: 18px; height: 18px; }
+/* who asks, and why */
+.nc .by { display: flex; align-items: center; gap: 12px; margin: 0; font-size: var(--t13); line-height: calc(18px * var(--k)); color: var(--soft); }
+.nc .by b { font-weight: 500; color: var(--ink); }
+.nc .a { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.nc .hint { margin: 10px 0 0; font-size: var(--t13); line-height: calc(18px * var(--k)); color: var(--soft); }
+@media (max-width: 599px) {
+  .what { flex-direction: column; align-items: flex-start; }
+  .what > .vs { transform: rotate(90deg); }
+}
+
 /* buttons: outlined by default; .pri is the one first answer, filled with ink. Blue is never a button. */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 18px;
@@ -226,30 +250,6 @@ a.chip:hover { text-decoration: underline; }
 .tag {
   display: inline-block; padding: 3px 8px 2px; border-radius: 6px; background: var(--pill); color: var(--waitink);
   font: 400 var(--t12)/calc(16px * var(--k)) "Silkscreen", ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase;
-}
-
-/* the card template (Home's Needs you, Ask's pinned card): its tag, the question, the thing (now, then proposed),
-   who asks and why, the answers, and what each answer does */
-.nc { display: flex; flex-direction: column; align-items: flex-start; }
-.nc .q { margin: 12px 0 0; font: 600 var(--t18)/calc(24px * var(--k)) var(--font); letter-spacing: -0.01em; overflow-wrap: anywhere; text-wrap: balance; }
-/* the thing: now, an arrow, then what is proposed. No box of its own */
-.what { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 22px; margin: 14px 0; }
-.bx { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.bx > span:last-child { display: flex; flex-direction: column; min-width: 0; }
-.bx small { font-size: var(--t12); line-height: calc(16px * var(--k)); color: var(--soft); overflow-wrap: anywhere; }
-.bx small.pr { color: var(--sky); }
-.bx b { font-size: var(--t14); line-height: calc(20px * var(--k)); font-weight: 500; overflow-wrap: anywhere; }
-.bx .ik { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 28%; background: var(--row); color: var(--soft); }
-.what > .vs { display: grid; color: var(--soft); }
-.what > .vs .si { width: 18px; height: 18px; }
-/* who asks, and why */
-.nc .by { display: flex; align-items: center; gap: 12px; margin: 0; font-size: var(--t13); line-height: calc(18px * var(--k)); color: var(--soft); }
-.nc .by b { font-weight: 500; color: var(--ink); }
-.nc .a { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.nc .hint { margin: 10px 0 0; font-size: var(--t13); line-height: calc(18px * var(--k)); color: var(--soft); }
-@media (max-width: 599px) {
-  .what { flex-direction: column; align-items: flex-start; }
-  .what > .vs { transform: rotate(90deg); }
 }
 
 /* one cell that holds several states: as tall as the tallest, only one shows */
@@ -548,6 +548,13 @@ a.chip:hover { text-decoration: underline; }
   .ws { padding: 2px 6px; }
   .logo { width: 28px; height: 28px; border-radius: var(--r-sm); }
   .logo svg { width: 16px; height: 16px; }
+  .nc .q { margin-top: 6px; }
+  .what { gap: 8px 16px; margin: 10px 0; }
+  .bx { gap: 10px; }
+  .what > .vs .si { width: 16px; height: 16px; }
+  .nc .by { gap: 8px; }
+  .nc .a { gap: 6px; margin-top: 12px; }
+  .nc .hint { margin-top: 6px; }
   .nav a { min-height: 32px; }
   .head { min-height: 0; padding: 6px 0 10px; }
   .menu-item { min-height: 32px; }
@@ -559,13 +566,6 @@ a.chip:hover { text-decoration: underline; }
   .seg > * { min-height: 28px; padding: 0 10px; }
   .sw { --t: 28px; width: 32px; height: 32px; }
   .tag { padding: 1px 6px; border-radius: 5px; letter-spacing: 0.09em; }
-  .nc .q { margin-top: 6px; }
-  .what { gap: 8px 16px; margin: 10px 0; }
-  .bx { gap: 10px; }
-  .what > .vs .si { width: 16px; height: 16px; }
-  .nc .by { gap: 8px; }
-  .nc .a { gap: 6px; margin-top: 12px; }
-  .nc .hint { margin-top: 6px; }
 }
 @media (pointer: coarse) {
   a.chip, button.chip { min-height: 44px; }

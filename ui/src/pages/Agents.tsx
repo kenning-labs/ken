@@ -1,5 +1,6 @@
 // Agents: each agent with its own token, its rights and what it did this week. Tokens live here:
-// Plug in makes one (PlugIn.tsx), Replace the token makes a new one for a lost one, Revoke stops the agent.
+// Plug in makes one (PlugIn.tsx), Replace the token makes a new one for a lost one, Pause stops it until Resume,
+// Revoke stops the agent.
 // The data: GET /tokens (owner only), changes(since Monday) for the week's rows, reads(since Monday), and pending
 // for what waits. The list and an agent's page count from the same rows, so they agree.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -23,12 +24,13 @@ export function lastUsed(p: Principal): number | null {
 }
 
 /** One word for where an agent stands. "active" means its token works and it has called; never "online now". */
-export function status(p: Principal): "active" | "not used yet" | "no live token" | "revoked" {
+export function status(p: Principal): "active" | "paused" | "not used yet" | "no live token" | "revoked" {
   if (p.revoked) return "revoked";
+  if (p.paused) return "paused";
   if (!p.tokens.some((t) => !t.revoked)) return "no live token";
   return lastUsed(p) ? "active" : "not used yet";
 }
-const off = (p: Principal) => status(p) === "revoked" || status(p) === "no live token";
+const off = (p: Principal) => ["revoked", "paused", "no live token"].includes(status(p));
 
 /** The week's changes, shared by the list and an agent's page: one read, cached. */
 function useWeek(now: number) {
@@ -202,7 +204,9 @@ export function AgentPage() {
   const myReads = reads.data?.agents.find((a) => a.who === name)?.reads ?? 0;
   const live = p.tokens.filter((t) => !t.revoked).length;
   const st = status(p);
+  const pausedAt = p.paused_at ?? now;
   const meta = p.revoked ? <>{p.platform || "Platform not set"} · <b>revoked{p.revoked_at ? ` on ${shortDate(p.revoked_at)}` : ""} · no access</b></>
+    : p.paused ? <>{p.platform || "Platform not set"} · paused by you {dayKey(pausedAt) === dayKey(now) ? `at ${hm(pausedAt)}` : `on ${shortDate(pausedAt)}`}</>
     : <>{p.platform || "Platform not set"} · {st}</>;
 
   return (
@@ -383,6 +387,26 @@ function Actions({ p, waits }: { p: Principal; waits: number }) {
     }
   };
 
+  // Pause and Resume save at once and say so, with Undo: the agent's tokens, rights and data stay
+  const pause = (on: boolean, undo = false) => {
+    setBusy(true);
+    setSaid(null);
+    tokens.setPaused(p.id, on).then(
+      () => {
+        qc.setQueryData<Principal[]>(["tokens"], (old) => old?.map((x) => (x.id === p.id ? { ...x, paused: on, paused_at: on ? Date.now() : null } : x)));
+        void qc.invalidateQueries({ queryKey: ["tokens"] });
+        setSaid(undo ? { text: "Undone." } : {
+          text: on ? `Paused. ${p.id} cannot read or propose until you resume it.` : `Resumed. ${p.id} can read and propose again.`,
+          act: { label: "Undo", run: () => pause(!on, true) },
+        });
+      },
+      (e: Error) => setSaid({
+        text: `${on ? "Not paused" : "Not resumed"}: ${e.message}. ${p.id} ${on ? "can still read and propose" : "is still paused"}.`,
+        act: { label: "Try again", run: () => pause(on, undo) },
+      }),
+    ).finally(() => setBusy(false));
+  };
+
   const revoke = () => {
     setBusy(true);
     tokens.revoke(p.id).then(
@@ -451,6 +475,7 @@ function Actions({ p, waits }: { p: Principal; waits: number }) {
         </div>
       ) : (
         <div className="row">
+          <button type="button" className="btn" disabled={busy} onClick={() => pause(!p.paused)}>{p.paused ? "Resume" : "Pause"}</button>
           <button type="button" className="btn" data-a="replace" onClick={() => open("replace")}>Replace the token</button>
           <button type="button" className="btn" data-a="revoke" onClick={() => open("revoke")}>Revoke…</button>
         </div>

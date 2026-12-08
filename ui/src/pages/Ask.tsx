@@ -1,6 +1,6 @@
-// Ask: the owner's chat with the ledger. The text box is the main control. An empty thread has Ken's
-// character, the box and questions to start with, in the middle of the page; after the first send the box
-// docks at the bottom of the column. A turn starts with POST /turns (202) and is read until it ends: soon,
+// Ask: the owner's chat with the ledger. The text box is the main control. An empty thread has one line on
+// what Ken answers from, the box under it and questions to start with; after the first send the box docks at
+// the bottom of the column. A turn starts with POST /turns (202) and is read until it ends: soon,
 // then less often, and not while the tab is hidden.
 //   /ask              the thread "chat"
 //   /ask?thread=<key> another thread
@@ -24,7 +24,7 @@ import { TurnView } from "../ask/Turn";
 import "../ask/ask.css";
 import { Context } from "../home/NeedsYou";
 import { KEN } from "../home/model";
-import { Boundary, Face, Icon, KenCharacter, Peek, State, toast } from "../parts";
+import { Boundary, Face, Icon, Peek, State, toast } from "../parts";
 import { ago, parseLocal } from "../time";
 
 const HINT = "Ken answers from your ledger: commitments, people, decisions, rules.";
@@ -203,22 +203,20 @@ export function Ask() {
   return (
     <PeekCtx.Provider value={peek}>
       <div className={first ? "askp first" : "askp"}>
-        <div className="ph"><h1>Ask</h1><span className="sp" /><Chats current={thread} now={now} /></div>
-        {first && (
-          <div className="aemp">
-            <KenCharacter />
-            <p className="hint">{HINT}</p>
-          </div>
-        )}
-        {!first && card && <CardHead key={card} t={tc} now={now} />}
+        <div className="atop">
+          <h1 className="sr-only">Ask</h1>
+          {first && <p className="intro">{HINT}</p>}
+          <Chats current={thread} now={now} />
+        </div>
+        {!first && card && <CardHead key={card} t={tc} />}
         {!first && (
           <div className="thread" ref={body}>
             {tc.card && (
               <div className="mkn">
-                <Face actor={KEN} size={32} />
+                <Face actor={KEN} size={24} />
                 <div className="mb">
                   <p className="lead">This is what the ledger holds on this card.</p>
-                  <div className="card ctxm"><Boundary><Context card={tc.card} now={now} bare /></Boundary></div>
+                  <div className="ctxm"><Boundary><Context card={tc.card} now={now} bare /></Boundary></div>
                 </div>
               </div>
             )}

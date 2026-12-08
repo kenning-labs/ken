@@ -74,10 +74,13 @@ beforeEach(() => {
   CT.mockImplementation(async (name: string) => (name === "reads" ? { since: "2026-11-03T00:00", agents: [] } : {}) as never);
   setVisible("visible");
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("the composer", () => {
-  it("sits in the middle of an empty Ask, under Ken and one grey line", async () => {
+  it("sits under one grey line on an empty Ask", async () => {
     renderAsk();
     expect(await screen.findByText(/Ken answers from your ledger/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true);
@@ -112,9 +115,9 @@ describe("the composer", () => {
     type("one\ntwo");
     expect(box().style.height).toBe("76px");
     expect(box().style.overflowY).toBe("hidden");
-    h = 24 * 12 + 28;
+    h = 23 * 12 + 24;
     type("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12");
-    expect(box().style.height).toBe("220px");
+    expect(box().style.height).toBe("208px");
     expect(box().style.overflowY).toBe("auto");
     spy.mockRestore();
   });
@@ -313,24 +316,23 @@ describe("a card thread", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("pins one line, collapsed; the question opens the whole card over the thread and closes it again", async () => {
+  it("pins one line on a phone; a tap opens the whole card over the thread and closes it again", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("max-width"), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
     A.pending.mockResolvedValue([{ ...card, note: "Met at the print fair" }]);
     A.whoIs.mockResolvedValue({ known: false, name: "nina" });
     renderAsk("/ask?card=c1");
-    const head = (await screen.findByText("Add nina?", { selector: ".cth .q" })).closest(".cth") as HTMLElement;
-    const bar = within(head).getByRole("button", { name: "Add nina?" });
-    expect(bar.getAttribute("aria-expanded")).toBe("false");
-    const yes = within(head).getByRole("button", { name: "Yes, add" });   // the answers stay in the line
-    // a narrow phone shows the short word; the name and the title keep the card's own label
-    expect([yes.title, yes.querySelector(".lf")?.textContent, yes.querySelector(".ls")?.textContent]).toEqual(["Yes, add", "Yes, add", "Yes"]);
-    expect(document.querySelector(".cthx")).toBeNull();
-    fireEvent.click(bar);
-    const whole = document.querySelector(".cthx") as HTMLElement;
+    const line = await screen.findByRole("button", { name: /Add nina\?/ });
+    expect(line.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Yes, add" })).toBeNull();   // the answers are in the whole card
+    fireEvent.click(line);
+    const head = document.querySelector(".cth") as HTMLElement;
+    const bar = within(head).getByRole("button", { name: /Add nina\?/ });
     expect(bar.getAttribute("aria-expanded")).toBe("true");
-    expect(within(whole).getByText("Did not add nina.", { exact: false })).toBeTruthy();
-    expect(within(whole).getByText("Asked by")).toBeTruthy();
+    expect(within(head).getByText("If yes: Added nina. · If no: Did not add nina.")).toBeTruthy();
+    expect(within(head).getByText(/Met at the print fair/)).toBeTruthy();
+    expect(within(head).getByRole("button", { name: "Yes, add" })).toBeTruthy();
     fireEvent.click(bar);
-    expect(document.querySelector(".cthx")).toBeNull();
+    expect(within(head).queryByRole("button", { name: "Yes, add" })).toBeNull();
   });
 
   it("shows a closed card's thread read-only: the old turns, no box", async () => {
@@ -422,14 +424,14 @@ describe("the empty Ask", () => {
   const world = async (n: string) => (n === "world" ? { people: [{ name: "Nadia Brandt" }], projects: [{ name: "Harbor Launch" }] }
     : n === "reads" ? { since: "2026-11-03T00:00", agents: [] } : {}) as never;
 
-  it("shows Ken's character and questions from your own ledger", async () => {
+  it("shows one line and questions from your own ledger", async () => {
     A.tasks.mockResolvedValue({ tasks: [late], open_questions: 0 });
     CT.mockImplementation(world);
     renderAsk();
     const qs = await screen.findByRole("group", { name: "Questions to start with" });
     await waitFor(() => expect(within(qs).getAllByRole("button").map((b) => b.textContent)).toEqual(
       ["What's overdue?", "Who is Nadia Brandt?", "Where is Harbor Launch at?", "What changed today?"]));
-    expect(document.querySelector(".askp.first .aemp .kch")).not.toBeNull();
+    expect(document.querySelector(".askp.first .atop .intro")).not.toBeNull();
   });
 
   it("sends a question on a click, and the thread starts", async () => {
@@ -497,7 +499,7 @@ describe("each message type", () => {
     return (await screen.findByText(over.lead ?? "Here it is.")).closest(".mkn") as HTMLElement;
   };
 
-  it("entry: the card, its links as dotted names that open the peek", async () => {
+  it("entry: the object, its links as underlined names that open the peek", async () => {
     A.whoIs.mockResolvedValue({ known: true, name: "Mira", kind: "person", note: "Mira runs the print shop.", links: [], history: [] });
     const m = await show({ lead: "Atlas is a launch.", type: "entry", data: FX.entry });
     expect(within(m).getByText("atlas", { selector: ".en" })).toBeTruthy();
@@ -564,7 +566,7 @@ describe("each message type", () => {
     const m = await show({ lead: "Mira's note changed.", type: "diff", data: FX.diff });
     expect(m.querySelector("del")!.textContent).toBe("Mira prints.");
     expect(m.querySelector("ins")!.textContent).toBe("Mira runs the print shop.");
-    expect(within(m).getByText("Why: she took over the shop")).toBeTruthy();
+    expect(within(m).getByText("Why", { selector: "dt" }).nextElementSibling!.textContent).toBe("she took over the shop");
   });
 
   it("group: commitments by owner, you among them", async () => {

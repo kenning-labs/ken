@@ -5,7 +5,8 @@
 import { createContext, type CSSProperties, type ReactNode, useContext } from "react";
 import { Face, Icon, type IconName } from "../parts";
 import { actorOf } from "../home/model";
-import { ownerActor } from "../ledger/data";
+import { kindOfNoun, ownerActor } from "../ledger/data";
+import { PeekLinks } from "../ledger/shared";
 import { dayLabel, hm, parseLocal, shortDate } from "../time";
 import type { ChangeRow, Ref, Row } from "./client";
 
@@ -88,8 +89,12 @@ const when = (at: string | null | undefined, now: number) => {
 // ── names that open the peek ──
 export function Pk({ r, label }: { r: Ref; label?: string }) {
   const { open } = useContext(PeekCtx);
+  const entry = useContext(PeekLinks);
+  const k = kindOfNoun(r.kind);
+  const key = isTask(r) ? r.id : r.name;
   return (
-    <button type="button" className="pk" aria-haspopup="dialog" onClick={() => open({ k: "ref", ref: r })}>
+    <button type="button" className="pk" aria-haspopup="dialog"
+      onClick={(e) => (entry && k && key ? entry.open(k, key, e.currentTarget) : open({ k: "ref", ref: r }))}>
       {label ?? r.name}
     </button>
   );

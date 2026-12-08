@@ -24,6 +24,8 @@ import { TurnView } from "../ask/Turn";
 import "../ask/ask.css";
 import { Context } from "../home/NeedsYou";
 import { KEN } from "../home/model";
+import { EntryPeek } from "../ledger/Entry";
+import { PeekLinks } from "../ledger/shared";
 import { Boundary, Face, Icon, Peek, State, toast } from "../parts";
 import { ago, parseLocal } from "../time";
 
@@ -201,6 +203,7 @@ export function Ask() {
   const [kicker, title] = top ? peekHead(top) : ["", ""];
 
   return (
+    <EntryPeek>
     <PeekCtx.Provider value={peek}>
       <div className={first ? "askp first" : "askp"}>
         <div className="atop">
@@ -246,10 +249,13 @@ export function Ask() {
           <button type="button" className="lnk in" onClick={() => setStack((s) => s.slice(0, -1))}><Glyph name="back" />Back</button>
         )}{stack.length > 1 && " · "}{kicker}</>}>
         <PeekCtx.Provider value={inPeek}>
-          {top && <Boundary key={stack.length}><PeekBody view={top} /></Boundary>}
+          <PeekLinks.Provider value={null}>
+            {top && <Boundary key={stack.length}><PeekBody view={top} /></Boundary>}
+          </PeekLinks.Provider>
         </PeekCtx.Provider>
       </Peek>
     </PeekCtx.Provider>
+    </EntryPeek>
   );
 }
 

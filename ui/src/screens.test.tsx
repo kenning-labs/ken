@@ -136,11 +136,14 @@ describe("Settings", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
     fireEvent.click(screen.getByRole("button", { name: "System" }));
     expect(document.documentElement.dataset.theme).toBeUndefined();
-    fireEvent.click(screen.getByRole("button", { name: "Initials" }));
+    const sw = screen.getByRole("button", { name: "Show faces" });         // an ink switch
+    expect(sw.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(sw);
     expect(localStorage.getItem("ken-faces")).toBe("off");
-    expect(screen.getByRole("button", { name: "Initials" }).getAttribute("aria-pressed")).toBe("true");
+    expect(sw.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByText(/^Initials\. Saved in this browser\./)).toBeTruthy();
     await waitFor(() => expect(screen.getByText("writer")).toBeTruthy());   // the real agents in the preview
-    fireEvent.click(screen.getByRole("button", { name: "Faces" }));
+    fireEvent.click(sw);
     expect(localStorage.getItem("ken-faces")).toBe("on");
     expect(screen.queryByText(/Account|Subscription|Team/)).toBeNull();     // Ken Cloud's, later
   });

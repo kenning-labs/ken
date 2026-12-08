@@ -1,6 +1,7 @@
-// The message types Ask can show, as ask.CONTRACTS fills them, drawn from the element sheet (ask-elements
-// v2). An entity name is dotted text that opens the peek (rule 25); a long list shows its first rows, then
-// "Show all", which opens the whole list in the peek, never in place (rule 24). Text is the fallback.
+// The message types Ask can show, as ask.CONTRACTS fills them, in the look of the Ask prototype (v2): an answer is
+// text on the ground with hairlines, no box. Only a choice waits for you, so only a choice is a surface. An entity
+// name is underlined text that opens the peek (rule 25); a long list shows its first rows, then "Show all", which
+// opens the whole list in the peek, never in place (rule 24). Text is the fallback.
 import { createContext, type CSSProperties, type ReactNode, useContext } from "react";
 import { Face, Icon, type IconName } from "../parts";
 import { actorOf } from "../home/model";
@@ -148,14 +149,13 @@ interface NoneData { searched: string[]; closest: { name: string }[] }
 
 function Entry({ d }: { d: EntryData }) {
   const { now } = useContext(PeekCtx);
-  const [label, icon] = kindOf(d.kind);
   const links = d.links ?? [];
   return (
-    <div className="card ecard">
-      <span className="kt"><Icon name={icon} />{[label, d.by && whoName(d.by), d.updated && when(d.updated, now)].filter(Boolean).join(" · ")}</span>
+    <div className="obj">
+      <p className="meta">{[kindOf(d.kind)[0], d.by && whoName(d.by), d.updated && when(d.updated, now)].filter(Boolean).join(" · ")}</p>
       <b className="en">{d.name}</b>
-      {d.note && <p className="r">{d.note}</p>}
-      {links.length > 0 && <p className="rl">Links: <Refs refs={links} title={d.name} /></p>}
+      {d.note && <p className="dim">{d.note}</p>}
+      {links.length > 0 && <p className="meta">Links: <Refs refs={links} title={d.name} /></p>}
     </div>
   );
 }
@@ -166,22 +166,30 @@ function Person({ d }: { d: PersonData }) {
     Number(due(b, now).late) - Number(due(a, now).late) || (a.deadline ?? "9").localeCompare(b.deadline ?? "9"));
   const links = d.links ?? [];
   return (
-    <div className="card pcard">
-      <Face actor={{ key: `person:${d.name}`, kind: "person", name: d.name }} size={56} />
-      <div className="x">
-        <b>{d.name}</b>
-        {d.note && <span className="r">{d.note}</span>}
-        {links.length > 0 && <p className="rl">Links: <Refs refs={links} title={d.name} /></p>}
-        {cs.length > 0 && (
-          <ul className="pl">
-            {cs.slice(0, 3).map((c) => {
-              const dd = due(c, now);
-              return <li key={c.id ?? c.name}><Pk r={c} /> · <span className={dd.late ? "late" : undefined}>{dd.text}</span></li>;
-            })}
-          </ul>
-        )}
-        {cs.length > 3 && <ShowAll n={cs.length} view={rowsView(`${d.name}'s open commitments`, cs, now)} />}
+    <div className="obj">
+      <div className="gh">
+        <Face actor={{ key: `person:${d.name}`, kind: "person", name: d.name }} size={32} />
+        <span><b>{d.name}</b>{d.note && <span className="dim">{d.note}</span>}</span>
       </div>
+      {(links.length > 0 || cs.length > 0) && (
+        <dl className="kv">
+          {links.length > 0 && <><dt>Links</dt><dd><Refs refs={links} title={d.name} /></dd></>}
+          {cs.length > 0 && (
+            <>
+              <dt>Owns</dt>
+              <dd>
+                <ul className="pl">
+                  {cs.slice(0, 3).map((c) => {
+                    const dd = due(c, now);
+                    return <li key={c.id ?? c.name}><Pk r={c} /> · <span className={dd.late ? "late" : undefined}>{dd.text}</span></li>;
+                  })}
+                </ul>
+                {cs.length > 3 && <ShowAll n={cs.length} view={rowsView(`${d.name}'s open commitments`, cs, now)} />}
+              </dd>
+            </>
+          )}
+        </dl>
+      )}
     </div>
   );
 }
@@ -227,7 +235,7 @@ function Table({ d }: { d: TableData }) {
               <tr key={r.id ?? i}>
                 <td><Pk r={r} /></td>
                 <td className={dd.late ? "dim late" : "dim"}>{dd.text}</td>
-                <td className="rd"><span className="who"><Face actor={ownerActor(r)} size={20} /><span>{r.owner ?? "You"}</span></span></td>
+                <td className="rd"><span className="tow"><Face actor={ownerActor(r)} size={18} /><span>{r.owner ?? "You"}</span></span></td>
               </tr>
             );
           })}
@@ -259,8 +267,8 @@ function Chart({ d }: { d: ChartData }) {
   const title = step > 1 ? `Changes per ${step} days` : "Changes per day";
   const n = { "--n": pts.length } as CSSProperties;
   return (
-    <div className="card sch" role="img" aria-label={`${title}: ${pts.map((p) => `${label(p.day)} ${p.n}`).join(", ")}`}>
-      <div className="ph1"><b>{title}</b> <span className="dim">{plural(pts.reduce((s, p) => s + p.n, 0), "change")}</span></div>
+    <div className="obj sch" role="img" aria-label={`${title}: ${pts.map((p) => `${label(p.day)} ${p.n}`).join(", ")}`}>
+      <b className="en">{title}<span className="n">{plural(pts.reduce((s, p) => s + p.n, 0), "change")}</span></b>
       <div className="bars" style={n} aria-hidden="true">
         {pts.map((p) => <span key={p.day}><b>{p.n}</b><i style={{ height: `${(p.n / mx) * 80}%` }} /></span>)}
       </div>
@@ -274,14 +282,14 @@ function Timeline({ d }: { d: TimelineData }) {
   const ev = [...d.events].sort((a, b) => (a.when ?? "").localeCompare(b.when ?? ""));   // oldest first
   const row = (e: TimelineData["events"][number], i: number) => (
     <li key={i}>
-      {e.who && <Face actor={actorOf(e.who)} size={24} />}
+      {e.who && <Face actor={actorOf(e.who)} size={22} />}
       <span className="x">{e.who && <b>{whoName(e.who)}</b>}<span>{e.what}</span></span>
       <time dateTime={e.when ?? undefined}>{when(e.when, now)}</time>
     </li>
   );
   return (
     <>
-      <ol className="chg mini card">{ev.slice(-5).map(row)}</ol>
+      <ol className="tml">{ev.slice(-5).map(row)}</ol>
       {ev.length > 5 && (
         <ShowAll n={ev.length} view={{
           k: "text", kicker: "What happened", title: plural(ev.length, "event"),
@@ -294,16 +302,15 @@ function Timeline({ d }: { d: TimelineData }) {
 
 function Diff({ d }: { d: DiffData }) {
   const { now } = useContext(PeekCtx);
-  const [label, icon] = kindOf(d.kind);
   return (
-    <div className="card dcard">
-      <span className="kt"><Icon name={icon} />{[label, d.when && `changed ${when(d.when, now)}`, d.who && `by ${whoName(d.who)}`].filter(Boolean).join(" · ")}</span>
+    <div className="obj">
+      <p className="meta">{[kindOf(d.kind)[0], d.when && `changed ${when(d.when, now)}`, d.who && `by ${whoName(d.who)}`].filter(Boolean).join(" · ")}</p>
       <b className="en">{d.name}</b>
-      <div className="dfx">
-        <span className="lb">Before</span><span><del>{d.was}</del></span>
-        <span className="lb">Now</span><span><ins>{d.now ?? "Nothing"}</ins></span>
-      </div>
-      {d.why && <p className="wy">Why: {d.why}</p>}
+      <dl className="kv">
+        <dt>Before</dt><dd><del>{d.was}</del></dd>
+        <dt>Now</dt><dd><ins>{d.now ?? "Nothing"}</ins></dd>
+        {d.why && <><dt>Why</dt><dd className="dim">{d.why}</dd></>}
+      </dl>
     </div>
   );
 }
@@ -315,13 +322,15 @@ function Group({ d }: { d: GroupData }) {
   const cut = d.groups.length > 4 || d.groups.some((g) => g.rows.length > 5);
   return (
     <>
-      <div className="card own">
+      <div className="grp">
         {d.groups.slice(0, 4).map((g) => (
           <div className="og" key={g.key ?? ""}>
-            {d.by === "owner" ? <Face actor={ownerActor({ owner: g.key, owner_type: g.rows[0]?.owner_type })} size={28} />
-              : <span className="dk"><Icon name={d.by === "project" ? "project" : "commitment"} /></span>}
-            <b>{name(g.key)} <span className="n">{g.rows.length}</span></b>
-            <ul>
+            <p className="gh">
+              {d.by === "owner" ? <Face actor={ownerActor({ owner: g.key, owner_type: g.rows[0]?.owner_type })} size={22} />
+                : <span className="dk"><Icon name={d.by === "project" ? "project" : "commitment"} /></span>}
+              <b>{name(g.key)}</b><span className="dim">{g.rows.length}</span>
+            </p>
+            <ul className="grl">
               {g.rows.slice(0, 5).map((r, i) => {
                 const dd = due(r, now);
                 return <li key={r.id ?? i}><span><Pk r={r} /></span><span className={dd.late ? "late" : undefined}>{dd.text}</span></li>;
@@ -340,29 +349,25 @@ function Progress({ d }: { d: ProgressData }) {
   const total = d.done + d.open;
   const next = d.next && due(d.next, now);
   return (
-    <div className="card prog">
-      <div className="ph1"><b>{d.project.name}</b><span className="dim">{plural(total, "commitment")}</span></div>
+    <div className="obj prog">
+      <p className="meta">Project</p>
+      <b className="en">{d.project.name}<span className="n">{plural(total, "commitment")}</span></b>
       {total > 0 ? (
         <>
           <div className="pv">
-            <span className="big"><b>{d.done}</b> of {total} done</span>
-            <span className="meter" role="img" aria-label={`${d.done} of ${total} commitments done`}>
+            <span><b>{d.done}</b> of {total} done</span>
+            <span className="pgb" role="img" aria-label={`${d.done} of ${total} commitments done`}>
               <i style={{ width: `${(d.done / total) * 100}%` }} />
             </span>
           </div>
           <p className="pcm">
-            <span className="gst">
-              <span><i className="d" />{d.done} done</span>
-              <span><i />{d.open - d.overdue} on track</span>
-              {d.overdue > 0 && <span className="late"><i className="l" />{d.overdue} overdue</span>}
-            </span>
-            {d.next && next && (
-              <span>Next: <Pk r={d.next} /> · {d.next.owner ?? "You"} · <span className={next.late ? "late" : undefined}>{next.text}</span></span>
-            )}
+            {d.done} done · {d.open - d.overdue} on track
+            {d.overdue > 0 && <> · <span className="late">{d.overdue} overdue</span></>}
+            {d.next && next && <> · next: <Pk r={d.next} />, {d.next.owner ?? "you"}, <span className={next.late ? "late" : undefined}>{next.text}</span></>}
           </p>
         </>
       ) : (
-        <p className="nord">No commitments in this project yet.</p>
+        <p className="dim">No commitments in this project yet.</p>
       )}
     </div>
   );
@@ -371,11 +376,12 @@ function Progress({ d }: { d: ProgressData }) {
 function Choice({ d, picked, busy, onPick }: { d: ChoiceData; picked?: string; busy: boolean; onPick: (name: string) => void }) {
   const { now } = useContext(PeekCtx);
   return (
-    <div className="clar" role="group" aria-label="Which one?">
+    // it waits for you until you pick: the one surface of an answer; after the pick, plain rows on the ground
+    <div className={picked ? "pick" : "pick card"} role="group" aria-label="Which one?">
       {d.options.map((o) => (
         <button key={o.name} type="button" className="opt" aria-pressed={picked === o.name}
           disabled={busy || (!!picked && picked !== o.name)} onClick={() => !picked && onPick(o.name)}>
-          <Icon name={kindOf(o.kind)[1]} />
+          <span className="ro" />
           <span className="x">
             <b>{o.name}</b>
             <small>
@@ -394,9 +400,9 @@ function None({ d }: { d: NoneData }) {
   const words = [...new Set(d.searched.flatMap((t) => SEARCHED[t] ?? [t]))];
   const near = d.closest.map((c) => ({ kind: "entry", name: c.name }));
   return (
-    <div className="card none1">
-      <p><b>Nothing in the ledger answers this.</b></p>
-      <p>Searched {words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words[0]}.</p>
+    <div className="none1">
+      <p>Nothing in the ledger answers this.</p>
+      <p className="dim">Searched {words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words[0]}.</p>
       {near.length > 0 && <p>Closest: <Refs refs={near} title="Closest" /></p>}
     </div>
   );

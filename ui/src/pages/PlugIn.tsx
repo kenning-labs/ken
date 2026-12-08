@@ -4,9 +4,9 @@
 // own length, so the text wraps the same way either way.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { hosted, tokens } from "../api";
-import { RightsGrid, WEB_READ, canRead, rightsLine, toggle } from "../agents/rights";
+import { RightsTable, WEB_READ, canRead, rightsLine } from "../agents/rights";
 import { Icon, Peek, copy, toast } from "../parts";
 import { hm } from "../time";
 import "../screens.css";
@@ -109,7 +109,8 @@ function Step(props: { n: number; done: boolean; todo?: boolean; title: ReactNod
 
 export function PlugIn() {
   const qc = useQueryClient();
-  const [name, setName] = useState("");
+  const [params] = useSearchParams();
+  const [name, setName] = useState(params.get("name") ?? "");   // "plug it in again", from a revoked agent's page
   const [plat, setPlat] = useState<Plat>("claude");
   const [rights, setRights] = useState<string[]>(["read", "propose"]);
   const [made, setMade] = useState<{ token: string; id: string } | null>(null);
@@ -226,11 +227,7 @@ export function PlugIn() {
       <Peek open={peek} onOpenChange={setPeek} kicker="Rights" title={`What ${n} may do`}
         footer={<button type="button" className="btn" onClick={() => setPeek(false)}>Done</button>}>
         <p className="note">Read lets it see a kind. Propose lets it suggest a change; you answer each one on a card.</p>
-        <RightsGrid name={n} rights={rights} onToggle={(verb, kind) => {
-          const next = toggle(rights, verb, kind);
-          if (!next.length) return toast("Keep at least one right on.");
-          setRights(next);
-        }} />
+        <RightsTable name={n} rights={rights} onFlip={(next) => (next.length ? setRights(next) : toast("Keep at least one right on."))} />
         <p className="note dim">{rightsLine(rights)}.</p>
       </Peek>
     </div>

@@ -106,16 +106,19 @@ describe("Analytics", () => {
     expect(screen.getAllByRole("row").some((r) => /writer.*proposed post length.*you said no/.test(r.textContent ?? ""))).toBe(true);
   });
 
-  it("shows a long ledger as one column a day, read day by day", async () => {
-    mapi.changes.mockImplementation(async (since, until) => until
-      ? { since, changes: [], counts: { by_kind: {}, by_hour: {}, by_who: { writer: 3 }, answers: { writer: { yes: 2, no: 1 } } } }
-      : { since, changes: [], counts: { by_kind: {}, by_hour: { [hour(NOW - 10 * 86_400_000)]: 1 } } });
+  it("shows a long ledger as one column a day, from the counts by agent and day of the one read", async () => {
+    const day = (ago: number) => isoLocal(NOW - ago * 86_400_000).slice(0, 10);
+    const cells = Object.fromEntries([0, 2, 6, 9].map((ago) => [day(ago), { by_who: { writer: 3 }, answers: { writer: { yes: 2, no: 1 } } }]));
+    mapi.changes.mockResolvedValue({ since: "2000-01-01T00:00", changes: [],
+      counts: { by_kind: {}, by_hour: { [hour(NOW - 10 * 86_400_000)]: 1 }, by_day: cells } });
     show(<Analytics />);
     expect(await screen.findByText("One column a day")).toBeTruthy();
     expect(screen.getByRole("button", { name: "All · 11 days" })).toBeTruthy();       // 10 days ago is the 11th day
     expect(screen.getByRole("button", { name: "7 days" }).getAttribute("aria-pressed")).toBe("true");
-    expect(mapi.changes.mock.calls.filter(([, until]) => !!until)).toHaveLength(7);
-    expect(await screen.findAllByRole("button", { name: /writer: 3 in the ledger, 1 no/ })).toHaveLength(7);
+    expect(await screen.findAllByRole("button", { name: /writer: 3 in the ledger, 1 no/ })).toHaveLength(3);   // 9 days ago: not in 7
+    fireEvent.click(screen.getByRole("button", { name: "All · 11 days" }));
+    expect(screen.getAllByRole("button", { name: /writer: 3 in the ledger, 1 no/ })).toHaveLength(4);
+    expect(mapi.changes).toHaveBeenCalledTimes(1);                                     // one read, not one for each day
   });
 
   it("says what will show when the ledger has no changes yet", async () => {

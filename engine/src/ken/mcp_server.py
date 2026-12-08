@@ -1090,15 +1090,25 @@ async def changes(since: str = "", now: int | None = None, until: str = "") -> s
                      "by_hour": dict(Counter(r["at"][:13] for r in counted))}     # "2026-12-01T22": n
     if me is None:                                           # who changed what: for a caller that may decide
         out["counts"]["by_who"] = dict(Counter(r["who"] or "unknown" for r in counted))
+        # by_who and answers for each local day ("2026-12-01"), so a page of days needs one read, not one a day
+        days: dict = {}
+
+        def day(r: dict) -> dict:
+            return days.setdefault(r["at"][:10], {"by_who": {}, "answers": {}})
+        for r in counted:
+            by = day(r)["by_who"]
+            by[r["who"] or "unknown"] = by.get(r["who"] or "unknown", 0) + 1
         answers: dict = {}                                   # the answers to each caller's cards
         by_type: dict = {}                                   # and to each type of card
         for r in listed:
             if r["change"] == "answered":
-                for key, group in ((r.get("raised_by") or "unknown", answers), (types[r["card_id"]], by_type)):
+                raiser = r.get("raised_by") or "unknown"
+                for key, group in ((raiser, answers), (types[r["card_id"]], by_type), (raiser, day(r)["answers"])):
                     by = group.setdefault(key, {})
                     by[r["answer"]] = by.get(r["answer"], 0) + 1
         out["counts"]["answers"] = answers
         out["counts"]["answers_by_type"] = by_type
+        out["counts"]["by_day"] = days
     out["changes"] = listed[:CHANGES_MAX]
     if len(rows) > CHANGES_MAX:
         out["more"] = True                                   # the counts cover every row, listed or cut here
@@ -1770,10 +1780,11 @@ def build_server():
         "Ken itself; null for a change from before Ken kept it), `by` (owner | agent | ken; a device that writes "
         "as the owner reads owner), `at`, `card_id` when it went through a card (an answered row also has "
         "`answer`: yes | no | not_same | failed), and `task_id` for a commitment. `counts` over every row: by_kind, "
-        "by_hour ({\"2026-12-01T22\": n}), by_who, and answers ({raiser: {yes: n, no: n}}: the answers to each "
-        "caller's cards); `more`: true when only the newest 200 are listed. You see only the kinds you may read. "
+        "by_hour ({\"2026-12-01T22\": n}), by_who, answers ({raiser: {yes: n, no: n}}: the answers to each "
+        "caller's cards), and by_day ({\"2026-12-01\": {by_who, answers}}: the same two for each local day); `more`: "
+        "true when only the newest 200 are listed. You see only the kinds you may read. "
         "Unless you may decide, you see only the answers to your own cards, `who` only for your own changes "
-        "(null for any other caller, with `by`), no other caller's card ids, no by_who and no answers. Read-only."))
+        "(null for any other caller, with `by`), no other caller's card ids, no by_who, no answers and no by_day. Read-only."))
     async def changes_tool(since: str = "", until: str = "") -> str:
         return await changes(since, until=until)
 

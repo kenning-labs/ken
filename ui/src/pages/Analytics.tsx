@@ -4,9 +4,9 @@
 // than one read gives) shows one column a day in each lane. Under the lanes: what is in the ledger, and what the
 // agents read most. Charts or tables. On a phone: a list by day.
 // The data: changes since the start (every row, with counts), pending, GET /tokens, world and tasks for the
-// ledger's size, reads. A long ledger asks changes for each day (counts only): the engine has no count by agent and day.
+// ledger's size, reads. A long ledger takes its columns from the same read: the counts by agent and day (by_day).
 // ponytail: days are the browser's, as in time.ts.
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { type Card, type ChangesResult, type Principal, api, tokens } from "../api";
@@ -134,7 +134,7 @@ export function Analytics() {
           )}
           <h2 className="sr-only">Changes over time: one lane for each agent, and one for you</h2>
           {first === null ? null
-            : long ? <Days lanes={lanesOf(new Set([...(agents.data ?? []).map((p) => p.id), ...ms.map((m) => m.lane)]))} days={days} now={now} cards={cards.data ?? []} view={view} phone={phone} />
+            : long ? <Days lanes={lanesOf(new Set([...(agents.data ?? []).map((p) => p.id), ...ms.map((m) => m.lane)]))} days={days} now={now} byDay={all.data?.counts?.by_day ?? {}} cards={cards.data ?? []} view={view} phone={phone} />
             : view === "table" ? <ChangeTable ms={ms} />
             : phone ? <DayList ms={ms} now={now} />
             : <Lanes lanes={busy} ms={ms} now={now} />}
@@ -352,16 +352,14 @@ function ChangeTable({ ms }: { ms: Mark[] }) {
   );
 }
 
-// ── a long ledger: one column a day in each lane, from one changes() read for each day ──
+// ── a long ledger: one column a day in each lane, from the counts by agent and day of the one changes() read ──
 type Cell = { yes: number; no: number; wait: number };
-function Days({ lanes, days, now, cards, view, phone }: { lanes: Lane[]; days: number; now: number; cards: Card[]; view: "chart" | "table"; phone: boolean }) {
+type ByDay = NonNullable<NonNullable<ChangesResult["counts"]>["by_day"]>;
+function Days({ lanes, days, now, byDay, cards, view, phone }: { lanes: Lane[]; days: number; now: number; byDay: ByDay; cards: Card[]; view: "chart" | "table"; phone: boolean }) {
   const starts = Array.from({ length: days }, (_, i) => startOfDay(now) - (days - 1 - i) * DAY);
-  const qs = useQueries({
-    queries: starts.map((lo) => ({ queryKey: ["changes", "day", lo], queryFn: () => api.changes(isoLocal(lo), isoLocal(Math.min(lo + DAY, now))), staleTime: lo + DAY < now ? Infinity : 0 })),
-  });
   const [pick, setPick] = useState<string | null>(null);
   const cell = (i: number, lane: string): Cell => {
-    const c = qs[i]?.data?.counts;
+    const c = byDay[dayKey(starts[i]!)];
     const wait = cards.filter((k) => (k.who ?? "unknown") === lane && k.at && dayKey(parseLocal(k.at)) === dayKey(starts[i]!)).length;
     if (lane === YOU) {
       const a = Object.values(c?.answers ?? {});
@@ -370,9 +368,6 @@ function Days({ lanes, days, now, cards, view, phone }: { lanes: Lane[]; days: n
     const a = c?.answers?.[lane] ?? {};
     return { yes: c?.by_who?.[lane] ?? 0, no: (a.no ?? 0) + (a.not_same ?? 0), wait };
   };
-  if (qs.some((q) => q.isPending)) return <State>Loading {days} days…</State>;
-  const failed = qs.find((q) => q.isError);
-  if (failed) return <State retry={() => qs.forEach((q) => q.isError && void q.refetch())}>Could not load a day: {failed.error?.message}</State>;
   const every = lanes.map((l) => ({ l, cells: starts.map((_, i) => cell(i, l.key)) }));
   const grid = every.filter((g) => g.l.key === YOU || g.cells.some((c) => c.yes + c.no + c.wait > 0));
   const idle = every.filter((g) => !grid.includes(g)).map((g) => g.l.key);

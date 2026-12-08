@@ -102,6 +102,8 @@
 .needs .ft .keys { display: none; }
 .needs .ft > :last-child { margin-left: auto; }
 .needs .ft .lnk.dn .si { color: var(--ok); }
+.needs .ft .last { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--soft); white-space: nowrap; }
+.needs .ft .last b { overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: var(--ink); }
 
 /* ── Due this week: a week strip, then the chosen day. Every dot is grey; the list says "overdue" in words ── */
 .due { display: flex; flex-direction: column; gap: 10px; }

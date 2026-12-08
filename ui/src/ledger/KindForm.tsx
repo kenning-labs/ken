@@ -78,25 +78,28 @@ export function KindForm({ edit, world, onClose }: { edit?: DefinedKind; world?:
             <li key={r.id}>
               <input className="field" aria-label={`${n} name`} placeholder="Field name" value={r.name}
                 onChange={(e) => set(r.id, { name: e.target.value })} />
-              <select className="sel" aria-label={`${n} type`} value={r.type}
-                onChange={(e) => set(r.id, { type: e.target.value as Field["type"] })}>
-                {TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-              </select>
+              <span className="sel">
+                <select aria-label={`${n} type`} value={r.type} onChange={(e) => set(r.id, { type: e.target.value as Field["type"] })}>
+                  {TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </span>
               <button type="button" className="ib" aria-label={`Remove ${n.toLowerCase()}`}
                 onClick={() => setRows((rs) => rs.filter((x) => x.id !== r.id))}><Icon name="x" /></button>
               <div className="w">
-                <label className="tick"><input type="checkbox" checked={r.required}
-                  onChange={(e) => set(r.id, { required: e.target.checked })} />Required</label>
                 {r.type === "enum" && (
                   <input className="field" aria-label={`${n} values`} placeholder="Values: new, used, dropped" value={r.values}
                     onChange={(e) => set(r.id, { values: e.target.value })} />
                 )}
                 {r.type === "ref" && (
-                  <select className="sel" aria-label={`${n} points to`} value={r.to} onChange={(e) => set(r.id, { to: e.target.value })}>
-                    <option value="" disabled>Points to…</option>
-                    {targets.map((k) => <option key={k.ns} value={k.ns}>{k.label}</option>)}
-                  </select>
+                  <span className="sel">
+                    <select aria-label={`${n} points to`} value={r.to} onChange={(e) => set(r.id, { to: e.target.value })}>
+                      <option value="" disabled>Points to…</option>
+                      {targets.map((k) => <option key={k.ns} value={k.ns}>{k.label}</option>)}
+                    </select>
+                  </span>
                 )}
+                <label className="tick"><input type="checkbox" checked={r.required}
+                  onChange={(e) => set(r.id, { required: e.target.checked })} />Required</label>
               </div>
             </li>
           );

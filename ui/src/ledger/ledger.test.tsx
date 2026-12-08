@@ -87,10 +87,11 @@ describe("commitments", () => {
     open("/ledger");
     const today = await screen.findByRole("region", { name: "Today" });
     expect(within(today).getByText("Draft the post")).toBeTruthy();
-    expect(within(within(today).getByText("Draft the post").closest("li")!).getByText("Today")).toBeTruthy();   // a date alone: no time
+    expect(within(today).getByText("Draft the post").closest("li")!.querySelector(".m")!.textContent).toBe("You · today");   // a date alone: no time
     const late = screen.getByRole("region", { name: "Overdue" });
-    expect(within(late).getByText("Send the deck")).toBeTruthy();
-    expect(within(late).getByText("writer")).toBeTruthy();
+    expect(within(late).getByText("Send the deck").getAttribute("href")).toBe("/ledger/commitments/t2");
+    expect(within(late).getByText("Send the deck").closest("li")!.querySelector(".m > span:last-child")!.textContent).toMatch(/^writer · overdue, /);
+    expect(within(late).getByText(/^overdue, /).className).toBe("late");          // red only for overdue
     expect(screen.getByRole("link", { name: /All/ }).textContent).toContain("3");
     fireEvent.click(screen.getByRole("checkbox", { name: "Done: Draft the post" }));
     expect(mapi.completeTask).toHaveBeenCalledWith("t1");
@@ -112,7 +113,7 @@ describe("commitments", () => {
     const week = screen.getByRole("region", { name: "This week" });
     expect(within(week).getByText("Ship the page")).toBeTruthy();                   // closed yesterday
     expect(within(week).getByRole("heading").textContent).toBe("This week 0");
-    expect(within(week).getByText("Done")).toBeTruthy();
+    expect(within(week).getByText(/· done /)).toBeTruthy();
   });
 
   it("shows 8 cards a lane, open first, and the rest in place on Show more", async () => {
@@ -163,40 +164,42 @@ describe("commitments", () => {
 });
 
 describe("record kinds", () => {
-  it("shows a project with its progress and what affects it", async () => {
+  it("shows a project in a table row with its progress, what affects it and the agents on it", async () => {
     open("/ledger/projects");
-    const card = (await screen.findByText("launch")).closest("a")!;
-    expect(card.getAttribute("href")).toBe("/ledger/projects/launch");
-    expect(await within(card).findByText("1 of 3 commitments done")).toBeTruthy();
-    expect(within(card).getByText("1 decision · 1 rule · 1 person")).toBeTruthy();
+    const name = await screen.findByRole("link", { name: "launch" });
+    expect(name.getAttribute("href")).toBe("/ledger/projects/launch");
+    const r = name.closest("tr")!;
+    expect(await within(r).findByRole("img", { name: "1 of 3 commitments done" })).toBeTruthy();
+    expect(within(r).getByText("1 decision · 1 rule · 1 person")).toBeTruthy();
+    expect(within(r).getByRole("img", { name: "writer" })).toBeTruthy();          // the agent that owns an open one
   });
 
   it("shows a person with their projects", async () => {
     open("/ledger/people");
-    const card = (await screen.findByText("nora quist")).closest("a")!;
-    expect(within(card).getByText("launch")).toBeTruthy();
-    expect(await within(card).findByText("0 open commitments")).toBeTruthy();
+    const r = (await screen.findByRole("link", { name: "nora quist" })).closest("tr")!;
+    expect(within(r).getByRole("link", { name: "launch" }).getAttribute("href")).toBe("/ledger/projects/launch");
+    expect(await within(r).findByText("None")).toBeTruthy();                       // no open commitment
   });
 
   it("shows a decision with its why, what it affects, every agent that may read it, and who decided", async () => {
     open("/ledger/decisions");
-    const r = (await screen.findByText("no video")).closest("li")!;
+    const r = (await screen.findByText("no video")).closest("tr")!;
     expect(within(r).getByText("one person posts by hand.")).toBeTruthy();
     expect(within(r).getByRole("link", { name: "launch" }).getAttribute("href")).toBe("/ledger/projects/launch");
     const rd = await within(r).findByRole("img", { name: /^Read by/ });
     expect(rd.getAttribute("aria-label")).toMatch(/^Read by writer: 3 reads; builder: 0 reads; coder, revoked: 0 reads since/);
-    expect(within(rd).getByText("coder, revoked").closest(".rdr")!.className).toContain("off");
-    expect(rd.textContent).not.toContain("grok");                    // it may not read decisions
-    expect(within(r).getByText("Decided")).toBeTruthy();
+    expect(rd.querySelector('[title^="coder, revoked"]')!.className).toContain("off");
+    expect(rd.getAttribute("aria-label")).not.toContain("grok");     // it may not read decisions
+    expect(screen.getByRole("columnheader", { name: "Decided" })).toBeTruthy();
     expect(within(r).getByText("nora quist")).toBeTruthy();
   });
 
-  it("shows rules as tiles, each for what it affects or every agent, and filters them by who changed them", async () => {
+  it("shows rules in a table, each for what it affects or every agent, and filters them by who changed them", async () => {
     open("/ledger/rules");
-    const tile = (await screen.findByText("post format")).closest("a")!;
-    expect(within(tile).getByText("For")).toBeTruthy();
-    expect(within(tile).getByText("launch")).toBeTruthy();
-    expect(within(screen.getByText("voice").closest("a")!).getByText("every agent")).toBeTruthy();
+    const r = (await screen.findByText("post format")).closest("tr")!;
+    expect(screen.getByRole("columnheader", { name: "For" })).toBeTruthy();
+    expect(within(r).getByRole("link", { name: "launch" })).toBeTruthy();
+    expect(within(screen.getByText("voice").closest("tr")!).getByText("Every agent")).toBeTruthy();
     expect(screen.queryByText("Names nothing yet")).toBeNull();
     fireEvent.change(screen.getByRole("combobox", { name: "Changed by" }), { target: { value: "you" } });
     await waitFor(() => expect(screen.queryByText("post format")).toBeNull());

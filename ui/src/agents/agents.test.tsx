@@ -83,7 +83,7 @@ describe("Agents", () => {
     const row = (await screen.findByRole("link", { name: "writer" })).closest("tr")!;
     expect(screen.getByRole("link", { name: "writer" }).getAttribute("href")).toBe("/agents/writer");
     expect(within(row).getByText("Paperclip · active")).toBeTruthy();
-    expect(within(row).getByText("Reads all · proposes all")).toBeTruthy();
+    expect(within(row).getByText("Reads all · proposes all · asks first")).toBeTruthy();
     expect(await within(row).findByText("3 changes · 1 yes · 1 no")).toBeTruthy();    // the same rows as its page
     expect(within(row).getByRole("link", { name: "1 waits for you on Home" }).getAttribute("href")).toBe("/");
     expect(screen.getByText("1 active · 1 revoked")).toBeTruthy();
@@ -177,7 +177,7 @@ describe("An agent's page", () => {
     await waitFor(() => expect(mtok.revoke).toHaveBeenCalledWith("writer"));
     expect(await screen.findByText(/^Revoked at \d\d:\d\d\. writer has no access\. What it added stays\.$/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Read commitments" })).toBeNull();   // no rights now: what it had
-    expect(screen.getByText(/^Had: reads all · proposes all\./)).toBeTruthy();
+    expect(screen.getByText(/^Had: reads all · proposes all · asks first\./)).toBeTruthy();
     expect(screen.getByRole("link", { name: "plug it in again" }).getAttribute("href")).toBe("/agents/new?name=writer");
     expect(screen.queryByRole("button", { name: "Replace the token" })).toBeNull();
   });
@@ -238,6 +238,39 @@ describe("An agent's page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText(/^Resumed\. writer can read and propose again\./)).toBeTruthy();
     expect(mtok.setPaused).toHaveBeenLastCalledWith("writer", false);
+  });
+
+  it("says an agent asks first: every change it proposes is a card, and Auto is not built for it", async () => {
+    mtok.list.mockResolvedValue([agent("writer")]);
+    show("/agents/writer");
+    expect(await screen.findByText("Claude Code · active · asks first")).toBeTruthy();
+    const trust = within(screen.getByRole("radiogroup", { name: "Trust for writer" }));
+    const ask = trust.getByRole("radio", { name: /^Asks first/ });
+    const auto = trust.getByRole("radio", { name: /^Auto/ });
+    expect(ask.getAttribute("aria-checked")).toBe("true");
+    expect(auto.getAttribute("aria-checked")).toBe("false");
+    expect(auto).toHaveProperty("disabled", true);                          // the page never loosens it
+    expect(auto.textContent).toMatch(/Not built yet for an agent/);
+    expect(screen.getByText(/Trust, below, says which ones wait for you on Home\./)).toBeTruthy();
+    fireEvent.click(ask);
+    expect(mtok.setRights).not.toHaveBeenCalled();
+  });
+
+  it("takes as-owner away with Asks first, says so, and Undo gives it back", async () => {
+    mtok.list.mockResolvedValue([agent("phone", { rights: ["read", "propose", "as-owner"] })]);
+    mtok.setRights.mockImplementation(async (name, rights) => ({ name, rights }));
+    show("/agents/phone");
+    expect(await screen.findByText("Claude Code · active · auto")).toBeTruthy();
+    const trust = within(screen.getByRole("radiogroup", { name: "Trust for phone" }));
+    expect(trust.getByRole("radio", { name: /^Auto/ }).textContent).toMatch(/It writes as you/);
+    fireEvent.click(trust.getByRole("radio", { name: /^Asks first/ }));
+    await waitFor(() => expect(mtok.setRights).toHaveBeenCalledWith("phone", ["read", "propose"]));
+    expect(await screen.findByText(/^Saved\. phone asks you first for every change\./)).toBeTruthy();
+    expect(trust.getByRole("radio", { name: /^Asks first/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(mtok.setRights).toHaveBeenLastCalledWith("phone", ["read", "propose", "as-owner"]));
+    expect(await screen.findByText("Undone.")).toBeTruthy();
+    expect(trust.getByRole("radio", { name: /^Auto/ }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("keeps the agent when a revoke fails, and says so", async () => {
@@ -393,7 +426,7 @@ describe("Plug in an agent", () => {
     fireEvent.click(screen.getByRole("link", { name: "Agents" }));
     const row = (await screen.findByRole("link", { name: "notes" })).closest("tr")!;
     expect(within(row).getByText("Claude Code · not used yet")).toBeTruthy();   // live again
-    expect(within(row).getByText("Reads all · proposes all")).toBeTruthy();
+    expect(within(row).getByText("Reads all · proposes all · asks first")).toBeTruthy();
   });
 
   it("takes the name from the address: Plug it in again, from a revoked agent's page", () => {

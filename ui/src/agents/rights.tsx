@@ -18,6 +18,12 @@ export type Verb = "read" | "propose";
 
 export const has = (rights: string[], verb: Verb, kind: string) => rights.includes(verb) || rights.includes(`${verb}:${kind}`);
 export const canRead = (rights: string[]) => rights.some((r) => r === "read" || r.startsWith("read:"));
+export const canPropose = (rights: string[]) => rights.some((r) => r === "propose" || r.startsWith("propose:"));
+
+/** Trust, as the engine keeps it: an agent's own token is world input, so each change it proposes is a card ("asks
+ *  first"). Only the `as-owner` right (a device that writes as you) sends its changes through Ken's judge as yours
+ *  ("auto"). Nothing else lets an agent's change apply without your yes. */
+export const trustWord = (rights: string[]) => (rights.includes("as-owner") ? "auto" : "asks first");
 
 /** A bot that reads the web (Grok) may get a read right: the owner decides. This line says the risk. */
 export const WEB_READ = "Grok reads the web. A post on the web can tell it to copy what it reads in Ken. Give it a read right only if you accept this risk.";
@@ -43,7 +49,7 @@ function part(rights: string[], verb: Verb): string | null {
   return !ks.length ? null : ks.length <= 2 ? ks.join(" and ") : `${ks.length} kinds`;
 }
 
-const EXTRA: [string, string][] = [["decide", "answers cards"], ["as-owner", "writes as you"], ["inbox", "uses the Inbox"]];
+const EXTRA: [string, string][] = [["decide", "answers cards"], ["inbox", "uses the Inbox"]];   // as-owner: trustWord
 
 /** "Reads all · proposes all", "Write-only · no reads", "Reads 4 kinds · proposes rules and commitments". */
 export function rightsLine(rights: string[]): string {

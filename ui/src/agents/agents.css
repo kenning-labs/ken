@@ -82,6 +82,20 @@
 .mean { flex: 1; min-width: 200px; max-width: 320px; color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); }
 .mean p + p { margin-top: 6px; }
 .mean b { color: var(--ink); font-weight: 500; }
+/* trust: two choices, each with its meaning; the one in force has a filled dot */
+.agx .trust { display: grid; gap: 2px; max-width: 560px; margin-top: 6px; }
+.agx .trust > button {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; align-items: start; width: 100%; padding: 7px 8px;
+  border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.agx .trust > button:hover:not(:disabled) { background: var(--row); }
+.agx .trust > button:disabled { cursor: default; }
+.agx .trust .rd { width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--soft); }
+.agx .trust [aria-checked="true"] .rd { box-shadow: inset 0 0 0 5px var(--ink); }
+.agx .trust :disabled[aria-checked="false"] .rd { box-shadow: inset 0 0 0 1.5px var(--edge); }
+.agx .trust b { display: block; font-size: var(--t13); line-height: calc(20px * var(--k)); font-weight: 500; }
+.agx .trust :disabled[aria-checked="false"] b { color: var(--soft); }
+.agx .trust small { display: block; color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); }
 .agx .warn { display: flex; gap: 8px; max-width: 560px; margin-top: 10px; font-size: var(--t13); line-height: calc(18px * var(--k)); }
 .agx .warn .si { margin-top: 1px; }
 .agx .had { margin-top: 8px; font-size: var(--t13); line-height: calc(18px * var(--k)); }

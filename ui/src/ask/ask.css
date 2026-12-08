@@ -189,7 +189,8 @@ button.pk:hover { text-decoration-color: currentColor; }
   padding: 10px 12px; border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit;
   text-align: left; cursor: pointer;
 }
-.opt + .opt { box-shadow: 0 -1px 0 var(--line); }
+.opt + .opt { position: relative; }
+.opt + .opt::before { content: ""; position: absolute; left: 12px; right: 12px; top: 0; border-top: 1px solid var(--line); }
 .opt:hover:not(:disabled) { background: var(--row); }
 .opt:disabled { cursor: default; }
 .opt:disabled:not([aria-pressed="true"]) { color: var(--soft); }
@@ -276,10 +277,10 @@ button.ph1 { cursor: pointer; }
 }
 .okd .si { width: 12px; height: 12px; stroke-width: 2; }
 .prow .bk { margin-left: -6px; }
-.cthw.small { height: 54px; }
+.cthw.small { height: 56px; }
 .cthw.small .cth { position: absolute; left: 0; right: 0; top: 2px; }
-.cthw.small .cth:has(> button.ph1:only-child) { flex-direction: row; align-items: center; min-height: 42px; padding-block: 6px; }
-.cthw.small:not(.open) .ph1 { flex-wrap: nowrap; }
+.cthw.small .cth:has(> button.ph1:only-child) { padding: 0; }   /* the whole line is the button */
+.cthw.small:not(.open) .ph1 { flex-wrap: nowrap; min-height: 44px; padding: 0 14px; }
 .cthw.small:not(.open) .ph1 .q { font-size: var(--t14); line-height: calc(20px * var(--k)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cthw.small .ph1 .cdone { min-height: 0; }
 .cthw.small .ph1 .cdone > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -309,14 +310,15 @@ button.ph1 { cursor: pointer; }
   .pv { margin-top: 8px; }
   .sch .bars { height: 112px; margin-top: 10px; }
   .opt { padding: 7px 10px; }
+  .opt + .opt::before { left: 10px; right: 10px; }
   .tb { width: 24px; height: 24px; }
   .tb::after { inset: -4px -1px; }
   .tb .si { width: 14px; height: 14px; }
   .cbox textarea { padding: 10px 44px 10px 14px; }
   .sendb { width: 28px; height: 28px; }
   .sendb .si { width: 14px; height: 14px; }
-  .cthw.small { height: 50px; }
-  .cthw.small .cth:has(> button.ph1:only-child) { min-height: 38px; padding-block: 8px; }
+  .cthw.small { height: 48px; }
+  .cthw.small:not(.open) .ph1 { min-height: 36px; }
 }
 /* a phone: the box sits above the tab bar; the pinned card sits under the top bar */
 @media (max-width: 899px) {

@@ -349,7 +349,7 @@ function Progress({ d }: { d: ProgressData }) {
   const total = d.done + d.open;
   const next = d.next && due(d.next, now);
   return (
-    <div className="obj prog">
+    <div className="obj">
       <p className="meta">Project</p>
       <b className="en">{d.project.name}<span className="n">{plural(total, "commitment")}</span></b>
       {total > 0 ? (

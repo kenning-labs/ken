@@ -49,7 +49,7 @@ function Answer({ turn, last, next, busy, onSend, onThumb }: TurnProps) {
     const now = turn.steps.at(-1);
     return (
       <div className="mkn">
-        <Face actor={KEN} size={32} />
+        <Face actor={KEN} size={24} />
         <div className="mb">
           <p className="lead wk">
             <span className="dots" role="status" aria-label="Ken is working"><i /><i /><i /></span>
@@ -69,7 +69,7 @@ function Answer({ turn, last, next, busy, onSend, onThumb }: TurnProps) {
   const picked = next && options.some((o) => o.name === next.text) ? next.text : undefined;
   return (
     <div className="mkn">
-      <Face actor={KEN} size={32} />
+      <Face actor={KEN} size={24} />
       <div className="mb">
         {turn.lead && <p className="lead">{turn.lead}</p>}
         {turn.more.length > 0 && (

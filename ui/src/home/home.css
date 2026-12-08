@@ -28,7 +28,7 @@
 .tc:hover, .tc[data-state="open"], .vr:hover .tc, .vr[data-state="open"] .tc { background: var(--row); color: var(--ink); }
 .tc.wait, .vr.wait .tc { color: var(--ink); }
 .tc.wait::before, .vr.wait .tc::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--sky); }
-.tc.no > span:first-child, .vr.no .tc { text-decoration: line-through; text-decoration-color: var(--dim); }
+.tc.no > span:first-child, .vr.no .tc > span { text-decoration: line-through; text-decoration-color: var(--dim); }
 .ynone { position: absolute; top: calc((var(--lh) - 16px) / 2); font-size: 12px; line-height: 16px; color: var(--soft); white-space: nowrap; }
 .tl > .now { position: absolute; top: 0; bottom: 24px; width: 1px; background: var(--edge); pointer-events: none; }
 .hours { position: relative; height: 24px; }
@@ -72,7 +72,7 @@
 .nslot > .stk { position: relative; min-height: 100%; }
 .nc { display: flex; flex-direction: column; align-items: flex-start; max-width: 720px; outline: none; border-radius: var(--r-sm); transition: background 0.2s; }
 .nc:focus-visible { outline: 2px solid var(--sky); outline-offset: 4px; }
-.nc.flash { background: var(--pill); }
+.nc.flash { background: var(--row); }
 .nc .q { margin: 12px 0 0; font: 600 22px/1.18 var(--font); letter-spacing: -0.02em; overflow-wrap: anywhere; text-wrap: balance; }
 /* the thing: now, an arrow, then what is proposed. No box of its own */
 .what { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 22px; margin: 14px 0; }

@@ -60,7 +60,7 @@ export function DueRail(p: Props) {
           <span className="tx">{t.text}</span>
           <span className="m">
             {owner.kind !== "you" && <Face actor={owner} size={16} />}
-            <span>{owner.name}</span> · {when(t)}
+            <span>{owner.name} · {when(t)}</span>
           </span>
         </span>
       </li>

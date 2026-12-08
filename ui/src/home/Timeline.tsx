@@ -157,7 +157,7 @@ function List(p: Props) {
           <ItemPop {...p} items={[it]} className={`vr ${it.st}`}>
             <time>{hm(it.m)}{dayKey(it.m) !== dayKey(p.now) && <small>{shortDate(it.m)}</small>}</time>
             <Face actor={it.actor} size={24} />
-            <span className="tc">{it.label}</span>
+            <span className="tc"><span>{it.label}</span></span>
           </ItemPop>
         </li>
       ))}

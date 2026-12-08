@@ -2281,13 +2281,19 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
     @srv.custom_route("/tokens/{name}", methods=["PATCH"])
     async def tokens_rights(request: Request) -> JSONResponse:
         """{rights: [...]} -> {name, rights}: new rights for the name and all its tokens, as `ken token add NAME
-        --rights` does. No new token, and no token in the answer."""
+        --rights` does. No new token, and no token in the answer. {paused: true | false} -> {name, paused}: Pause
+        refuses each of its tokens until Resume; its rights, tokens and data stay."""
         if no := await not_owner():
             return no
-        rights = rights_of(body := await json_body(request))
-        if rights is None or set(body) - {"rights"}:
-            return JSONResponse({"error": 'send JSON: {"rights": ["read:tasks", ...]}'}, 400)
+        body = await json_body(request)
         name = request.path_params["name"]
+        if body is not None and set(body) == {"paused"} and isinstance(body["paused"], bool):
+            if not await principals.set_paused(name, body["paused"]):
+                return JSONResponse({"error": f"no live name '{name}'"}, 404)
+            return JSONResponse({"name": name, "paused": body["paused"]})
+        rights = rights_of(body)
+        if rights is None or set(body) - {"rights"}:
+            return JSONResponse({"error": 'send JSON: {"rights": ["read:tasks", ...]} or {"paused": true}'}, 400)
         try:
             ok = await principals.set_rights(name, rights)
         except ValueError as exc:
@@ -2547,7 +2553,10 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
                 header = headers.get(b"authorization", b"")
                 p = _match(header)
                 if p is None and header.startswith(b"Bearer "):
-                    p = await principals.by_token(token := header[7:].decode(errors="replace"))
+                    try:
+                        p = await principals.by_token(token := header[7:].decode(errors="replace"))
+                    except principals.Paused as exc:     # a live token the owner paused: say so, plainly
+                        return await PlainTextResponse(str(exc), 403)(scope, receive, send)
                     stored = token if p is not None else ""
                 if p is None and not header and ui_owner(headers):
                     p = principals.OWNER         # the web UI with a live session; a call that names a token

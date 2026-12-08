@@ -231,7 +231,8 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
   of a user's agents share one principal, `agents`, and so one budget, until KC2.
 - **Plain HTTP,** for a client with no MCP (a phone Shortcut, a script), with the same tokens:
   `POST /` (text in, Ken's reply out), `GET /today` (the deadline lanes), `GET /pending` (the open
-  cards). The owner's token alone also reaches `GET|POST /tokens`, `PATCH /tokens/<name>` (new rights),
+  cards). The owner's token alone also reaches `GET|POST /tokens`, `PATCH /tokens/<name>` (new rights, or `{"paused": true}`:
+  each of its tokens answers 403 "paused by the owner" until `{"paused": false}`; rights, tokens and data stay),
   `DELETE /tokens/<name>` (the callers and their tokens, as `ken token`, with each token's `last_used_at`,
   platform; each change to them leaves an audit row), `POST /secret-check` (the secret filter, for a chat outside the engine) and
   `/turns` (Ask, below). They are not MCP tools: every OAuth app acts as the owner.

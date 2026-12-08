@@ -14,7 +14,7 @@ import { rightsLine, toggle, toggleAll } from "./rights";
 vi.mock("../api", async (real) => ({
   ...(await real<typeof import("../api")>()),
   api: { pending: vi.fn(), changes: vi.fn(), reads: vi.fn() },
-  tokens: { list: vi.fn(), add: vi.fn(), setRights: vi.fn(), revoke: vi.fn() },
+  tokens: { list: vi.fn(), add: vi.fn(), setRights: vi.fn(), setPaused: vi.fn(), revoke: vi.fn() },
 }));
 const mapi = vi.mocked(api);
 const mtok = vi.mocked(tokens);
@@ -91,6 +91,14 @@ describe("Agents", () => {
     expect(within(gone).getByText("Grok · revoked")).toBeTruthy();
     expect(within(gone).getByText("no access")).toBeTruthy();
     expect(screen.getAllByRole("row").at(-1)).toBe(gone);
+  });
+
+  it("shows a paused agent as paused, in the counts and in its row", async () => {
+    mtok.list.mockResolvedValue([agent("writer"), agent("coder", { paused: true, paused_at: NOW - 86_400_000, platform: "Paperclip" })]);
+    show("/agents");
+    const row = (await screen.findByRole("link", { name: "coder" })).closest("tr")!;
+    expect(within(row).getByText("Paperclip · paused")).toBeTruthy();
+    expect(screen.getByText("1 active · 1 paused")).toBeTruthy();
   });
 
   it("says what to do when there is no agent yet", async () => {
@@ -201,6 +209,35 @@ describe("An agent's page", () => {
     expect(screen.queryByText(TOKEN)).toBeNull();                            // shown once
     expect(await screen.findByText(/^Replaced the token of notes\./)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Read commitments" })).toHaveProperty("disabled", false);   // still live
+  });
+
+  it("pauses at once and says what it means; Undo resumes it", async () => {
+    mtok.list.mockResolvedValueOnce([agent("writer")]).mockResolvedValueOnce([agent("writer", { paused: true, paused_at: NOW })])
+      .mockResolvedValue([agent("writer")]);
+    mtok.setPaused.mockImplementation(async (name, paused) => ({ name, paused }));
+    show("/agents/writer");
+    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+    await waitFor(() => expect(mtok.setPaused).toHaveBeenCalledWith("writer", true));
+    expect(await screen.findByText(/^Paused\. writer cannot read or propose until you resume it\./)).toBeTruthy();
+    expect(await screen.findByText(/· paused by you at \d\d:\d\d$/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+    expect(mtok.revoke).not.toHaveBeenCalled();                              // its tokens stay
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(mtok.setPaused).toHaveBeenLastCalledWith("writer", false));
+    expect(await screen.findByText("Undone.")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Pause" })).toBeTruthy();
+  });
+
+  it("resumes a paused agent, and says what is still true when a save fails", async () => {
+    mtok.list.mockResolvedValue([agent("writer", { paused: true, paused_at: NOW - 86_400_000 })]);
+    mtok.setPaused.mockRejectedValueOnce(new Error("the engine answered 500")).mockImplementation(async (name, paused) => ({ name, paused }));
+    show("/agents/writer");
+    expect(await screen.findByText(/· paused by you on /)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect(await screen.findByText("Not resumed: the engine answered 500. writer is still paused.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/^Resumed\. writer can read and propose again\./)).toBeTruthy();
+    expect(mtok.setPaused).toHaveBeenLastCalledWith("writer", false);
   });
 
   it("keeps the agent when a revoke fails, and says so", async () => {

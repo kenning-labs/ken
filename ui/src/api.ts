@@ -223,6 +223,8 @@ export interface Principal {
   platform: string | null;
   created_at: number; // ms epoch
   revoked_at: number | null;
+  paused?: boolean;   // the owner paused it: each of its tokens is refused until Resume
+  paused_at?: number | null;
   tokens: { id: string; revoked: boolean; last_used_at: number | null }[];
 }
 
@@ -248,6 +250,9 @@ export const tokens = {
     ownerRoute<{ name: string; id: string; token: string }>("POST", "/tokens", body),
   setRights: (name: string, rights: string[]) =>
     ownerRoute<{ name: string; rights: string[] }>("PATCH", `/tokens/${encodeURIComponent(name)}`, { rights }),
+  /** Pause refuses each of its tokens until Resume; its rights, tokens and data stay. */
+  setPaused: (name: string, paused: boolean) =>
+    ownerRoute<{ name: string; paused: boolean }>("PATCH", `/tokens/${encodeURIComponent(name)}`, { paused }),
   /** The agent and all its tokens; with `token` (a short id), that one token only. */
   revoke: (name: string, token?: string) =>
     ownerRoute<{ revoked: boolean }>("DELETE", `/tokens/${encodeURIComponent(name)}${token ? `?token=${token}` : ""}`),

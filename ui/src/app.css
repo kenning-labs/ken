@@ -228,6 +228,30 @@ a.chip:hover { text-decoration: underline; }
   font: 400 13px/1.5 "Silkscreen", ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase;
 }
 
+/* the card template (Home's Needs you, Ask's pinned card): its tag, the question, the thing (now, then proposed),
+   who asks and why, the answers, and what each answer does */
+.nc { display: flex; flex-direction: column; align-items: flex-start; }
+.nc .q { margin: 12px 0 0; font: 600 22px/1.18 var(--font); letter-spacing: -0.02em; overflow-wrap: anywhere; text-wrap: balance; }
+/* the thing: now, an arrow, then what is proposed. No box of its own */
+.what { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 22px; margin: 14px 0; }
+.bx { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.bx > span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.bx small { font-size: 13px; line-height: 1.35; color: var(--soft); overflow-wrap: anywhere; }
+.bx small.pr { color: var(--sky); }
+.bx b { font-size: 17px; line-height: 1.25; font-weight: 500; overflow-wrap: anywhere; }
+.bx .ik { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 28%; background: var(--row); color: var(--soft); }
+.what > .vs { display: grid; color: var(--soft); }
+.what > .vs .si { width: 18px; height: 18px; }
+/* who asks, and why */
+.nc .by { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 15px; line-height: 1.35; color: var(--soft); }
+.nc .by b { font-weight: 500; color: var(--ink); }
+.nc .a { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.nc .hint { margin: 10px 0 0; font-size: 14px; line-height: 1.4; color: var(--soft); }
+@media (max-width: 599px) {
+  .what { flex-direction: column; align-items: flex-start; }
+  .what > .vs { transform: rotate(90deg); }
+}
+
 /* one cell that holds several states: as tall as the tallest, only one shows */
 .stk { display: grid; }
 .stk > * { grid-area: 1 / 1; min-width: 0; }
@@ -541,6 +565,15 @@ a.chip:hover { text-decoration: underline; }
   .seg > * { min-height: 28px; padding: 0 10px; font-size: 13px; }
   .sw { --t: 28px; width: 32px; height: 32px; }
   .tag { padding: 1px 6px; border-radius: 5px; font-size: 12px; line-height: 16px; letter-spacing: 0.09em; }
+  .nc .q { margin-top: 6px; font-size: 18px; line-height: 24px; letter-spacing: -0.01em; }
+  .what { gap: 8px 16px; margin: 10px 0; }
+  .bx { gap: 10px; }
+  .bx small { font-size: 12px; line-height: 16px; }
+  .bx b { font-size: 14px; line-height: 20px; }
+  .what > .vs .si { width: 16px; height: 16px; }
+  .nc .by { gap: 8px; font-size: 13px; line-height: 18px; }
+  .nc .a { gap: 6px; margin-top: 12px; }
+  .nc .hint { margin-top: 6px; font-size: 13px; line-height: 18px; }
 }
 @media (pointer: coarse) {
   a.chip, button.chip { min-height: 44px; }

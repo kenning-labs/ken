@@ -1,6 +1,6 @@
-// Due: the small rail beside Needs you. A week strip, then the chosen day in a box of fixed height: a
-// busy day scrolls inside it, so a day pick or a Done tick never changes the page height. A tick keeps
-// its row, struck through, until the page reloads.
+// Due this week: beside Needs you. A week strip, then the chosen day: today shows what is overdue and due today,
+// then up to 3 commitments from later this week. Every day sits in one cell, so a day pick or a Done tick never
+// changes the page height. A tick keeps its row, struck through, until the page reloads. Red only for overdue.
 import { useState } from "react";
 import { Link } from "react-router";
 import type { Commitment } from "../api";
@@ -19,6 +19,7 @@ interface Props {
 }
 
 const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const LATER = 3; // commitments from later this week, under today
 
 /** The seven days of this week, Monday first, as local midnights. */
 function week(now: number): number[] {
@@ -32,80 +33,74 @@ export function DueRail(p: Props) {
   const today = dayKey(p.now);
   const [sel, setSel] = useState(today);
   const done = (t: Commitment) => t.id in p.ticks;
-  const late = (t: Commitment) => t.lane === "overdue" && !done(t);
   const dated = p.tasks.filter((t) => t.deadline);
   const on = (key: string) => dated.filter((t) => dayKey(parseLocal(t.deadline!)) === key);
   const open = p.tasks.filter((t) => !done(t)).length;
-  const after = dated
-    .filter((t) => !done(t) && parseLocal(t.deadline!) >= days[6]! + 86_400_000)
-    .sort((a, b) => parseLocal(a.deadline!) - parseLocal(b.deadline!))[0];
+  const later = dated
+    .filter((t) => dayKey(parseLocal(t.deadline!)) > today && parseLocal(t.deadline!) < days[6]! + 86_400_000)
+    .sort((a, b) => parseLocal(a.deadline!) - parseLocal(b.deadline!))
+    .slice(0, LATER);
 
-  // today: the slot ("14:00") and the time it is due by ("by 17:00"); a date alone has no time
+  // when: overdue in red with its day; today the slot ("14:00") or the time it is due by; another day its date
   const when = (t: Commitment) => {
-    const by = t.deadline && !dateOnly(t.deadline) && dayKey(parseLocal(t.deadline)) === dayKey(p.now)
-      ? `by ${hm(parseLocal(t.deadline))}` : "";
-    return [t.slot && hm(parseLocal(t.slot.start)), by].filter(Boolean).join(" · ");
+    if (done(t)) return <>done</>;
+    const d = t.deadline ? parseLocal(t.deadline) : null;
+    if (t.lane === "overdue" && d) return <em className="late">overdue, {dayLabel(d, p.now)}</em>;
+    if (d && dayKey(d) !== today) return <>{dayLabel(d, p.now)}</>;
+    const at = t.slot ? hm(parseLocal(t.slot.start)) : t.deadline && !dateOnly(t.deadline) ? `by ${hm(d!)}` : "";
+    return <>today{at && ` ${at}`}</>;
   };
-  const row = (t: Commitment, showDate: boolean) => {
+  const row = (t: Commitment) => {
     const owner = ownerOf(t);
     return (
-      <li key={t.id} className={`du${done(t) ? " done" : ""}`}>
+      <li key={t.id} className={done(t) ? "du done" : "du"}>
         <button type="button" className="chk" role="checkbox" aria-checked={done(t)} aria-disabled={done(t)}
           aria-label={`Done: ${t.text}`} onClick={() => !done(t) && p.onTick(t)} />
         <span className="x">
           <span className="tx">{t.text}</span>
           <span className="m">
-            <Face actor={owner} size={20} />
-            <span>{owner.name}</span>
-            {showDate && t.deadline ? (
-              <> · <span className={late(t) ? "late" : ""}>{dayLabel(parseLocal(t.deadline), p.now)}</span></>
-            ) : !done(t) && when(t) ? (
-              <> · <span>{when(t)}</span></>
-            ) : null}
+            {owner.kind !== "you" && <Face actor={owner} size={16} />}
+            <span>{owner.name}</span> · {when(t)}
           </span>
         </span>
       </li>
     );
   };
-  const group = (label: string, list: Commitment[], red = false) =>
-    list.length ? (
-      <div key={label}>
-        <h3 className={red ? "late" : ""}>
-          {red && <Icon name="alert" />}
-          {label} <span className="n">{list.filter((t) => !done(t)).length}</span>
-        </h3>
-        <ul>{list.map((t) => row(t, red))}</ul>
-      </div>
-    ) : null;
   const body = (day: number) => {
     const key = dayKey(day);
-    const parts =
-      key === today
-        ? [group("Overdue", p.tasks.filter((t) => t.lane === "overdue"), true), group("Today", p.tasks.filter((t) => t.lane === "today"))]
-        : [group(dayLabel(day, p.now), on(key), key < today)];
-    return parts.some(Boolean) ? parts
-      : <p className="dim emp0">{key === today ? "Nothing is due today." : `Nothing is due on ${dayLabel(day, p.now)}.`}</p>;
+    const list = key === today ? p.tasks.filter((t) => t.lane === "overdue" || t.lane === "today") : on(key);
+    const left = list.filter((t) => !done(t)).length;
+    return (
+      <>
+        <h3 className="dayh">
+          {key === today ? "Today and overdue" : <>{dayLabel(day, p.now)} <span>{left ? `${left} open` : list.length ? "all done" : ""}</span></>}
+        </h3>
+        {list.length ? <ul className="todo">{list.map(row)}</ul>
+          : <p className="emp0">{key === today ? "Nothing is due today." : `Nothing is due on ${dayLabel(day, p.now)}.`}</p>}
+        {key === today && later.length > 0 && (
+          <>
+            <h3 className="lh">Later this week</h3>
+            <ul className="todo">{later.map(row)}</ul>
+          </>
+        )}
+      </>
+    );
   };
 
   return (
-    <aside className="due card" aria-labelledby="h-due">
-      <div className="hd">
-        <h2 id="h-due">Due</h2>
-        <span className="dim">{shortDate(days[0]!)} – {shortDate(days[6]!)}</span>
-      </div>
-      <div className="wk7" role="group" aria-label="This week">
+    <section className="due" aria-labelledby="h-due">
+      <h2 id="h-due">Due this week</h2>
+      <div className="week" role="group" aria-label="This week">
         {days.map((day, i) => {
           const key = dayKey(day);
           const n = on(key).length;
           return (
-            <button key={key} type="button" className={`dc${key === today ? " td" : ""}`} aria-pressed={key === sel}
+            <button key={key} type="button" className={key === today ? "dc td" : "dc"} aria-pressed={key === sel}
               aria-label={`${shortDate(day)}${key === today ? ", today" : ""}: ${n ? `${n} due` : "nothing due"}`}
               onClick={() => setSel(key)}>
-              <span>{DOW[i]}</span>
-              <span className="dn">{new Date(day).getDate()}</span>
-              <span className="dd">
-                {on(key).slice(0, 3).map((t) => <i key={t.id} className={done(t) ? "k" : late(t) ? "lt" : ""} />)}
-              </span>
+              <small>{DOW[i]}</small>
+              <b>{new Date(day).getDate()}</b>
+              <i>{on(key).slice(0, 3).map((t) => <u key={t.id} className={done(t) ? "k" : ""} />)}</i>
             </button>
           );
         })}
@@ -116,8 +111,8 @@ export function DueRail(p: Props) {
         ) : p.failed ? (
           <State retry={p.retry}>Could not load commitments.</State>
         ) : (
-          // every day in one cell: the box is as tall as the busiest day on a phone, fixed on a desktop
-          <div className="stk dstk">
+          // every day in one cell: as tall as the busiest day
+          <div className="stk">
             {days.map((day) => (
               <div key={day} className={dayKey(day) === sel ? "" : "off"} aria-hidden={dayKey(day) !== sel} inert={dayKey(day) !== sel}>
                 {body(day)}
@@ -126,14 +121,7 @@ export function DueRail(p: Props) {
           </div>
         )}
       </div>
-      <p className="nx">
-        {after ? (
-          <>Later: <span className="tx">{after.text}</span> · {dayLabel(parseLocal(after.deadline!), p.now)}</>
-        ) : (
-          "Nothing is due after this week."
-        )}
-      </p>
       <Link className="lnk all" to="/ledger">{open} open commitments<Icon name="go" /></Link>
-    </aside>
+    </section>
   );
 }

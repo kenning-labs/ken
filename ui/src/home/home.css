@@ -70,25 +70,9 @@
    the cell is as tall as the tallest card and an answer never changes its height. ── */
 .nslot { padding: 18px; overflow: hidden; }
 .nslot > .stk { position: relative; min-height: 100%; }
-.nc { display: flex; flex-direction: column; align-items: flex-start; max-width: 720px; outline: none; border-radius: var(--r-sm); transition: background 0.2s; }
+.nc { max-width: 720px; outline: none; border-radius: var(--r-sm); transition: background 0.2s; }
 .nc:focus-visible { outline: 2px solid var(--sky); outline-offset: 4px; }
 .nc.flash { background: var(--row); }
-.nc .q { margin: 12px 0 0; font: 600 22px/1.18 var(--font); letter-spacing: -0.02em; overflow-wrap: anywhere; text-wrap: balance; }
-/* the thing: now, an arrow, then what is proposed. No box of its own */
-.what { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 22px; margin: 14px 0; }
-.bx { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.bx > span:last-child { display: flex; flex-direction: column; min-width: 0; }
-.bx small { font-size: 13px; line-height: 1.35; color: var(--soft); overflow-wrap: anywhere; }
-.bx small.pr { color: var(--sky); }
-.bx b { font-size: 17px; line-height: 1.25; font-weight: 500; overflow-wrap: anywhere; }
-.bx .ik { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 28%; background: var(--row); color: var(--soft); }
-.what > .vs { display: grid; color: var(--soft); }
-.what > .vs .si { width: 18px; height: 18px; }
-/* who asks, and why */
-.nc .by { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 15px; line-height: 1.35; color: var(--soft); }
-.nc .by b { font-weight: 500; color: var(--ink); }
-.nc .a { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.nc .hint { margin: 10px 0 0; font-size: 14px; line-height: 1.4; color: var(--soft); }
 /* the cell's other states: loading, failed, all clear. All clear lies over the answered cards, which keep the
    cell's height; when it is taller, it scrolls inside it. */
 .rcpt { display: flex; align-items: flex-start; gap: 12px 16px; outline: none; }
@@ -155,15 +139,6 @@
   .pop .btn { min-height: 26px; font-size: 12px; }
   .pop .cx { width: 28px; height: 28px; }
   .nslot { padding: 14px 16px; }
-  .nc .q { margin-top: 6px; font-size: 18px; line-height: 24px; letter-spacing: -0.01em; }
-  .what { gap: 8px 16px; margin: 10px 0; }
-  .bx { gap: 10px; }
-  .bx small { font-size: 12px; line-height: 16px; }
-  .bx b { font-size: 14px; line-height: 20px; }
-  .what > .vs .si { width: 16px; height: 16px; }
-  .nc .by { gap: 8px; font-size: 13px; line-height: 18px; }
-  .nc .a { gap: 6px; margin-top: 12px; }
-  .nc .hint { margin-top: 6px; font-size: 13px; line-height: 18px; }
   .rcpt.clear b { font-size: 18px; line-height: 24px; }
   .needs .ft { min-height: 28px; }
   .needs .ft .keys { display: block; visibility: hidden; font-size: 12px; color: var(--soft); }
@@ -187,8 +162,4 @@
   .home .needs { order: 1; border-top: 0; }
   .home .since { order: 2; }
   .home .due { order: 3; }
-}
-@media (max-width: 599px) {
-  .what { flex-direction: column; align-items: flex-start; }
-  .what > .vs { transform: rotate(90deg); }
 }

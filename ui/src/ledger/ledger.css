@@ -167,8 +167,6 @@ h2.sec { margin: 40px 0 12px; font: 600 14px/20px var(--font); }
 .vt time { padding-top: 8px; font-size: 12px; line-height: 16px; color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* the forms in the peek */
-.btn.pri { border-color: var(--sky); background: var(--sky); color: var(--ground); }
-.btn.pri:hover { background: var(--sky); }
 .fld { display: flex; flex-direction: column; gap: 6px; font: 500 13px/18px var(--font); }
 .fld .field { font: 400 14px/20px var(--font); }
 .fld .sel { width: 100%; }

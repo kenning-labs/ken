@@ -54,10 +54,8 @@ button, input { font: inherit; color: inherit; }
 .page { width: 100%; max-width: 1320px; margin-inline: auto; padding: 0 26px 72px; }
 .page > * { max-width: 760px; }   /* a page's column, at the left of the page; a page that needs more says so */
 .page > .head, .page > .bar, .page.wide > * { max-width: none; }
-.page.wide { padding-inline: 10px; }   /* Home: its sections draw their own 16 px inset, so their hairlines run wide */
 /* the head of every page: today's date. The page's name is in the sidebar. */
 .head { display: flex; align-items: center; min-height: 44px; padding: 10px 0; }
-.page.wide > .head { padding-inline: 16px; }
 .date { margin: 0; font-size: 14px; color: var(--soft); }
 /* a host's line on top (ui.bar_url): a fixed slot, drawn with the page, so the line never pushes the page down
    when it arrives */
@@ -67,7 +65,6 @@ button, input { font: inherit; color: inherit; }
 }
 .bar a { font-weight: 500; text-decoration: none; }
 .bar a:hover { text-decoration: underline; }
-.page.wide > .bar { padding-inline: 16px; }
 h1 { margin: 0 0 16px; font: 600 20px/26px var(--font); letter-spacing: -0.01em; }
 h2 { margin: 24px 0 8px; font: 500 14px/20px var(--font); color: var(--soft); }
 
@@ -118,7 +115,6 @@ h2 { margin: 24px 0 8px; font: 500 14px/20px var(--font); color: var(--soft); }
   .tabs a[aria-current="page"] { background: var(--row); color: var(--ink); font-weight: 500; }
   .tabs .badge { position: absolute; top: 4px; left: calc(50% + 6px); margin: 0; }
   .page, .page.wide { padding: 0 16px calc(64px + 32px + env(safe-area-inset-bottom, 0px)); }
-  .page.wide > .head, .page.wide > .bar { padding-inline: 0; }
 }
 
 /* ── shared parts: icons, faces, buttons, chips, switches, the peek, toasts, states ── */
@@ -527,7 +523,6 @@ a.chip:hover { text-decoration: underline; }
   .logo svg { width: 16px; height: 16px; }
   .nav a { min-height: 32px; }
   .head { min-height: 0; padding: 6px 0 10px; }
-  .page.wide > .head { padding: 6px 16px 10px; }
   .date { font-size: 13px; }
   h1 { font-size: 18px; line-height: 24px; }
   h2 { font-size: 13px; line-height: 18px; }

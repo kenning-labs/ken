@@ -130,6 +130,19 @@ export const UI_HEADER = { "x-ken-ui": "1" };
 export const hosted = (name: "ken-mcp-url" | "ken-account-url" | "ken-bar-url") =>
   document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content || undefined;
 
+/** On a host, the one address where an app signs in with the Ken account (OAuth): the host's origin + /mcp. The
+ *  host's `ui.mcp_url` is this account's own address, for a token (Ken Cloud: /u/<uid>/mcp). Undefined on a
+ *  self-hosted engine: it has no sign-in.
+ *  ponytail: the origin rule fits Ken Cloud; give a host its own ui.* address when its sign-in lives elsewhere. */
+export function signInUrl(): string | undefined {
+  const own = hosted("ken-mcp-url");
+  try {
+    return own ? `${new URL(own).origin}/mcp` : undefined;
+  } catch {
+    return undefined;   // not an absolute address: no sign-in to offer
+  }
+}
+
 /** The host's line on top (Ken Cloud: the free trial's days left), from `ui.bar_url`. {} when there is none. */
 export interface Bar {
   text?: string;

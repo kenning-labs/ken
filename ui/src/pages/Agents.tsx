@@ -332,14 +332,14 @@ function Replace({ p }: { p: Principal }) {
             align="start" sideOffset={8} collisionPadding={16}>
             <p>The old token stops at once. Ken shows the new token one time.</p>
             <div className="inl">
-              <button type="button" className="btn sm pri" disabled={busy} onClick={() => void go()}>Replace</button>
-              <Popover.Close className="btn sm">Keep</Popover.Close>
+              <button type="button" className="btn pri" disabled={busy} onClick={() => void go()}>Replace</button>
+              <Popover.Close className="btn">Keep</Popover.Close>
             </div>
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
       <Peek open={made !== null} onOpenChange={(o) => !o && close()} kicker="Token" title={`New token for ${p.id}`}
-        footer={<button type="button" className="btn sm" onClick={close}>Done</button>}>
+        footer={<button type="button" className="btn" onClick={close}>Done</button>}>
         <p className="note">Shown once: Ken keeps only a fingerprint. Copy it now. Put it where {p.id} runs, in place of the old token.</p>
         <TokenRow token={made} show={show} onShow={setShow} />
         <h3>{label} setup</h3>
@@ -379,8 +379,8 @@ function Revoke({ p }: { p: Principal }) {
             sideOffset={8} collisionPadding={16}>
             <p>Its token stops at once. What it wrote stays.</p>
             <div className="inl">
-              <button type="button" className="btn sm danger" disabled={busy} onClick={go}>Revoke</button>
-              <Popover.Close className="btn sm">Keep</Popover.Close>
+              <button type="button" className="btn danger" disabled={busy} onClick={go}>Revoke</button>
+              <Popover.Close className="btn">Keep</Popover.Close>
             </div>
           </Popover.Content>
         </Popover.Portal>

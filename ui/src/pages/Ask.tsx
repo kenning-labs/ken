@@ -261,7 +261,7 @@ function Hints({ busy, onSend }: { busy: boolean; onSend: (text: string) => Prom
   return (
     <div className="hints ahints" role="group" aria-label="Questions to start with">
       {qs?.map((q) => (
-        <button key={q} type="button" className="btn sm" disabled={busy} onClick={() => void onSend(q)}><span>{q}</span></button>
+        <button key={q} type="button" className="btn" disabled={busy} onClick={() => void onSend(q)}><span>{q}</span></button>
       ))}
     </div>
   );

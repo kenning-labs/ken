@@ -339,8 +339,8 @@ export function Buttons({ busy, ok, err, onSave, onCancel }: { busy: boolean; ok
     <>
       {err && <p className="perr" role="alert">{err}</p>}
       <div className="pkb">
-        <button type="button" className="btn sm pri" disabled={busy || !ok} onClick={onSave}>Save</button>
-        <button type="button" className="btn sm" onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn pri" disabled={busy || !ok} onClick={onSave}>Save</button>
+        <button type="button" className="btn" onClick={onCancel}>Cancel</button>
       </div>
     </>
   );

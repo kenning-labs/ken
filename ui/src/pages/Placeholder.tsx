@@ -3,7 +3,7 @@ export function Placeholder({ title }: { title: string }) {
   return (
     <>
       <h1>{title}</h1>
-      <p className="muted">This screen comes later.</p>
+      <p className="dim">This screen comes later.</p>
     </>
   );
 }

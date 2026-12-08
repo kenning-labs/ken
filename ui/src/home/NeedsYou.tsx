@@ -292,7 +292,7 @@ function AllClear({ answered, over }: { answered: Answer[]; over: boolean }) {
   const last = Math.max(...answered.map((a) => a.at));
   return (
     <div className={over ? "rcpt clear over" : "rcpt clear"} role="status" tabIndex={-1}>
-      <KenCharacter size={56} />
+      <KenCharacter size={40} />
       <b>{answered.length ? `All clear · ${hm(last)}` : "Nothing needs you"}</b>
       <p>{answered.length ? `You said ${counts}.` : "When an agent proposes a change that Ken cannot settle alone, it waits here."}</p>
       <div className="hints">

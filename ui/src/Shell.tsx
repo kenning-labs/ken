@@ -63,7 +63,9 @@ export function Shell() {
   // from the first draw, so the page never moves when the line arrives.
   const barUrl = hosted("ken-bar-url");
   const line = useQuery({ queryKey: ["bar"], queryFn: () => bar(barUrl!), enabled: !!barUrl, staleTime: Infinity }).data;
-  const home = useMatch({ path: "/", end: true });     // Home is wide: its timeline spans the window
+  // wide pages: Home (its timeline spans the window) and the Ledger (its board, its tables, an entry and its facts)
+  const home = useMatch({ path: "/", end: true });
+  const kind = useMatch("/ledger/*");
   const location = useLocation();   // a page that broke shows its message; another page draws again
   const [steps, setSteps] = useState(firstOpen);
   const [loaded] = useState(Date.now);   // the head's date: the day this page was loaded
@@ -98,7 +100,7 @@ export function Shell() {
           </NavLink>
         ))}
       </nav>
-      <main className={home ? "page wide" : "page"}>
+      <main className={home || kind ? "page wide" : "page"}>
         {barUrl && (
           <p className="bar">
             {line?.text}

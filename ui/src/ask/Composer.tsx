@@ -1,21 +1,21 @@
-// The composer: one pill with a round Send inside. Enter sends, Shift+Enter adds a line. The box grows
-// upward to 8 lines, then scrolls inside; it hangs from a 0 px sticky dock, so the messages keep their
-// place. While a turn works, Send is Stop; you can type the next question meanwhile. The words live here,
-// so a key draws the box only, never the thread.
+// The composer: one line that grows, Send inside it (ink when there is text). Enter sends, Shift+Enter adds a
+// line. The box grows upward to 8 lines, then scrolls inside; it hangs from a 0 px sticky dock, so the messages
+// keep their place. While a turn works, Send is Stop; you can type the next question meanwhile. The words live
+// here, so a key draws the box only, never the thread.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Glyph } from "./elements";
 
-const LINE = 24;
-const MAX_H = 8 * LINE + 28; // 8 lines and the box's padding
+const MAX_H = 8 * 23 + 24; // 8 lines (a phone's line) and the box's padding
 
+// one row of text is the smallest height: the box's CSS padding and line set it
 function grow(t: HTMLTextAreaElement) {
   t.style.height = "auto";
-  const h = t.scrollHeight;
-  t.style.height = `${Math.max(LINE + 28, Math.min(h, MAX_H))}px`;
-  t.style.overflowY = h > MAX_H ? "auto" : "hidden";
-  t.classList.toggle("sc", h > MAX_H);
-  // toasts on a narrow window sit above the box
-  document.documentElement.style.setProperty("--cbh", `${Math.min(Math.max(h, LINE + 28), MAX_H) + 2}px`);
+  const h = Math.min(t.scrollHeight, MAX_H);
+  t.style.height = `${h}px`;
+  t.style.overflowY = t.scrollHeight > MAX_H ? "auto" : "hidden";
+  t.classList.toggle("sc", t.scrollHeight > MAX_H);
+  // the band under the box, and the toasts on a narrow window, follow the box's height
+  document.documentElement.style.setProperty("--cbh", `${h}px`);
 }
 
 export function Composer(p: {

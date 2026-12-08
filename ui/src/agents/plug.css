@@ -1,0 +1,65 @@
+/* Plug in an agent (8 Dec prototype): one page, five numbered steps with hairlines between them, no wizard. The step
+   to do now has a blue ring; a done step a check. The token and the setup are code on a row fill. The setup and the
+   token also show in Replace the token, on an agent's page. */
+.plg h1 { margin: 16px 0 0; font: 600 var(--t18)/calc(24px * var(--k)) var(--font); letter-spacing: -0.01em; }
+.plg p { margin: 0; }
+.plg .lead { max-width: 64ch; margin-top: 4px; color: var(--soft); font-size: var(--t13); line-height: calc(19px * var(--k)); }
+.crumb { gap: 6px; }
+.crumb a { color: var(--soft); text-decoration: none; }
+.crumb a:hover { color: var(--ink); }
+
+.steps { list-style: none; margin: 10px 0 0; padding: 0; }
+.pst { display: flex; gap: 14px; padding: 12px 0; border-top: 1px solid var(--hair); }
+.pst:first-child { border-top: 0; }
+.pst > div { flex: 1; min-width: 0; }
+.pst .no {
+  flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--edge);
+  color: var(--soft); font: 400 var(--t12)/1 var(--font); font-variant-numeric: tabular-nums;
+}
+.pst .no .si { width: 14px; height: 14px; stroke-width: 2.4; }
+.pst.on .no { box-shadow: inset 0 0 0 1px var(--sky); color: var(--sky); }
+.pst.dn .no { background: color-mix(in srgb, var(--ok) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 60%, transparent); color: var(--ok); }
+.pst h2 { margin: 0; font: 500 var(--t14)/calc(24px * var(--k)) var(--font); color: var(--ink); }
+.pst:is(.off, .todo) h2 { color: var(--soft); }
+.pst.todo > div { opacity: 0.55; }
+.pst p { max-width: 64ch; margin-top: 6px; color: var(--soft); font-size: var(--t13); line-height: calc(18px * var(--k)); }
+.pst .field { width: min(100%, 320px); margin-top: 8px; }
+.pst .field[aria-invalid="true"] { box-shadow: inset 0 0 0 1.5px var(--ink); }
+.pst .field:disabled { color: var(--soft); }
+.pst p.err { color: var(--ink); }
+.pst .seg { flex-wrap: wrap; margin-top: 8px; }
+.pst > div > .btn { margin-top: 8px; }
+.pst .rgt { margin-top: 10px; }
+.pst .warn { display: flex; gap: 8px; color: var(--ink); }
+.pst .warn .si { margin-top: 1px; }
+
+/* the token and the setup: code on the row fill */
+.tok { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.tok code {
+  min-width: 0; max-width: 100%; padding: 5px 10px; border-radius: var(--r-sm); background: var(--row); color: var(--ink);
+  font: var(--t13)/calc(18px * var(--k)) ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all;
+}
+.snip { margin-top: 8px; border-radius: var(--r-md); background: var(--row); }
+.snip .top { display: flex; align-items: center; gap: 12px; padding: 10px 12px 0 14px; font-size: var(--t13); line-height: calc(18px * var(--k)); font-weight: 500; }
+.snip .top > span { flex: 1; min-width: 0; }
+.snip pre {
+  margin: 0; padding: 8px 14px 12px; overflow-x: auto; color: var(--ink); outline-offset: -2px;
+  font: var(--t12)/calc(18px * var(--k)) ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre;
+}
+.snip .tk { word-break: break-all; }
+
+/* the first call: not yet, waiting, connected */
+.stat { display: flex; align-items: flex-start; gap: 10px; margin-top: 10px; font-size: var(--t13); line-height: calc(18px * var(--k)); }
+.stat small { display: block; color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); }
+.stat .ic { flex: none; display: grid; place-items: center; width: 16px; height: calc(18px * var(--k)); color: var(--ok); }
+.stat .ic .si { stroke-width: 2.4; }
+.wdots { display: inline-flex; gap: 3px; }
+.wdots i { width: 4px; height: 4px; border-radius: 50%; background: var(--soft); animation: wdot 1.2s infinite; }
+.wdots i:nth-child(2) { animation-delay: 0.2s; }
+.wdots i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes wdot { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+
+@media (max-width: 899px) {
+  .pst .seg { flex-wrap: nowrap; margin-right: -16px; }
+  .pst .field { width: 100%; }
+}

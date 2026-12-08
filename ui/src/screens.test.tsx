@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Card, type Change, api, logout, tokens } from "./api";
+import { type Card, type Change, api, logout, signInUrl, tokens } from "./api";
 import { Analytics } from "./pages/Analytics";
 import { ledger } from "./ledger/data";
 import { Settings } from "./pages/Settings";
@@ -311,6 +311,25 @@ describe("Shell", () => {
       expect(text).toContain("call `hydrate`");
       expect(text.split("\n").length).toBeLessThanOrEqual(10);
     }
+  });
+
+  it("on a host, the prompt gives the shared sign-in address, not the account's token address", async () => {
+    const meta = Object.assign(document.createElement("meta"), { name: "ken-mcp-url", content: "https://api.example.com/u/u-abc123/mcp" });
+    document.head.append(meta);
+    try {
+      expect(signInUrl()).toBe("https://api.example.com/mcp");
+      localStorage.removeItem("ken-next-steps");
+      localStorage.removeItem("ken-last-visit");
+      show(<Shell />);
+      const shown = within(within(await screen.findByRole("dialog", { name: "Next steps" })).getByRole("group", { name: "The prompt" }));
+      const text = prompt("https://api.example.com/mcp", true);
+      expect(shown.getByText(/^Connect yourself to Ken/).textContent).toBe(text.split("\n")[0]);
+      expect(text).toContain("remote MCP server at https://api.example.com/mcp, with OAuth sign-in (no token)");
+      expect(document.querySelector('[aria-label="The prompt"]')!.textContent).not.toContain("/u/u-abc123");
+    } finally {
+      meta.remove();
+    }
+    expect(signInUrl()).toBeUndefined();                                       // self-hosted: no sign-in, the token path
   });
 
   it("with reduced motion, shows the same four slides", async () => {

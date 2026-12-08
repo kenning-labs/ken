@@ -1,12 +1,13 @@
-// The parts every Ledger page shares: the reads (one query each, cached between pages), the Done tick,
-// what a decision or a rule affects, who read an entry, the empty state of a kind, and a field of a defined kind.
+// The parts every Ledger page shares: the reads (one query each, cached between pages), the Done tick, a link to
+// an entry (it opens the peek), what a decision or a rule affects, who read an entry, the empty state of a kind,
+// and a field of a defined kind.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, createContext, useContext, useState } from "react";
 import { Link } from "react-router";
 import { api, tokens } from "../api";
-import { Face, Icon, toast } from "../parts";
+import { Face, toast } from "../parts";
 import { DAY, isoLocal, parseLocal, shortDate, startOfDay } from "../time";
-import { type Field, type Kind, type Ruling, type Task, type World, entryPath, keyOf, kindOfNoun, ledger, person, readersOf } from "./data";
+import { type Field, type Kind, type Ruling, type Task, type World, entryPath, keyOf, kindOfNoun, ledger, readersOf } from "./data";
 
 export const useWorld = () => useQuery({ queryKey: ["world"], queryFn: ledger.world });
 export const useTasks = () => useQuery({ queryKey: ["tasks", "all"], queryFn: ledger.tasks });
@@ -46,33 +47,43 @@ export function useDone() {
 
 /** A kind with nothing in it: what fills it, in plain words. */
 export function Empty({ k, children }: { k: Kind; children: string }) {
+  return <p className="lemp" role="status"><b>No {k.label.toLowerCase()} yet.</b> {children}</p>;
+}
+
+/** Who opens the peek: the Ledger's (EntryPeek). None (Home, Ask): an entry's link opens its page. */
+export const PeekLinks = createContext<{ open: (k: Kind, key: string, el: HTMLElement) => void } | null>(null);
+
+/** An entry's name: a click opens it in the peek; Cmd/Ctrl-click, Shift-click or a middle click opens its page. */
+export function EntryLink({ k, name, className, children }: { k: Kind; name: string; className?: string; children?: ReactNode }) {
+  const pk = useContext(PeekLinks);
   return (
-    <div className="lemp" role="status">
-      <span className="ktile sm"><Icon name={k.icon} /></span>
-      <p><b>No {k.label.toLowerCase()} yet.</b> {children}</p>
-    </div>
+    <Link className={className} to={entryPath(k, name)} onClick={(e) => {
+      if (!pk || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      pk.open(k, name, e.currentTarget);
+    }}>{children ?? name}</Link>
   );
 }
 
-/** Links to what a decision or a rule affects; none: it holds for every agent. */
-export function AffectChips({ r }: { r: Ruling }) {
-  if (!r.affects.length) return <span className="chips"><span className="chip"><Icon name="agents" /><span>Every agent</span></span></span>;
+/** What a decision or a rule affects: links in a line, or one a line; none: it holds for every agent. */
+export function Affects({ r, lines }: { r: Ruling; lines?: boolean }) {
+  if (!r.affects.length) return <span className="dim">Every agent</span>;
   return (
-    <span className="chips">
-      {r.affects.map((a) => {
+    <span className="aff">
+      {r.affects.map((a, i) => {
         const k = kindOfNoun(a.kind);
-        return k ? (
-          <Link key={`${a.kind}:${a.name}`} className={`chip${k.seg === "people" ? " p" : ""}`} to={entryPath(k, a.name)}>
-            {k.seg === "people" ? <Face actor={person(a.name)} size={20} /> : <Icon name={k.icon} />}<span>{a.name}</span>
-          </Link>
-        ) : <span key={`${a.kind}:${a.name}`} className="chip"><span>{a.name}</span></span>;
+        return (
+          <span key={`${a.kind}:${a.name}`} className={lines ? "eli" : undefined}>
+            {i > 0 && !lines && ", "}{k ? <EntryLink k={k} name={a.name} /> : a.name}
+          </span>
+        );
       })}
     </span>
   );
 }
 
 /** Every agent that may read the entry's kind, with its face and how many times it looked the entry up by
- *  name since the reads' start (0 in muted text). `id` is the world row's id ("decisions.no_video"). */
+ *  name since the reads' start (0 in muted text): a count each in a row (`compact`), or a name and its reads a line. `id` is the world row's id ("decisions.no_video"). */
 export function Readers({ id, name, ns, compact }: { id?: string; name: string; ns: string; compact?: boolean }) {
   const reads = useReads();
   const agents = useAgents();
@@ -88,8 +99,8 @@ export function Readers({ id, name, ns, compact }: { id?: string; name: string; 
       aria-label={`Read by ${rs.map((r) => `${said(r)}: ${r.n} ${r.n === 1 ? "read" : "reads"}`).join("; ")} since ${since}`}>
       {rs.map((r) => (
         <span key={r.who} className={`rdr${r.n ? "" : " off"}`} title={`${said(r)}: ${r.n} ${r.n === 1 ? "read" : "reads"} since ${since}`}>
-          <Face actor={{ key: `agent:${r.who}`, kind: "agent", name: r.who }} size={20} /><b>{r.n}</b>
-          {!compact && <span className="nm">{said(r)}</span>}
+          <Face actor={{ key: `agent:${r.who}`, kind: "agent", name: r.who }} size={compact ? 16 : 18} />
+          {compact ? <b>{r.n}</b> : <><span className="nm">{said(r)}</span><span className="dim">{r.n ? `${r.n} ${r.n === 1 ? "read" : "reads"}` : "not yet"}</span></>}
         </span>
       ))}
     </span>
@@ -105,7 +116,5 @@ export function FieldValue({ f, v, world }: { f: Field; v?: string; world?: Worl
   const dot = v.indexOf(".");
   const k = kindOfNoun(v.slice(0, dot), world);
   const name = v.slice(dot + 1).replaceAll("_", " ");
-  return k ? (
-    <span className="chips"><Link className="chip" to={entryPath(k, name)}><Icon name={k.icon} /><span>{name}</span></Link></span>
-  ) : <>{name}</>;
+  return k ? <EntryLink k={k} name={name} /> : <>{name}</>;
 }

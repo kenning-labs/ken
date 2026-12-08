@@ -130,6 +130,19 @@ export const UI_HEADER = { "x-ken-ui": "1" };
 export const hosted = (name: "ken-mcp-url" | "ken-account-url" | "ken-bar-url") =>
   document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content || undefined;
 
+/** On a host, the one address where an app signs in with the Ken account (OAuth): the host's origin + /mcp. The
+ *  host's `ui.mcp_url` is this account's own address, for a token (Ken Cloud: /u/<uid>/mcp). Undefined on a
+ *  self-hosted engine: it has no sign-in.
+ *  ponytail: the origin rule fits Ken Cloud; give a host its own ui.* address when its sign-in lives elsewhere. */
+export function signInUrl(): string | undefined {
+  const own = hosted("ken-mcp-url");
+  try {
+    return own ? `${new URL(own).origin}/mcp` : undefined;
+  } catch {
+    return undefined;   // not an absolute address: no sign-in to offer
+  }
+}
+
 /** The host's line on top (Ken Cloud: the free trial's days left), from `ui.bar_url`. {} when there is none. */
 export interface Bar {
   text?: string;
@@ -145,9 +158,11 @@ export const bar = (url: string): Promise<Bar> =>
 
 let lastId = 0;
 
-export async function callTool<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+/** `keepalive`: the call goes on when the page closes (an answer sent on pagehide). */
+export async function callTool<T>(name: string, args: Record<string, unknown> = {}, keepalive = false): Promise<T> {
   const res = await fetch("/mcp", {
     method: "POST",
+    keepalive,
     credentials: "same-origin",
     headers: { ...UI_HEADER, "content-type": "application/json", accept: "application/json, text/event-stream" },
     body: JSON.stringify({ jsonrpc: "2.0", id: ++lastId, method: "tools/call", params: { name, arguments: args } }),
@@ -169,7 +184,7 @@ export const api = {
   tasks: (filter = "") => callTool<TasksResult>("tasks", { filter }),
   changes: (since: string, until?: string) => callTool<ChangesResult>("changes", until ? { since, until } : { since }),
   reads: (since: string) => callTool<ReadsResult>("reads", { since }),
-  decide: (card_id: string, approved: boolean) => callTool<Outcome>("decide", { card_id, approved }),
+  decide: (card_id: string, approved: boolean, keepalive = false) => callTool<Outcome>("decide", { card_id, approved }, keepalive),
   // the owner's own tick: provenance user, so it lands without a card
   completeTask: (task_id: string) =>
     callTool<Outcome>("complete_task", { task_id, source: "web UI", provenance: "user" }),

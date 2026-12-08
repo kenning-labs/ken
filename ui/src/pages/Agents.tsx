@@ -358,15 +358,18 @@ function Actions({ p, waits }: { p: Principal; waits: number }) {
   const opener = useRef<"revoke" | "replace">("revoke");
   const box = useRef<HTMLDivElement>(null);
   const gone = useRef<HTMLParagraphElement>(null);
+  const back = useRef(false);
   useEffect(() => {
     if (ask) keep.current?.focus();
+    else if (back.current) box.current?.querySelector<HTMLButtonElement>(`[data-a="${opener.current}"]`)?.focus();   // Keep or Esc
+    back.current = false;
   }, [ask]);
   useEffect(() => {
     if (p.revoked && said) gone.current?.focus();   // the confirm went: the focus goes to what happened
   }, [p.revoked, said]);
   const cancel = () => {
+    back.current = true;
     setAsk(null);
-    requestAnimationFrame(() => box.current?.querySelector<HTMLButtonElement>(`[data-a="${opener.current}"]`)?.focus());
   };
   const open = (a: "revoke" | "replace") => {
     opener.current = a;

@@ -8,6 +8,7 @@ import pytest
 
 from ken import db, mcp_server, principals
 from ken.consent import gate
+from ken.consent.judge import Decision, Verdict
 from ken.contracts import Action, ActionKind, Proposal, Provenance
 from ken.conversation import bus
 from ken.engine import Engine
@@ -182,3 +183,47 @@ async def test_a_principal_can_own_a_task(tmp_path):
     owners = {t.text: t.owner for t in await store.open_tasks()}
     assert owners == {"ship the release notes": "principal:coder", "ship the changelog": "nobody"}
     assert owner_label("principal:coder") == "coder"
+
+
+class _Keeps:
+    """A judge that keeps every write and records what it saw."""
+    def __init__(self):
+        self.seen = []
+
+    async def __call__(self, proposal, *, message, existing):
+        self.seen.append(proposal)
+        return Decision(Verdict.KEEP)
+
+
+async def test_trust_an_agent_asks_first_unless_it_writes_as_the_owner(tmp_path):
+    """What the Trust section of an agent's page says. Its own token (no `as-owner`): asks first. Each write is a
+    card and nothing lands on its own, whatever provenance it asks for; only a work slot is set at once. With
+    `as-owner` (Auto) it writes as the owner: Ken's judge decides, as for the owner's own apps."""
+    await _setup(tmp_path)
+    await principals.add("coder", ["read", "propose"])
+    eng, judge = Engine(), _Keeps()
+    eng.judge = judge
+
+    async def send(tool: str, **args) -> dict:
+        a = Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.TOOL, channel="mcp:agent:coder",
+                   principal="coder", text=json.dumps({"tool": tool, "args": args}),
+                   meta={"provenance": "user", "source": "coder"}, at=now_ms())
+        await bus.append_action(a)
+        await eng.pump_inbox()
+        return next(r.body for _, r in await bus.read_outbox(bus.MAIN, 0) if r.body.get("reply_to") == a.id)
+
+    tid, _ = await store.add_task("water the ferns", Provenance.USER_STATED)
+    for tool, args in (("add_task", {"text": "review the pricing page"}), ("log_event", {"text": "shipped the beta"}),
+                       ("remember", {"kind": "person", "name": "Ruth Vale", "note": "Ruth runs the Larder kitchen."}),
+                       ("complete_task", {"task": tid})):
+        out = await send(tool, **args)
+        assert out["outcome"] == "pending" and len(out["cards"]) == 1, (tool, out)
+    assert [t.text for t in await store.open_tasks()] == ["water the ferns"]          # nothing landed on its own
+    assert await store.recent_events() == [] and await store.get_structured("people.") == []
+    out = await send("schedule_task", task=tid, start="2099-01-05T10:00", minutes=30)
+    assert out["outcome"] == "slotted"                                               # the one write it makes at once
+
+    assert await principals.set_rights("coder", ["read", "propose", "as-owner"])      # Auto: it writes as the owner
+    out = await send("add_task", text="draft the launch note")
+    assert out["outcome"] == "task" and out["cards"] == []
+    assert judge.seen[-1].content == "draft the launch note"                          # the judge decided

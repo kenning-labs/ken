@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { type Card, type Change, type Principal, api, tokens } from "../api";
-import { type Flip, RightsTable, WEB_READ, canRead, rightsLine, where } from "../agents/rights";
+import { type Flip, RightsTable, WEB_READ, canPropose, canRead, rightsLine, trustWord, where } from "../agents/rights";
 import "../agents/agents.css";
 import { Face, Icon, Peek, State } from "../parts";
 import { kindOfNoun } from "../ledger/data";
@@ -18,6 +18,8 @@ const agent = (id: string) => ({ key: id, kind: "agent" as const, name: id });
 const plural = (n: number, w: string) => `${n} ${n === 1 ? w : `${w}s`}`;
 const waitsW = (n: number) => `${n} ${n === 1 ? "waits" : "wait"} for you`;
 const SHOW = 5;   // the week's rows before "Show all"
+/** "Reads all · proposes all · asks first": trust only for an agent that may propose. */
+const rightsTrust = (rights: string[]) => canPropose(rights) ? `${rightsLine(rights)} · ${trustWord(rights)}` : rightsLine(rights);
 
 export function lastUsed(p: Principal): number | null {
   return Math.max(0, ...p.tokens.map((t) => t.last_used_at ?? 0)) || null;
@@ -125,7 +127,7 @@ export function Agents() {
           </p>
         ) : (
           <table className="agt">
-            <thead><tr><th>Agent</th><th>Rights</th><th>This week</th><th>Waits for you</th><th><span className="sr-only">Open</span></th></tr></thead>
+            <thead><tr><th>Agent</th><th>Rights and trust</th><th>This week</th><th>Waits for you</th><th><span className="sr-only">Open</span></th></tr></thead>
             <tbody>
               {all.map((p) => {
                 const rows = weekRows(p.id, week.data?.changes ?? [], cards.data ?? []);
@@ -141,7 +143,7 @@ export function Agents() {
                         </span>
                       </span>
                     </td>
-                    <td data-l="Rights">{p.revoked ? <span className="dim">no access</span> : rightsLine(p.rights)}</td>
+                    <td data-l="Rights">{p.revoked ? <span className="dim">no access</span> : rightsTrust(p.rights)}</td>
                     <td className="dim" data-l="This week">{week.isPending ? "…" : weekLine(rows)}</td>
                     <td data-l={waits ? "Waits for you" : undefined}>{waits > 0 && <Waits n={waits} />}</td>
                     <td className="go" aria-hidden="true"><Icon name="go" /></td>
@@ -207,7 +209,7 @@ export function AgentPage() {
   const pausedAt = p.paused_at ?? now;
   const meta = p.revoked ? <>{p.platform || "Platform not set"} · <b>revoked{p.revoked_at ? ` on ${shortDate(p.revoked_at)}` : ""} · no access</b></>
     : p.paused ? <>{p.platform || "Platform not set"} · paused by you {dayKey(pausedAt) === dayKey(now) ? `at ${hm(pausedAt)}` : `on ${shortDate(pausedAt)}`}</>
-    : <>{p.platform || "Platform not set"} · {st}</>;
+    : <>{p.platform || "Platform not set"} · {st}{canPropose(p.rights) && ` · ${trustWord(p.rights)}`}</>;
 
   return (
     <div className="agx">
@@ -269,11 +271,18 @@ export function AgentPage() {
             <div className="sh"><h2 id="h-rights">Rights</h2></div>
             {p.revoked ? (
               <div className="had">
-                <p>Had: {rightsLine(p.rights).toLowerCase()}. No access{p.revoked_at ? ` since ${shortDate(p.revoked_at)}, ${hm(p.revoked_at)}` : ""}.</p>
+                <p>Had: {rightsTrust(p.rights).toLowerCase()}. No access{p.revoked_at ? ` since ${shortDate(p.revoked_at)}, ${hm(p.revoked_at)}` : ""}.</p>
                 <p>To use it again, <Link className="lnk in" to={`/agents/new?name=${encodeURIComponent(name)}`}>plug it in again</Link>.</p>
               </div>
             ) : <Rights p={p} />}
           </section>
+
+          {!p.revoked && canPropose(p.rights) && (
+            <section className="sec" aria-labelledby="h-trust">
+              <div className="sh"><h2 id="h-trust">Trust</h2></div>
+              <Trust p={p} />
+            </section>
+          )}
         </div>
 
         <aside className="props" aria-labelledby="h-props">
@@ -338,11 +347,55 @@ function Rights({ p }: { p: Principal }) {
         <RightsTable name={name} rights={p.rights} disabled={busy} onFlip={(next, f) => save(next, f, p.rights)} />
         <div className="mean">
           <p><b>Read:</b> it can see these in your ledger.</p>
-          <p><b>Propose:</b> it can suggest changes. Ken's judge checks each one; what it is not sure of waits for you on Home.</p>
+          <p><b>Propose:</b> it can suggest changes. Trust, below, says which ones wait for you on Home.</p>
           <p>A change counts at once, for every token of this agent. Click Read or Propose to switch the whole column.</p>
         </div>
       </div>
       {/grok/i.test(p.platform ?? "") && canRead(p.rights) && <p className="warn"><Icon name="alert" />{WEB_READ}</p>}
+      <Status said={said} />
+    </>
+  );
+}
+
+/** Trust: Asks first, the engine's rule for an agent's own token (each change it proposes is a card), or Auto, which
+ *  only the `as-owner` right gives (it writes as you, through Ken's judge). The page only tightens: Asks first takes
+ *  `as-owner` away, with Undo. Auto for an agent is not built: the engine has no rule that applies its changes alone. */
+function Trust({ p }: { p: Principal }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<Said>(null);
+  const auto = p.rights.includes("as-owner");
+  const save = (next: string[], before: string[], undo = false) => {
+    setBusy(true);
+    tokens.setRights(p.id, next).then(
+      (r) => {
+        qc.setQueryData<Principal[]>(["tokens"], (old) => old?.map((x) => (x.id === p.id ? { ...x, rights: r.rights } : x)));
+        setSaid(undo ? { text: "Undone." }
+          : { text: `Saved. ${p.id} asks you first for every change.`, act: { label: "Undo", run: () => save(before, next, true) } });
+      },
+      (e: Error) => setSaid({
+        text: undo ? `Not undone: ${e.message}.` : `Not saved: ${e.message}. ${p.id} still writes as you.`,
+        act: { label: "Try again", run: () => save(next, before, undo) },
+      }),
+    ).finally(() => setBusy(false));
+  };
+  return (
+    <>
+      <div className="trust" role="radiogroup" aria-label={`Trust for ${p.id}`}>
+        <button type="button" role="radio" aria-checked={!auto} disabled={busy || !auto}
+          onClick={() => save(p.rights.filter((r) => r !== "as-owner"), p.rights)}>
+          <span className="rd" />
+          <span><b>Asks first</b><small>Every change comes to you as a card. Only a time slot it plans for a commitment is set at once.</small></span>
+        </button>
+        <button type="button" role="radio" aria-checked={auto} disabled={!auto}>
+          <span className="rd" />
+          <span>
+            <b>Auto</b>
+            <small>{auto ? "It writes as you (the as-owner right): Ken's judge checks each change, as for your own apps. Its changes count as yours."
+              : "Not built yet for an agent: no rule lets its routine changes apply without your yes."}</small>
+          </span>
+        </button>
+      </div>
       <Status said={said} />
     </>
   );

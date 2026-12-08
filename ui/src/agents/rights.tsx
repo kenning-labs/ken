@@ -1,16 +1,16 @@
 // An agent's rights, as the engine keeps them (principals.py): plain `read` / `propose` cover every kind;
 // `read:<kind>` / `propose:<kind>` cover one. `decide`, `inbox` and `as-owner` are the owner's kind of rights.
-import { Fragment } from "react";
-import { Icon, type IconName } from "../parts";
 
-export const KINDS: { key: string; label: string; icon: IconName }[] = [
-  { key: "tasks", label: "Commitments", icon: "commitment" },
-  { key: "projects", label: "Projects", icon: "project" },
-  { key: "people", label: "People", icon: "person" },
-  { key: "preferences", label: "Rules", icon: "rule" },
-  { key: "assets", label: "Assets", icon: "asset" },
-  { key: "events", label: "Events", icon: "ledger" },
-  { key: "facts", label: "Facts", icon: "pen" },
+/** The kinds a right can name (principals.KINDS), in the Ledger's order. */
+export const KINDS: { key: string; label: string }[] = [
+  { key: "tasks", label: "Commitments" },
+  { key: "projects", label: "Projects" },
+  { key: "people", label: "People" },
+  { key: "decisions", label: "Decisions" },
+  { key: "preferences", label: "Rules" },
+  { key: "assets", label: "Assets" },
+  { key: "facts", label: "Facts" },
+  { key: "events", label: "Events" },
 ];
 export const kindLabel = (key: string) => KINDS.find((k) => k.key === key)?.label ?? key[0]!.toUpperCase() + key.slice(1);
 
@@ -22,12 +22,20 @@ export const canRead = (rights: string[]) => rights.some((r) => r === "read" || 
 /** A bot that reads the web (Grok) may get a read right: the owner decides. This line says the risk. */
 export const WEB_READ = "Grok reads the web. A post on the web can tell it to copy what it reads in Ken. Give it a read right only if you accept this risk.";
 
-/** The rights with one switch flipped. Every kind on is plain `read` (or `propose`), so it also covers a kind added later. */
-export function toggle(rights: string[], verb: Verb, kind: string): string[] {
-  const on = KINDS.filter((k) => has(rights, verb, k.key) !== (k.key === kind));
+/** The rights with `verb` set for the kinds `on` says. Every kind on is plain `read` (or `propose`), so it also covers a
+ *  kind added later. */
+function withVerb(rights: string[], verb: Verb, on: (kind: string) => boolean): string[] {
+  const ks = KINDS.filter((k) => on(k.key));
   const rest = rights.filter((r) => r !== verb && !r.startsWith(`${verb}:`));
-  return [...rest, ...(on.length === KINDS.length ? [verb] : on.map((k) => `${verb}:${k.key}`))];
+  return [...rest, ...(ks.length === KINDS.length ? [verb] : ks.map((k) => `${verb}:${k.key}`))];
 }
+
+/** The rights with one switch flipped. */
+export const toggle = (rights: string[], verb: Verb, kind: string) =>
+  withVerb(rights, verb, (k) => has(rights, verb, k) !== (k === kind));
+
+/** The rights with a whole column on or off. */
+export const toggleAll = (rights: string[], verb: Verb, on: boolean) => withVerb(rights, verb, () => on);
 
 function part(rights: string[], verb: Verb): string | null {
   if (rights.includes(verb)) return "all";
@@ -46,26 +54,43 @@ export function rightsLine(rights: string[]): string {
   return [head, ...EXTRA.filter(([k]) => rights.includes(k)).map(([, w]) => w)].join(" · ");
 }
 
-/** A switch for each kind and verb. */
-export function RightsGrid(props: { name: string; rights: string[]; disabled?: boolean; onToggle: (verb: Verb, kind: string) => void }) {
-  const sw = (verb: Verb, k: (typeof KINDS)[number]) => (
-    <span className="c">
-      <button type="button" className="sw" aria-pressed={has(props.rights, verb, k.key)} disabled={props.disabled}
-        aria-label={`${verb === "read" ? "Read" : "Propose"} ${k.label.toLowerCase()}`} onClick={() => props.onToggle(verb, k.key)} />
-    </span>
-  );
+/** One flip of the table: a kind, or every kind (kind null), on or off. */
+export type Flip = { verb: Verb; kind: string | null; on: boolean };
+/** "people", or "any kind" for a whole column. */
+export const where = (f: Flip) => (f.kind ? kindLabel(f.kind).toLowerCase() : "any kind");
+
+/** The kinds, with an ink switch for each verb. A click on Read or Propose switches the whole column. */
+export function RightsTable(props: { name: string; rights: string[]; disabled?: boolean; onFlip: (next: string[], f: Flip) => void }) {
+  const { rights, disabled, onFlip } = props;
+  const col = (verb: Verb, label: string) => {
+    const on = !KINDS.every((k) => has(rights, verb, k.key));
+    return (
+      <th>
+        <button type="button" className="colt" disabled={disabled} aria-label={`${label}: turn every kind ${on ? "on" : "off"}`}
+          onClick={() => onFlip(toggleAll(rights, verb, on), { verb, kind: null, on })}>{label}</button>
+      </th>
+    );
+  };
   return (
-    <div className="rg card" role="group" aria-label={`Rights of ${props.name}`}>
-      <span className="h">Kind</span>
-      <span className="h">Read</span>
-      <span className="h">Propose</span>
-      {KINDS.map((k) => (
-        <Fragment key={k.key}>
-          <span className="k"><Icon name={k.icon} />{k.label}</span>
-          {sw("read", k)}
-          {sw("propose", k)}
-        </Fragment>
-      ))}
-    </div>
+    <table className="rgt" aria-label={`Rights of ${props.name}`}>
+      <thead><tr><th>Kind</th>{col("read", "Read")}{col("propose", "Propose")}</tr></thead>
+      <tbody>
+        {KINDS.map((k) => (
+          <tr key={k.key}>
+            <td>{k.label}</td>
+            {(["read", "propose"] as const).map((verb) => {
+              const on = has(rights, verb, k.key);
+              return (
+                <td key={verb}>
+                  <button type="button" className="sw" aria-pressed={on} disabled={disabled}
+                    aria-label={`${verb === "read" ? "Read" : "Propose"} ${k.label.toLowerCase()}`}
+                    onClick={() => onFlip(toggle(rights, verb, k.key), { verb, kind: k.key, on: !on })} />
+                </td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

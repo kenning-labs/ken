@@ -75,13 +75,15 @@ export interface ChangesResult {
   changes: Change[];
   more?: boolean;
   // over every row, also the ones cut (a yes that wrote counts once, as the write): by_hour keys are local
-  // hours ("2026-12-01T22"); by_who, answers ({raiser: {yes: n, no: n}}) and answers_by_type only for the owner
+  // hours ("2026-12-01T22"); by_who, answers ({raiser: {yes: n, no: n}}), answers_by_type and by_day (by_who and
+  // answers for each local day, "2026-12-01") only for the owner
   counts?: {
     by_kind: Record<string, number>;
     by_hour?: Record<string, number>;
     by_who?: Record<string, number>;
     answers?: Record<string, Record<string, number>>;
     answers_by_type?: Record<string, Record<string, number>>;
+    by_day?: Record<string, { by_who: Record<string, number>; answers: Record<string, Record<string, number>> }>;
   };
 }
 

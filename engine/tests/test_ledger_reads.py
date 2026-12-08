@@ -86,13 +86,34 @@ async def test_changes_says_what_changed_today_and_who_changed_it(tmp_path):
     hour = out["changes"][0]["at"][:13]
     # the yes that wrote nora quist is that write: counted once (in `answers`, it still counts as an answer)
     assert out["counts"] == {"by_kind": {"tasks": 2, "people": 1}, "by_hour": {hour: 3}, "by_who": {"owner": 2, "coder": 1},
-                             "answers": {"coder": {"yes": 1}}, "answers_by_type": {"fact": {"yes": 1}}}
+                             "answers": {"coder": {"yes": 1}}, "answers_by_type": {"fact": {"yes": 1}},
+                             "by_day": {hour[:10]: {"by_who": {"owner": 2, "coder": 1}, "answers": {"coder": {"yes": 1}}}}}
     assert out["since"].endswith("T00:00") and "more" not in out
     assert json.loads(await mcp_server.changes(since="2999-01-01"))["changes"] == []
     assert json.loads(await mcp_server.changes(until="2000-01-01"))["changes"] == []   # a window that ends before them
     assert len(json.loads(await mcp_server.changes(until="2999-01-01"))["changes"]) == 4
     assert "error" in json.loads(await mcp_server.changes(since="yesterday-ish"))
     assert "error" in json.loads(await mcp_server.changes(until="soon"))
+
+
+async def test_by_day_gives_in_one_read_what_one_read_for_each_day_gives(tmp_path, monkeypatch):
+    await _setup(tmp_path)
+    await principals.add("coder", ["read", "propose"])
+    await principals.add("writer", ["read", "propose"])
+    days = ("2026-12-01", "2026-12-02", "2026-12-04")                      # 3 Dec: a quiet day
+    for i, day in enumerate(days):
+        monkeypatch.setenv("KEN_NOW", f"{day}T10:{i}0")
+        await _send(OWNER, "add_task", text=f"draft the brief {i}")
+        await _send(CODER, "remember", kind="person", name=f"Ines Varga {i}", note=f"Ines {i} runs the bakery.")
+        await _send(("writer", "mcp:agent:writer"), "add_task", text=f"post the recap {i}")
+        for c in await mcp_server.pending_cards():                            # yes to the coder, no to the writer
+            await _send(OWNER, token=f"{'approve' if c['who'] == 'coder' else 'reject'}:{c['card_id']}")
+    whole = json.loads(await mcp_server.changes(since="2026-12-01"))["counts"]["by_day"]
+    assert sorted(whole) == list(days)
+    for day in (*days, "2026-12-03"):
+        one = json.loads(await mcp_server.changes(since=day, until=f"{day}T23:59"))["counts"]
+        assert whole.get(day, {"by_who": {}, "answers": {}}) == {"by_who": one["by_who"], "answers": one["answers"]}, day
+    assert whole["2026-12-02"] == {"by_who": {"owner": 2, "coder": 1}, "answers": {"coder": {"yes": 1}, "writer": {"no": 1}}}
 
 
 async def test_a_change_at_exactly_until_is_in_the_window(tmp_path):
@@ -269,7 +290,7 @@ async def test_a_caller_that_cannot_decide_sees_no_other_callers(tmp_path):
     hr = principals.Principal("hr", frozenset({"read:people"}))
     out = await _as(hr, "changes")
     assert [(r["change"], r["who"], r["by"], "card_id" in r) for r in out["changes"]] == [("created", None, "agent", False)]
-    assert "by_who" not in out["counts"] and "answers" not in out["counts"]
+    assert "by_who" not in out["counts"] and "answers" not in out["counts"] and "by_day" not in out["counts"]
     (h,) = (await _as(hr, "who_is", name="Nora Quist"))["history"]
     assert (h["who"], h["by"], "card_id" in h) == (None, "agent", False)
     await store.upsert_structured(StructuredEntry(id="people.nora_quist", kind="people.nora_quist", subject="Nora Quist",

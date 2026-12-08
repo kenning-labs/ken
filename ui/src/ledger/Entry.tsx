@@ -10,7 +10,7 @@ import { type Actor, Face, Icon, Peek, State, toast } from "../parts";
 import { dateOnly, dayLabel, hm, parseLocal, shortDate } from "../time";
 import { type Entry, type Kind, KINDS, type Link as Lk, type Row, type Ruling, type Task, type World, affecting,
   changer, deadlineLane, dueLabel, entryPath, fieldLabel, kindOf, kindOfNoun, laneOf, ledger, ownerActor, person, splitWhy } from "./data";
-import { AffectChips, FieldValue, Readers, useAgents, useDone, useTasks, useWorld } from "./shared";
+import { Affects, FieldValue, Readers, useAgents, useDone, useTasks, useWorld } from "./shared";
 
 export function EntryPage() {
   const { kind, key = "" } = useParams();
@@ -189,9 +189,9 @@ function RecordEntry({ k, name }: { k: Kind; name: string }) {
   if (k.seg === "decisions" && row) {
     if (row.owner) facts.push(["Decided by", <Link className="who" to={entryPath(KINDS[2]!, row.owner)}><Face actor={person(row.owner)} size={24} /><span>{row.owner}</span></Link>]);
     if (why) facts.push(["Why", why]);
-    facts.push(["Affects", <AffectChips r={row as Ruling} />, true], ["Read by", <Readers id={row.id} name={e.name} ns="decisions" />, true]);
+    facts.push(["Affects", <Affects r={row as Ruling} />, true], ["Read by", <Readers id={row.id} name={e.name} ns="decisions" />, true]);
   }
-  if (k.seg === "rules" && row) facts.push(["For", <AffectChips r={row as Ruling} />, true], ["Read by", <Readers id={row.id} name={e.name} ns="preferences" />, true]);
+  if (k.seg === "rules" && row) facts.push(["For", <Affects r={row as Ruling} />, true], ["Read by", <Readers id={row.id} name={e.name} ns="preferences" />, true]);
   for (const [f, spec] of Object.entries(k.def?.fields ?? {})) {
     facts.push([fieldLabel(f), <FieldValue f={spec} v={e.fields?.[f]} world={world.data} />, spec.type === "text"]);
   }
@@ -338,7 +338,7 @@ export function Buttons({ busy, ok, err, onSave, onCancel }: { busy: boolean; ok
   return (
     <>
       {err && <p className="perr" role="alert">{err}</p>}
-      <div className="pkb">
+      <div className="fbtn">
         <button type="button" className="btn pri" disabled={busy || !ok} onClick={onSave}>Save</button>
         <button type="button" className="btn" onClick={onCancel}>Cancel</button>
       </div>
@@ -375,12 +375,14 @@ function OwnerForm({ t, open, onClose }: { t: Task; open: boolean; onClose: () =
       <p className="note">Now: <b>{ownerActor(t).name}</b></p>
       <label className="fld">
         Give it to
-        <select className="sel" value={who} onChange={(e) => setWho(e.target.value)}>
-          <option value="" disabled>Choose a person or an agent</option>
-          {t.owner && <option value="me">You</option>}
-          {people.length > 0 && <optgroup label="People">{people.map((p) => <option key={p} value={p}>{p}</option>)}</optgroup>}
-          {bots.length > 0 && <optgroup label="Agents">{bots.map((a) => <option key={a} value={a}>{a}</option>)}</optgroup>}
-        </select>
+        <span className="sel">
+          <select value={who} onChange={(e) => setWho(e.target.value)}>
+            <option value="" disabled>Choose a person or an agent</option>
+            {t.owner && <option value="me">You</option>}
+            {people.length > 0 && <optgroup label="People">{people.map((p) => <option key={p} value={p}>{p}</option>)}</optgroup>}
+            {bots.length > 0 && <optgroup label="Agents">{bots.map((a) => <option key={a} value={a}>{a}</option>)}</optgroup>}
+          </select>
+        </span>
       </label>
       <Buttons busy={busy} ok={!!who} err={err} onCancel={onClose}
         onSave={() => run(ledger.assign(t.id, who), "assigned", who === "me" ? "It is yours now" : `Given to ${name}`)} />

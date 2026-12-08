@@ -1,7 +1,8 @@
-// The parts every Ledger page shares: the reads (one query each, cached between pages), the Done tick,
-// what a decision or a rule affects, who read an entry, the empty state of a kind, and a field of a defined kind.
+// The parts every Ledger page shares: the reads (one query each, cached between pages), the Done tick, a link to
+// an entry (it opens the peek), what a decision or a rule affects, who read an entry, the empty state of a kind,
+// and a field of a defined kind.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, createContext, useContext, useState } from "react";
 import { Link } from "react-router";
 import { api, tokens } from "../api";
 import { Face, toast } from "../parts";
@@ -49,16 +50,31 @@ export function Empty({ k, children }: { k: Kind; children: string }) {
   return <p className="lemp" role="status"><b>No {k.label.toLowerCase()} yet.</b> {children}</p>;
 }
 
-/** What a decision or a rule affects, as links in a line; none: it holds for every agent. */
-export function Affects({ r }: { r: Ruling }) {
+/** Who opens the peek: the Ledger's (EntryPeek). None (Home, Ask): an entry's link opens its page. */
+export const PeekLinks = createContext<{ open: (k: Kind, key: string, el: HTMLElement) => void } | null>(null);
+
+/** An entry's name: a click opens it in the peek; Cmd/Ctrl-click, Shift-click or a middle click opens its page. */
+export function EntryLink({ k, name, className, children }: { k: Kind; name: string; className?: string; children?: ReactNode }) {
+  const pk = useContext(PeekLinks);
+  return (
+    <Link className={className} to={entryPath(k, name)} onClick={(e) => {
+      if (!pk || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      pk.open(k, name, e.currentTarget);
+    }}>{children ?? name}</Link>
+  );
+}
+
+/** What a decision or a rule affects: links in a line, or one a line; none: it holds for every agent. */
+export function Affects({ r, lines }: { r: Ruling; lines?: boolean }) {
   if (!r.affects.length) return <span className="dim">Every agent</span>;
   return (
     <span className="aff">
       {r.affects.map((a, i) => {
         const k = kindOfNoun(a.kind);
         return (
-          <span key={`${a.kind}:${a.name}`}>
-            {i > 0 && ", "}{k ? <Link to={entryPath(k, a.name)}>{a.name}</Link> : a.name}
+          <span key={`${a.kind}:${a.name}`} className={lines ? "eli" : undefined}>
+            {i > 0 && !lines && ", "}{k ? <EntryLink k={k} name={a.name} /> : a.name}
           </span>
         );
       })}
@@ -67,7 +83,7 @@ export function Affects({ r }: { r: Ruling }) {
 }
 
 /** Every agent that may read the entry's kind, with its face and how many times it looked the entry up by
- *  name since the reads' start (0 in muted text). `id` is the world row's id ("decisions.no_video"). */
+ *  name since the reads' start (0 in muted text): a count each in a row (`compact`), or a name and its reads a line. `id` is the world row's id ("decisions.no_video"). */
 export function Readers({ id, name, ns, compact }: { id?: string; name: string; ns: string; compact?: boolean }) {
   const reads = useReads();
   const agents = useAgents();
@@ -83,8 +99,8 @@ export function Readers({ id, name, ns, compact }: { id?: string; name: string; 
       aria-label={`Read by ${rs.map((r) => `${said(r)}: ${r.n} ${r.n === 1 ? "read" : "reads"}`).join("; ")} since ${since}`}>
       {rs.map((r) => (
         <span key={r.who} className={`rdr${r.n ? "" : " off"}`} title={`${said(r)}: ${r.n} ${r.n === 1 ? "read" : "reads"} since ${since}`}>
-          <Face actor={{ key: `agent:${r.who}`, kind: "agent", name: r.who }} size={compact ? 16 : 20} /><b>{r.n}</b>
-          {!compact && <span className="nm">{said(r)}</span>}
+          <Face actor={{ key: `agent:${r.who}`, kind: "agent", name: r.who }} size={compact ? 16 : 18} />
+          {compact ? <b>{r.n}</b> : <><span className="nm">{said(r)}</span><span className="dim">{r.n ? `${r.n} ${r.n === 1 ? "read" : "reads"}` : "not yet"}</span></>}
         </span>
       ))}
     </span>
@@ -100,5 +116,5 @@ export function FieldValue({ f, v, world }: { f: Field; v?: string; world?: Worl
   const dot = v.indexOf(".");
   const k = kindOfNoun(v.slice(0, dot), world);
   const name = v.slice(dot + 1).replaceAll("_", " ");
-  return k ? <Link to={entryPath(k, name)}>{name}</Link> : <>{name}</>;
+  return k ? <EntryLink k={k} name={name} /> : <>{name}</>;
 }

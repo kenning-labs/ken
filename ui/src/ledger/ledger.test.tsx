@@ -190,7 +190,7 @@ describe("record kinds", () => {
     expect(rd.getAttribute("aria-label")).toMatch(/^Read by writer: 3 reads; builder: 0 reads; coder, revoked: 0 reads since/);
     expect(rd.querySelector('[title^="coder, revoked"]')!.className).toContain("off");
     expect(rd.getAttribute("aria-label")).not.toContain("grok");     // it may not read decisions
-    expect(screen.getByRole("columnheader", { name: "Decided" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Saved by" })).toBeTruthy();
     expect(within(r).getByText("nora quist")).toBeTruthy();
   });
 

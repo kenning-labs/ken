@@ -50,7 +50,7 @@ export function Empty({ k, children }: { k: Kind; children: string }) {
   return <p className="lemp" role="status"><b>No {k.label.toLowerCase()} yet.</b> {children}</p>;
 }
 
-/** Who opens the peek: the Ledger's (EntryPeek). None (Home, Ask): an entry's link opens its page. */
+/** Who opens the peek: EntryPeek, on the Ledger, Home and Ask. None (inside Ask's own peek): an entry's link opens its page. */
 export const PeekLinks = createContext<{ open: (k: Kind, key: string, el: HTMLElement) => void } | null>(null);
 
 /** An entry's name: a click opens it in the peek; Cmd/Ctrl-click, Shift-click or a middle click opens its page. */

@@ -1,7 +1,8 @@
 // A card thread's pinned card: Home's card template (its tag, the question, now and proposed, who asks, the
-// answers and what each does), pinned on top while you talk about it. Once the thread scrolls, and always on a
-// phone, it is one line: its tag and the question. A tap on the line opens the whole card over the thread, so
-// nothing below moves; a second tap closes it. The answers call `decide`, the same path as Home, never the chat
+// answers and what each does), on top while you talk about it. On a desktop it scrolls with the thread; once it is out
+// of view, and always on a phone, it is one line pinned on top: its tag and the question. Its place keeps its height
+// and the line lies over the thread, so nothing below moves. A tap on the line opens the whole card over the thread;
+// a second tap closes it. The answers call `decide`, the same path as Home, never the chat
 // loop. An answer gives way to what you said in the same row. A card you answered (here, on Home, or before a
 // reload) keeps its place and says what you said; its thread is read-only then (the engine refuses a turn: 409).
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -52,21 +53,28 @@ export function useThreadCard(id: string) {
   };
 }
 
-/** One line: always on a phone; on a desktop once the thread scrolls (two marks, so it does not flicker). */
+/** One line: always on a phone; on a desktop once the card is out of view. `gone` is the card's height then:
+ *  its place keeps that height, so nothing moves. `place` takes the element that holds the card's place. */
 function useOneLine() {
-  const [small, setSmall] = useState(false);
+  const [phone, setPhone] = useState(false);
+  const [gone, setGone] = useState<number | null>(null);
+  const [el, place] = useState<HTMLElement | null>(null);
   useEffect(() => {
-    const phone = window.matchMedia?.("(max-width: 899px)");
-    const size = () => setSmall((s) => !!phone?.matches || window.scrollY > (s ? 20 : 140));
-    size();
-    window.addEventListener("scroll", size, { passive: true });
-    phone?.addEventListener("change", size);
-    return () => {
-      window.removeEventListener("scroll", size);
-      phone?.removeEventListener("change", size);
-    };
+    const q = window.matchMedia?.("(max-width: 899px)");
+    const f = () => setPhone(!!q?.matches);
+    f();
+    q?.addEventListener("change", f);
+    return () => q?.removeEventListener("change", f);
   }, []);
-  return small;
+  useEffect(() => {
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([e]) => {
+      if (e) setGone((h) => (!e.isIntersecting && e.boundingClientRect.top < 0 ? (h ?? e.boundingClientRect.height) : null));
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [el]);
+  return { phone, gone, place };
 }
 
 const tick = <span className="okd"><Icon name="check" /></span>;
@@ -76,16 +84,25 @@ export function CardHead({ t }: { t: ReturnType<typeof useThreadCard> }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<boolean | null>(null); // the answer that did not save
   const [open, setOpen] = useState(false); // the whole card, over the thread, while it is one line
-  const small = useOneLine();
+  const { phone, gone, place } = useOneLine();
+  const small = phone || gone !== null;
   const { card, said } = t;
   if (t.loading || (t.checking && !card)) return null;
 
   const back = <Link className="lnk bk" to="/">{t.left ? `Back to Needs you (${t.left})` : "Back to Home"}</Link>;
   const saidText = (c: Card | undefined, s: Said) =>
     `${c && s.yes !== null ? c.show.done[s.yes ? 0 : 1] : s.yes === null ? `You answered: ${s.word.replace(/_/g, " ")}` : `You said ${s.yes ? "yes" : "no"}`} · ${hm(s.at)}`;
-  const pin = (cls: string, body: ReactNode) => (
-    <div className={cls}><section className="cth card nc" aria-label="The card this thread is about">{body}</section></div>
-  );
+  const pin = (cls: string, body: ReactNode) => {
+    const over = !phone && gone !== null && cls.includes("small");   // a desktop line, over the thread
+    return (
+      <>
+        <div className={over ? `${cls} ov` : cls} ref={over || phone ? undefined : place}>
+          <section className="cth card nc" aria-label="The card this thread is about">{body}</section>
+        </div>
+        {over && <div ref={place} style={{ height: gone }} />}
+      </>
+    );
+  };
   if (!card || (!t.open && !said && !t.checking)) {
     // closed, and nothing in this tab or the log says how: Ken replaced it (or it is older than 30 days)
     return pin("cthw", (

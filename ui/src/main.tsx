@@ -1,4 +1,5 @@
 import "@fontsource-variable/inter/opsz.css";   // weight + optical size axes: small text drawn for its size (rule 2)
+import "@fontsource/silkscreen/latin-400.css";   // the brand's pixel face, for tags only
 import "./tokens.css";
 import "./app.css";
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";

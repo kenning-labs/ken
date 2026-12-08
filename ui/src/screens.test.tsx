@@ -5,8 +5,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Card, api, logout, tokens } from "./api";
-import { Analytics, bins } from "./pages/Analytics";
+import { type Card, type Change, api, logout, tokens } from "./api";
+import { Analytics } from "./pages/Analytics";
+import { ledger } from "./ledger/data";
 import { Settings } from "./pages/Settings";
 import { Face, Toasts } from "./parts";
 import { Shell, nav } from "./Shell";
@@ -19,7 +20,12 @@ vi.mock("./api", async (real) => ({
   tokens: { list: vi.fn(), add: vi.fn(), setRights: vi.fn(), revoke: vi.fn() },
   logout: vi.fn(),
 }));
+vi.mock("./ledger/data", async (real) => {
+  const r = await real<typeof import("./ledger/data")>();
+  return { ...r, ledger: { ...r.ledger, world: vi.fn(), tasks: vi.fn() } };
+});
 const mapi = vi.mocked(api);
+const mled = vi.mocked(ledger);
 const mtok = vi.mocked(tokens);
 
 const NOW = Date.now();
@@ -60,54 +66,65 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("Analytics", () => {
-  it("bins the changes by hour and the waiting cards beside them", () => {
-    const lo = NOW - 3 * HOUR;
-    const B = bins(new Date(lo).setMinutes(0, 0, 0), NOW, "hour", { [hour(lo)]: 9, [hour(NOW - 2 * HOUR)]: 12 }, [card(NOW - HOUR, "grok")]);
-    expect(B.map((b) => [b.n, b.w])).toEqual([[9, 0], [12, 0], [0, 1], [0, 0]]);
+  const short = (more: Partial<Change>[]) => ({
+    since: "2000-01-01T00:00", changes: more as Change[],
+    counts: { by_kind: {}, by_hour: { [hour(NOW - 2 * HOUR)]: 2 } },
   });
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", class { constructor(private f: (e: { contentRect: { width: number } }[]) => void) {}
+      observe() { this.f([{ contentRect: { width: 1200 } }]); } disconnect() {} });
+    mled.world.mockResolvedValue({ projects: [], people: [], assets: [], preferences: [], decisions: [], counts: { people: 4, preferences: 6 } } as never);
+    mled.tasks.mockResolvedValue({ tasks: [{ id: "t1" }, { id: "t2" }] } as never);
+  });
+  afterEach(() => vi.unstubAllGlobals());
 
-  it("draws every chart from the ledger's own counts", async () => {
+  it("draws a lane for each agent and you, from one list of changes, and says it in one sentence", async () => {
+    mapi.changes.mockResolvedValue(short([
+      { entry: "x post format", kind: "preferences", change: "updated", who: "writer", by: "agent", at: isoLocal(NOW - 2 * HOUR), card_id: "k1", now: "One post" },
+      { entry: "x post format", kind: "preferences", change: "answered", who: "owner", by: "owner", at: isoLocal(NOW - 2 * HOUR + 60_000), card_id: "k1", answer: "yes", raised_by: "writer" },
+      { entry: "post length", kind: "preferences", change: "answered", who: "owner", by: "owner", at: isoLocal(NOW - 90 * 60_000), card_id: "k2", answer: "no", raised_by: "writer" },
+    ]));
     show(<Analytics />);
-    const bar = await screen.findByRole("button", { name: /12 changes\. Shows them below/ });
-    expect(screen.getByRole("button", { name: /9 changes\. Shows them below/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /0 changes, 1 waiting for you/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Last 36 hours" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(bar);
-    expect(bar.getAttribute("aria-pressed")).toBe("true");
-    const entry = await screen.findByRole("link", { name: "x post format" });   // that hour's changes, read with until
-    expect(entry.getAttribute("href")).toBe("/ledger/rules/x%20post%20format");
-    expect(mapi.changes.mock.calls.some(([, until]) => !!until)).toBe(true);
-    const li = entry.closest("li")!;                                           // the yes is that write: one row
-    expect(within(li).getByText(/Yes here/)).toBeTruthy();
-    expect(screen.queryByText(/answered a card on/)).toBeNull();
-    const rw = screen.getByRole("heading", { name: "Reads and writes by agent" }).closest("section")!;
-    expect(within(rw).getByText("75 reads")).toBeTruthy();
-    expect(within(rw).getByText("27 writes")).toBeTruthy();
-    expect(within(rw).getByText("Write-only: reads nothing")).toBeTruthy();  // grok has no read right
-    const cards = screen.getByRole("heading", { name: "Cards answered" }).closest("section")!;   // by card type
-    expect(within(cards).getByRole("img", { name: "5 yes, 0 no, 1 waiting" })).toBeTruthy();       // new facts: Mira waits
-    expect(within(cards).getByRole("img", { name: "2 yes, 1 no, 0 waiting" })).toBeTruthy();       // changes
-    expect(within(cards).getByRole("img", { name: "1 yes, 0 no, 0 waiting" })).toBeTruthy();       // a conflict: settled
-    expect(within(cards).getByText(/9 answered · 1 waiting/)).toBeTruthy();
-    const kinds = screen.getByRole("heading", { name: "Changes by kind" }).closest("section")!;
-    expect(within(kinds).getByRole("link", { name: "Commitments" }).getAttribute("href")).toBe("/ledger/commitments");
-    expect(within(kinds).getByText("11")).toBeTruthy();
-    const most = screen.getByRole("heading", { name: "Most read" }).closest("section")!;
+    const lede = await screen.findByText(/your agents made/);
+    expect(lede.textContent).toMatch(/your agents made 3 changes, and the ledger holds 12 entries\. You answered 2; 1 waits for you\.$/);
+    expect(screen.getByRole("link", { name: "writer" }).getAttribute("href")).toBe("/agents/writer");
+    expect(await screen.findByText("75 reads")).toBeTruthy();
+    expect(screen.getByText("reads nothing")).toBeTruthy();                      // grok has no read right
+    const mark = screen.getByRole("button", { name: /writer updated x post format · you said yes at/ });
+    expect(screen.getByRole("button", { name: /grok proposed Mira · waits for you/ }).className).toContain("wait");
+    expect(screen.getByRole("button", { name: /writer proposed post length · you said no/ }).className).toContain("no");
+    fireEvent.click(mark);
+    const picked = within(screen.getByRole("region", { name: "The picked changes" }));
+    expect(picked.getByRole("link", { name: "x post format" }).getAttribute("href")).toBe("/ledger/rules/x%20post%20format");
+    const what = screen.getByRole("heading", { name: /What's in the ledger/ }).closest("section")!;
+    expect(within(what).getByRole("link", { name: "Rules" }).getAttribute("href")).toBe("/ledger/rules");
+    expect(within(what).getByText("6")).toBeTruthy();
+    const most = screen.getByRole("heading", { name: /Most read by agents/ }).closest("section")!;
     expect(within(most).getByRole("link", { name: "x voice" }).getAttribute("href")).toBe("/ledger/rules/x%20voice");
     expect(within(most).getByText("Ken").closest("a")).toBeNull();             // a name Ken does not hold: no link
-    expect(within(most).getByText("18")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Last 30 days" }));
-    expect(await screen.findByRole("heading", { name: "Changes by day" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Tables" }));
+    expect(screen.getAllByRole("row").some((r) => /writer.*proposed post length.*you said no/.test(r.textContent ?? ""))).toBe(true);
   });
 
-  it("says what will show when the range is empty", async () => {
+  it("shows a long ledger as one column a day, read day by day", async () => {
+    mapi.changes.mockImplementation(async (since, until) => until
+      ? { since, changes: [], counts: { by_kind: {}, by_hour: {}, by_who: { writer: 3 }, answers: { writer: { yes: 2, no: 1 } } } }
+      : { since, changes: [], counts: { by_kind: {}, by_hour: { [hour(NOW - 10 * 86_400_000)]: 1 } } });
+    show(<Analytics />);
+    expect(await screen.findByText("One column a day")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "All · 11 days" })).toBeTruthy();       // 10 days ago is the 11th day
+    expect(screen.getByRole("button", { name: "7 days" }).getAttribute("aria-pressed")).toBe("true");
+    expect(mapi.changes.mock.calls.filter(([, until]) => !!until)).toHaveLength(7);
+    expect(await screen.findAllByRole("button", { name: /writer: 3 in the ledger, 1 no/ })).toHaveLength(7);
+  });
+
+  it("says what will show when the ledger has no changes yet", async () => {
     mapi.pending.mockResolvedValue([]);
     mapi.reads.mockResolvedValue({ since: isoLocal(NOW), agents: [], entries: [] });
-    mapi.changes.mockResolvedValue({ since: isoLocal(NOW), changes: [], counts: { by_kind: {}, by_hour: {}, by_who: {}, answers: {} } });
+    mapi.changes.mockResolvedValue({ since: isoLocal(NOW), changes: [], counts: { by_kind: {}, by_hour: {} } });
     show(<Analytics />);
-    expect(await screen.findByText("No change in this range.", { selector: ".nobar" })).toBeTruthy();
-    expect(await screen.findByText(/No card in this range/)).toBeTruthy();
-    expect(screen.getByText("No agent asked for an entry by name in this range.")).toBeTruthy();
+    expect(await screen.findByText(/The ledger has no changes yet\./)).toBeTruthy();
+    expect(screen.getByText("No changes yet")).toBeTruthy();
   });
 });
 

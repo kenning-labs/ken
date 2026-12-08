@@ -574,6 +574,7 @@ describe("the peek: a name opens its entry", () => {
     expect(within(dlg).getByText(/^Overdue · it was due/)).toBeTruthy();
     expect(within(dlg).getByText("Part of").nextElementSibling!.textContent).toBe("launch");
     expect(await within(dlg).findByText("writer")).toBeTruthy();
+    expect(within(dlg).getByText(/^writer added it · updated /)).toBeTruthy();
   });
 });
 

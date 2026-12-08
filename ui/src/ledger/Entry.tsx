@@ -101,8 +101,9 @@ function commitment(t: Task, changes: Awaited<ReturnType<typeof api.changes>> | 
   const late = t.status === "open" && laneOf(t, now) === "overdue";
   const mine = (changes?.changes ?? []).filter((c) => c.task_id === t.id);
   const cards = new Set(mine.map((c) => c.card_id).filter(Boolean));
+  // newest first; at the same minute, the later row first (your yes above the change it let in)
   const rows = (changes?.changes ?? []).filter((c) => c.task_id === t.id || (c.change === "answered" && cards.has(c.card_id)))
-    .sort((a, b) => b.at.localeCompare(a.at));
+    .reverse().sort((a, b) => b.at.localeCompare(a.at));
   const facts: Fact[] = [
     ["Owner", <Who a={ownerActor(t)} />],
     ["Deadline", !deadline ? <span className="dim">None</span> : (
@@ -113,7 +114,7 @@ function commitment(t: Task, changes: Awaited<ReturnType<typeof api.changes>> | 
   ];
   if (t.project) facts.push(["Part of", <EntryLink k={KINDS[1]!} name={t.project} />]);
   if (t.depends_on?.length) facts.push(["Waits on", lines(t.depends_on.map((d) => <EntryLink k={KINDS[0]!} name={d.id}>{d.text}</EntryLink>))]);
-  const first = rows.at(-1);
+  const first = rows.find((c) => c.change === "created");
   return {
     title: t.text,
     kindLine: `Commitment${t.project ? ` · ${t.project}` : ""}`,

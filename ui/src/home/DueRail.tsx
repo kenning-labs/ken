@@ -1,9 +1,12 @@
 // Due this week: beside Needs you. A week strip, then the chosen day: today shows what is overdue and due today,
 // then up to 3 commitments from later this week. Every day sits in one cell, so a day pick or a Done tick never
 // changes the page height. A tick keeps its row, struck through, until the page reloads. Red only for overdue.
+// A row's text opens the commitment in the Peek (ledger/Entry.tsx), as on the Ledger.
 import { useState } from "react";
 import { Link } from "react-router";
 import type { Commitment } from "../api";
+import { KINDS } from "../ledger/data";
+import { EntryLink } from "../ledger/shared";
 import { Face, Icon, State } from "../parts";
 import { dateOnly, dayKey, dayLabel, hm, parseLocal, shortDate } from "../time";
 import { ownerOf } from "./model";
@@ -57,7 +60,7 @@ export function DueRail(p: Props) {
         <button type="button" className="chk" role="checkbox" aria-checked={done(t)} aria-disabled={done(t)}
           aria-label={`Done: ${t.text}`} onClick={() => !done(t) && p.onTick(t)} />
         <span className="x">
-          <span className="tx">{t.text}</span>
+          <EntryLink className="tx" k={KINDS[0]!} name={t.id}>{t.text}</EntryLink>
           <span className="m">
             {owner.kind !== "you" && <Face actor={owner} size={16} />}
             <span>{owner.name} · {when(t)}</span>

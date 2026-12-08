@@ -325,7 +325,7 @@ function People({ rows }: { rows: World["people"] }) {
 
 function Decisions({ rows }: { rows: Ruling[] }) {
   return (
-    <Table head={["Decision", "Affects", "Read by", "Decided"]}>
+    <Table head={["Decision", "Affects", "Read by", "Saved by"]}>
       {rows.map((d) => {
         const [what, why] = splitWhy(d.note);
         return (
@@ -333,7 +333,7 @@ function Decisions({ rows }: { rows: Ruling[] }) {
             <td><EntryLink className="nm" k={KINDS[3]!} name={d.name} />{(why || what) && <span className="ds">{why || what}</span>}</td>
             <td data-l="Affects"><Affects r={d} /></td>
             <td data-l="Read by" className="nw"><Readers id={d.id} name={d.name} ns="decisions" compact /></td>
-            <td data-l="Decided" className="dim nw"><Changed r={d} who={d.owner ? person(d.owner) : undefined} /></td>
+            <td data-l="Saved by" className="dim nw"><Changed r={d} who={d.owner ? person(d.owner) : undefined} /></td>
           </tr>
         );
       })}

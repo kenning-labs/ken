@@ -12,6 +12,7 @@ import { type Actor, Face, Icon, Peek, State, copy, toast } from "../parts";
 import { dateOnly, dayKey, dayLabel, hm, parseLocal } from "../time";
 import { type Entry, type Kind, KINDS, type Row, type Ruling, type Task, type World, affecting, changer, deadlineLane,
   dueLabel, entryPath, fieldLabel, kindOf, kindOfNoun, laneOf, ledger, ownerActor, person, splitWhy } from "./data";
+import "./ledger.css";   // the Peek opens on Home and Ask too
 import { Affects, EntryLink, FieldValue, PeekLinks, Readers, useAgents, useDone, useTasks, useWorld } from "./shared";
 
 type Fact = [string, ReactNode];
@@ -185,7 +186,7 @@ function record(k: Kind, e: Entry, w: World | undefined, tasks: Task[] | undefin
   }
   const [what, why] = k.seg === "decisions" ? splitWhy(e.note) : [e.note, ""];
   if (k.seg === "decisions" && row) {
-    if (row.owner) facts.push(["Decided by", <Who a={person(row.owner)} />]);
+    if (row.owner) facts.push(["Saved by", <Who a={person(row.owner)} />]);
     facts.push(["Affects", <Affects r={row as Ruling} lines />], ["Read by", <Readers id={row.id} name={e.name} ns="decisions" />]);
   }
   if (k.seg === "rules" && row) facts.push(["For", <Affects r={row as Ruling} lines />], ["Read by", <Readers id={row.id} name={e.name} ns="preferences" />]);

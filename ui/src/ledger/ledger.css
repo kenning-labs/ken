@@ -2,7 +2,8 @@
    with hairlines, no box in a box. A commitment is the same row as Due on Home (app.css). Blue only for what waits,
    red only for overdue, faces for agents (and people in People), grey marks for progress. Sizes come from the type
    tokens (12 meta, 13 secondary, 14 names on a desktop); controls are 28 (tabs, filters) and 32 (inputs, buttons)
-   on a desktop with a mouse, 44 on a touch screen. A click never changes the page height: a form opens in the peek. */
+   on a desktop with a mouse, 44 on a touch screen. A name opens its entry in the peek; Add a kind opens there too.
+   An entry's own edits open in place, under its actions. */
 .ledger .n { margin-left: 2px; font-weight: 400; color: var(--soft); font-variant-numeric: tabular-nums; }
 
 /* the bar: the kinds as quiet tabs, then the filters at the right */
@@ -159,8 +160,8 @@
 /* the forms in the peek: a small soft label over a hairline field */
 .fld { display: flex; flex-direction: column; gap: 4px; font-size: var(--t12); color: var(--soft); }
 .fld .field, .kfl .field { color: var(--ink); font-size: var(--t13); }
-.fld .sel, .kfl .sel { display: flex; }
-.fld .sel select, .kfl .sel select { background: light-dark(var(--well), transparent); }
+.kfl .sel { display: flex; }
+.kfl .sel select { background: light-dark(var(--well), transparent); }
 .fbtn { display: flex; gap: 8px; margin-top: 8px; }
 .perr { margin: 0; color: var(--red); font-size: var(--t13); line-height: calc(18px * var(--k)); overflow-wrap: anywhere; }
 /* Add a kind: the name and its plural side by side, then a row per field: its name, its type and remove; under
@@ -190,7 +191,7 @@
   .frm input[type="date"], .frm input[type="time"] { height: 32px; }
   .own { min-height: 32px; }
   .sel select { height: 28px; }
-  .fld .sel select, .kfl .sel select { height: 32px; }
+  .kfl .sel select { height: 32px; }
   .tick { min-height: 32px; }
 }
 /* a phone: the kinds are a select; the filters wrap under it; a table row is a block, each cell under its name */

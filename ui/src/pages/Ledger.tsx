@@ -1,29 +1,31 @@
 // Ledger: it only shows. No cards and no Yes / No here: Home is the one place that asks. One bar: the kinds as quiet
 // tabs (a select on a phone), then the filters (the commitments' scopes, "Changed by"). Under it, on the ground with
 // hairlines: the commitments on a board by deadline, each the same row as Due on Home; projects, people, decisions,
-// rules and a kind an agent defined as tables. An entry opens its own page (ledger/Entry.tsx). Your own edits open in
-// the peek: Add a kind at the end of the kinds, Edit kind on a defined kind (KindForm).
+// rules and a kind an agent defined as tables. A name opens its entry in the peek; Cmd/Ctrl-click opens its page
+// (ledger/Entry.tsx). Your own edits open in the peek too: Add a kind, and Edit kind on a defined kind (KindForm).
 import { type MouseEvent, type ReactNode, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router";
 import type { Lane } from "../api";
 import { type DefinedKind, type Kind, KINDS, LANES, RECENT, type Row, type Ruling, type Task, type World, affecting, changer,
-  changers, definedKinds, entryPath, fieldLabel, laneOf, ownerActor, person, splitWhy } from "../ledger/data";
-import { EntryPage } from "../ledger/Entry";
+  changers, definedKinds, fieldLabel, laneOf, ownerActor, person, splitWhy } from "../ledger/data";
+import { EntryPage, EntryPeek } from "../ledger/Entry";
 import { KindForm } from "../ledger/KindForm";
 import "../ledger/ledger.css";
-import { Affects, Empty, FieldValue, Readers, useDone, useTasks, useWorld } from "../ledger/shared";
+import { Affects, Empty, EntryLink, FieldValue, Readers, useDone, useTasks, useWorld } from "../ledger/shared";
 import { type Actor, Boundary, Face, Icon, State } from "../parts";
 import { dateOnly, dayKey, dayLabel, hm, parseLocal, shortDate } from "../time";
 
 export function Ledger() {
   return (
     <div className="ledger">
-      <Routes>
-        <Route index element={<Navigate to="commitments" replace />} />
-        <Route path=":kind" element={<KindPage />} />
-        <Route path=":kind/:key" element={<EntryPage />} />
-      </Routes>
+      <EntryPeek>
+        <Routes>
+          <Route index element={<Navigate to="commitments" replace />} />
+          <Route path=":kind" element={<KindPage />} />
+          <Route path=":kind/:key" element={<EntryPage />} />
+        </Routes>
+      </EntryPeek>
     </div>
   );
 }
@@ -204,7 +206,7 @@ function CommitmentRow({ t, now, done, onTick }: { t: Task; now: number; done: b
       <button type="button" className="chk" role="checkbox" aria-checked={done} aria-disabled={done}
         aria-label={`Done: ${t.text}`} onClick={() => !done && onTick(t)} />
       <span className="x">
-        <Link className="tx" to={entryPath(KINDS[0]!, t.id)}>{t.text}</Link>
+        <EntryLink className="tx" k={KINDS[0]!} name={t.id}>{t.text}</EntryLink>
         <span className="m">
           {owner.kind !== "you" && <Face actor={owner} size={16} />}
           <span>{owner.name} · {when(t, now, done)}</span>
@@ -264,7 +266,7 @@ function Projects({ rows, world }: { rows: World["projects"]; world: World }) {
         const parent = p.projects.find((x) => x.text === `${p.name} is part of ${x.name}`);
         return (
           <tr key={p.id}>
-            <td><Link className="nm" to={entryPath(KINDS[1]!, p.name)}>{p.name}</Link>{p.note && <span className="ds">{p.note}</span>}</td>
+            <td><EntryLink className="nm" k={KINDS[1]!} name={p.name} />{p.note && <span className="ds">{p.note}</span>}</td>
             <td data-l="Done">
               {tasks && (cs.length ? (
                 <>
@@ -305,12 +307,12 @@ function People({ rows }: { rows: World["people"] }) {
             <td>
               <span className="pn">
                 <Face actor={person(p.name)} size={28} />
-                <span><Link className="nm" to={entryPath(KINDS[2]!, p.name)}>{p.name}</Link>{p.note && <span className="mt">{p.note}</span>}</span>
+                <span><EntryLink className="nm" k={KINDS[2]!} name={p.name} />{p.note && <span className="mt">{p.note}</span>}</span>
               </span>
             </td>
             <td data-l="Projects">
               {p.projects.length ? p.projects.map((x, i) => (
-                <span key={x.name}>{i > 0 && ", "}<Link to={entryPath(KINDS[1]!, x.name)}>{x.name}</Link></span>
+                <span key={x.name}>{i > 0 && ", "}<EntryLink k={KINDS[1]!} name={x.name} /></span>
               )) : <span className="dim">None</span>}
             </td>
             <td data-l="Open">{tasks && (owns ? `${owns} open` : <span className="dim">None</span>)}</td>
@@ -328,7 +330,7 @@ function Decisions({ rows }: { rows: Ruling[] }) {
         const [what, why] = splitWhy(d.note);
         return (
           <tr key={d.id}>
-            <td><Link className="nm" to={entryPath(KINDS[3]!, d.name)}>{d.name}</Link>{(why || what) && <span className="ds">{why || what}</span>}</td>
+            <td><EntryLink className="nm" k={KINDS[3]!} name={d.name} />{(why || what) && <span className="ds">{why || what}</span>}</td>
             <td data-l="Affects"><Affects r={d} /></td>
             <td data-l="Read by" className="nw"><Readers id={d.id} name={d.name} ns="decisions" compact /></td>
             <td data-l="Decided" className="dim nw"><Changed r={d} who={d.owner ? person(d.owner) : undefined} /></td>
@@ -344,7 +346,7 @@ function Rules({ rows }: { rows: Ruling[] }) {
     <Table head={["Rule", "For", "Read by"]}>
       {rows.map((r) => (
         <tr key={r.id}>
-          <td><Link className="nm" to={entryPath(KINDS[4]!, r.name)}>{r.name}</Link>{r.note && <span className="ds">{r.note}</span>}</td>
+          <td><EntryLink className="nm" k={KINDS[4]!} name={r.name} />{r.note && <span className="ds">{r.note}</span>}</td>
           <td data-l="For"><Affects r={r} /></td>
           <td data-l="Read by" className="nw"><Readers id={r.id} name={r.name} ns="preferences" compact /></td>
         </tr>
@@ -361,7 +363,7 @@ function Fields({ k, def, rows, world }: { k: Kind; def: DefinedKind; rows: Row[
       <Table head={["Name", ...names.map(fieldLabel), "Changed"]}>
         {rows.map((r) => (
           <tr key={r.id}>
-            <td><Link className="nm" to={entryPath(k, r.name)}>{r.name}</Link></td>
+            <td><EntryLink className="nm" k={k} name={r.name} /></td>
             {names.map((f) => <td key={f} data-l={fieldLabel(f)}><FieldValue f={def.fields[f]!} v={r.fields?.[f]} world={world} /></td>)}
             <td data-l="Changed" className="dim nw"><Changed r={r} /></td>
           </tr>

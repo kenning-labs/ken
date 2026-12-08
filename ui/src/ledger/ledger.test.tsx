@@ -379,8 +379,10 @@ describe("entry page", () => {
     expect(screen.getByText("Static images only.")).toBeTruthy();
     expect(screen.getByText("Why").nextElementSibling!.textContent).toBe("one person posts by hand.");
     expect(screen.getByRole("link", { name: "Ask about this" }).getAttribute("href")).toBe("/ask?about=decisions.no_video");
-    const rows = (await screen.findByText("Added by builder")).closest("ol")!.querySelectorAll("li");
-    expect([...rows].map((li) => li.querySelector("b")!.textContent)).toEqual(["You said yes", "Added by builder"]);
+    expect(screen.getByRole("navigation", { name: "Where you are" }).textContent).toBe("Ledger/Decisions/no video");
+    const rows = screen.getByRole("heading", { name: "History" }).parentElement!.querySelectorAll("li");
+    expect([...rows].map((li) => li.children[1]!.textContent)).toEqual(["You said yes", "builder · Added"]);
+    expect(screen.getByText("Source").nextElementSibling!.textContent).toBe("builder");
     expect(await screen.findByRole("img", { name: /writer: 3 reads/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /yes|no|accept/i })).toBeNull();   // it only shows
   });
@@ -414,64 +416,80 @@ describe("entry page", () => {
 
   it("says when a done commitment was due, and never calls it overdue", async () => {
     open("/ledger/commitments/t3");
-    expect(await screen.findByText(/Done. It was due/)).toBeTruthy();
+    expect(await screen.findByText(/^Done · it was due/)).toBeTruthy();
     expect(screen.queryByText(/Overdue/)).toBeNull();
   });
 });
 
 describe("a commitment's own edits", () => {
-  it("changes the deadline in the peek", async () => {
+  it("changes the deadline in a form in place, and gives the focus back to its button", async () => {
     mock.reschedule.mockResolvedValue({ outcome: "rescheduled" });
     mapi.changes.mockResolvedValue({ since: day(-2), changes: [
       { entry: "t1", kind: "tasks", change: "created", who: "writer", by: "agent", at: isoLocal(NOW - 2 * DAY), task_id: "t1" },
     ] });
     open("/ledger/commitments/t1");
     expect(await screen.findByRole("heading", { name: "Draft the post" })).toBeTruthy();
-    expect(await screen.findByText("Added by writer")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Change deadline" }));
-    const dlg = await screen.findByRole("dialog");
-    expect((within(dlg).getByLabelText("By what time (optional)") as HTMLInputElement).value).toBe("");   // a date alone
-    fireEvent.change(within(dlg).getByLabelText("By which day"), { target: { value: day(3) } });
-    fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/· Added$/)).toBeTruthy();
+    const btn = screen.getByRole("button", { name: "Change deadline" });
+    fireEvent.click(btn);
+    expect(btn.getAttribute("aria-expanded")).toBe("true");
+    const form = screen.getByRole("form", { name: "Change the deadline" });
+    expect(document.activeElement).toBe(within(form).getByLabelText("New deadline"));
+    expect((within(form).getByLabelText("Time, if any") as HTMLInputElement).value).toBe("");   // a date alone
+    fireEvent.change(within(form).getByLabelText("New deadline"), { target: { value: day(-1) } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(within(form).getByRole("alert").textContent).toBe("Pick today or a later date.");
+    expect(mock.reschedule).not.toHaveBeenCalled();
+    fireEvent.change(within(form).getByLabelText("New deadline"), { target: { value: day(3) } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(mock.reschedule).toHaveBeenCalledWith("t1", day(3)));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+    expect(document.activeElement).toBe(btn);
     expect(await screen.findByText(/Deadline moved to/)).toBeTruthy();
   });
 
-  it("keeps the peek open with Ken's reason when it does not move the deadline", async () => {
+  it("closes the form on Esc, and puts the focus back on its button", async () => {
+    open("/ledger/commitments/t1");
+    const btn = await screen.findByRole("button", { name: "Change deadline" });
+    fireEvent.click(btn);
+    fireEvent.keyDown(screen.getByLabelText("New deadline"), { key: "Escape" });
+    expect(screen.queryByRole("form")).toBeNull();
+    expect(document.activeElement).toBe(btn);
+  });
+
+  it("keeps the form open with Ken's reason when it does not move the deadline", async () => {
     mock.reschedule.mockResolvedValue({ outcome: "reschedule_invalid", text: "that time has already passed, so I didn't set it" });
     open("/ledger/commitments/t1");
     fireEvent.click(await screen.findByRole("button", { name: "Change deadline" }));
-    const dlg = await screen.findByRole("dialog");
-    fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
-    expect((await within(dlg).findByRole("alert")).textContent).toBe("Ken did not take it: that time has already passed, so I didn't set it");
-    expect(screen.getByRole("dialog")).toBeTruthy();
+    const form = screen.getByRole("form", { name: "Change the deadline" });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect((await within(form).findByRole("alert")).textContent).toBe("Ken did not take it: that time has already passed, so I didn't set it");
+    expect(screen.getByRole("form")).toBeTruthy();
   });
 
   it("says a card waits when Ken asks first", async () => {
     mock.reschedule.mockResolvedValue({ outcome: "pending" });
     open("/ledger/commitments/t1");
     fireEvent.click(await screen.findByRole("button", { name: "Change deadline" }));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save" }));
+    fireEvent.click(within(screen.getByRole("form")).getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Ken asks you first: see Home.")).toBeTruthy();
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
   });
 
-  it("reassigns from a list of people and agents, and keeps the peek open when Ken says no", async () => {
+  it("reassigns from people and agents, and keeps the form open when Ken says no", async () => {
     mock.assign.mockResolvedValueOnce({ outcome: "no_task", text: "that task is no longer open" })
       .mockResolvedValueOnce({ outcome: "assigned" });
     open("/ledger/commitments/t1");
     fireEvent.click(await screen.findByRole("button", { name: "Reassign" }));
-    const dlg = await screen.findByRole("dialog");
-    const pick = within(dlg).getByRole("combobox", { name: "Give it to" });
-    await within(dlg).findByRole("option", { name: "builder" });
-    expect(within(dlg).getByRole("option", { name: "nora quist" })).toBeTruthy();
-    expect(dlg.textContent).not.toContain('"me"');
-    fireEvent.change(pick, { target: { value: "nora quist" } });
-    fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
-    expect((await within(dlg).findByRole("alert")).textContent).toContain("that task is no longer open");
-    fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const form = screen.getByRole("form", { name: "Reassign" });
+    await within(form).findByRole("radio", { name: "builder" });
+    expect((within(form).getByRole("radio", { name: "You" }) as HTMLInputElement).checked).toBe(true);   // the owner now
+    expect((within(form).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(form).getByRole("radio", { name: "nora quist" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect((await within(form).findByRole("alert")).textContent).toContain("that task is no longer open");
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
     expect(mock.assign).toHaveBeenLastCalledWith("t1", "nora quist");
     expect(await screen.findByText("Given to nora quist")).toBeTruthy();
   });
@@ -480,13 +498,13 @@ describe("a commitment's own edits", () => {
     mapi.completeTask.mockResolvedValueOnce({ outcome: "invalid", text: "it waits on an open commitment" })
       .mockResolvedValueOnce({ outcome: "completed" });
     open("/ledger/commitments/t2");                                  // overdue
-    expect(await screen.findByText(/Overdue. It was due/)).toBeTruthy();
+    expect(await screen.findByText(/^Overdue · it was due/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Mark done" }));
     expect(await screen.findByText("Could not mark it done: it waits on an open commitment")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Mark done" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Mark done" }));
-    expect(await screen.findByText(/Done. It was due/)).toBeTruthy();   // the same line, in the same place
-    expect(screen.queryByText(/Overdue. It was due/)).toBeNull();
+    expect(await screen.findByText(/^Done · it was due/)).toBeTruthy();   // the same line, in the same place
+    expect(screen.queryByText(/^Overdue · it was due/)).toBeNull();
     expect((screen.getByRole("button", { name: "Done" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Reassign" }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -499,6 +517,63 @@ describe("a commitment's own edits", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mark done" }));
     await screen.findByText("Marked done: Draft the post");
     expect(head.children.length).toBe(before);
+  });
+});
+
+describe("the peek: a name opens its entry", () => {
+  beforeEach(() => {
+    mock.entry.mockResolvedValue({ known: true, name: "launch", kind: "project", note: "The spring launch.", links: [], history: [
+      { when: isoLocal(NOW - DAY), who: "builder", by: "agent", what: "created" }] });
+  });
+
+  it("opens a project from its table row, marks the row, and Esc closes it and puts the focus back", async () => {
+    open("/ledger/projects");
+    const name = await screen.findByRole("link", { name: "launch" });
+    name.focus();
+    fireEvent.click(name);
+    const dlg = await screen.findByRole("dialog", { name: "launch" });
+    expect(await within(dlg).findByText("The spring launch.")).toBeTruthy();
+    expect(within(dlg).getByText("Project")).toBeTruthy();                                   // the kind, in its head
+    expect(within(dlg).getByRole("link", { name: "Open the full page" }).getAttribute("href")).toBe("/ledger/projects/launch");
+    expect(within(dlg).getByText(/^builder added it · updated /)).toBeTruthy();
+    expect(name.closest("tr")!.hasAttribute("data-pk")).toBe(true);
+    expect(name.getAttribute("aria-current")).toBe("true");
+    fireEvent.keyDown(dlg, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(name);
+    expect(name.closest("tr")!.hasAttribute("data-pk")).toBe(false);
+  });
+
+  it("leaves a Cmd/Ctrl-click or a middle click to the browser: the full page", async () => {
+    open("/ledger/projects");
+    const name = await screen.findByRole("link", { name: "launch" });
+    expect(fireEvent.click(name, { metaKey: true })).toBe(true);                             // not prevented
+    expect(fireEvent.click(name, { ctrlKey: true })).toBe(true);
+    expect(fireEvent.click(name, { button: 1 })).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens a link inside it in the same panel, with Back", async () => {
+    mock.entry.mockResolvedValueOnce({ known: true, name: "no video", kind: "decision", note: "Static images only. Why: one person posts by hand.", history: [] });
+    open("/ledger/decisions");
+    fireEvent.click(await screen.findByRole("link", { name: "no video" }));
+    const dlg = await screen.findByRole("dialog");
+    fireEvent.click(await within(dlg).findByRole("link", { name: "launch" }));
+    expect(await screen.findByRole("dialog", { name: "launch" })).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("dialog", { name: "no video" })).toBeTruthy();
+  });
+
+  it("opens a commitment from its row, with its facts and its last changes", async () => {
+    mapi.changes.mockResolvedValue({ since: day(-2), changes: [
+      { entry: "t2", kind: "tasks", change: "created", who: "writer", by: "agent", at: isoLocal(NOW - 2 * DAY), task_id: "t2" },
+    ] });
+    open("/ledger/commitments");
+    fireEvent.click(await screen.findByRole("link", { name: "Send the deck" }));
+    const dlg = await screen.findByRole("dialog", { name: "Send the deck" });
+    expect(within(dlg).getByText(/^Overdue · it was due/)).toBeTruthy();
+    expect(within(dlg).getByText("Part of").nextElementSibling!.textContent).toBe("launch");
+    expect(await within(dlg).findByText("writer")).toBeTruthy();
   });
 });
 

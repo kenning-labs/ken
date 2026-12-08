@@ -1,27 +1,31 @@
-/* Ken's design tokens. Each color holds its light and its dark value: the page follows the system,
-   and <html data-theme="light|dark"> pins one. Type is Inter, upright only: no italic, no serif. */
+/* Ken's design tokens, from the Home v12 prototype. Each color holds its light and its dark value: the page follows
+   the system, and <html data-theme="light|dark"> pins one. Type is Inter, upright only: no italic, no serif.
+   Surfaces: the ground (the page), the well (the one surface: what waits, a menu, a popover), a row (a pressed or
+   hovered control, a chip). Blue (sky) means "waits for you"; red means overdue or a destructive confirm. */
 :root {
   color-scheme: light dark;
 
-  --paper: light-dark(#F5F5F2, #18191A);
-  --card: light-dark(#FFFFFF, #202123);
-  --soft: light-dark(#EEEEEA, #28292B);
-  --line: light-dark(#E2E2DC, #323335);
-  --ink: light-dark(#1F1F1C, #ECECEA);
-  --muted: light-dark(#5C5C56, #A6A6A2);
-  --accent: light-dark(#2751B8, #7D9BEB);       /* iron-gall */
-  --accent-deep: light-dark(#21459D, #A9BDF3);  /* accent text and hover */
-  --accent-soft: light-dark(#E3E8F4, #1E2840);
-  --on-accent: light-dark(#FFFFFF, #18191A);
-  --alarm: light-dark(#B9472F, #E3806A);
-  --alarm-soft: light-dark(#FBEBE6, #3A2622);
-  --faint: light-dark(#8E8E88, #7E7E7A);        /* borders and marks only, never text */
-  --ok: light-dark(#5E7F4E, #8FAA7E);
-  --tile: light-dark(#E6EAF3, #C9D1E3);          /* an agent's face: a mid tile, so line art reads in both themes */
-  --sand: light-dark(#EADFC8, #D6C8AB);          /* a person's face */
-  --shadow: 0 8px 28px rgb(20 20 18 / 0.14), 0 1px 3px rgb(20 20 18 / 0.08);
-  --shadow-sm: 0 4px 16px rgb(20 20 18 / 0.07), 0 1px 2px rgb(20 20 18 / 0.06);
-  --scrim: light-dark(rgb(20 20 18 / 0.2), rgb(0 0 0 / 0.45));
+  --ground: light-dark(#F5F5F2, #101011);
+  --well: light-dark(#FFFFFF, #19191C);
+  --row: light-dark(#EBEBE6, #1F1F23);
+  --ink: light-dark(#1F1F1C, #ECECEF);
+  --soft: light-dark(#5C5C56, #98989F);     /* secondary text, quiet links */
+  --dim: light-dark(#8E8E88, #86868E);      /* marks: an empty check, a dot, a struck line */
+  --line: light-dark(#ECECE7, rgb(255 255 255 / 0.05));    /* the faintest rule: the lanes of a timeline */
+  --hair: light-dark(#E3E3DD, rgb(255 255 255 / 0.085));   /* a hairline between rows and sections */
+  --edge: light-dark(#D6D6CE, rgb(255 255 255 / 0.17));    /* the ring of an outlined control */
+  --wait: light-dark(#E4E9F6, #1A2340);     /* a thing that waits for you: its fill */
+  --waitink: light-dark(#13285E, #DFE6FF);  /* … and its text */
+  --sky: light-dark(#2751B8, #7D9BEB);      /* iron-gall blue: what waits for you, the focus ring */
+  --pill: light-dark(#E3E8F4, #1B2444);     /* the brand's tile: behind Ken's mark, inside an agent's seal */
+  --red: light-dark(#B9472F, #FF5A4D);
+  --ok: light-dark(#5E7F4E, #62D394);
+  --sand: light-dark(#EADFC8, #D6C8AB);     /* a person's face */
+  --c1: light-dark(#1F1F1C, #ECECEF);       /* charts: the main series */
+  --c2: light-dark(#8E8E88, #6A6A72);       /* charts: the other series */
+  --c3: light-dark(#2751B8, #7D9BEB);       /* charts: what waits */
+  --shadow: 0 1px 2px light-dark(rgb(31 31 28 / 0.06), transparent), 0 16px 32px -16px light-dark(rgb(31 31 28 / 0.35), rgb(0 0 0 / 0.6));
+  --scrim: light-dark(rgb(20 20 18 / 0.25), rgb(0 0 0 / 0.55));
 
   --font: "Inter Variable", system-ui, -apple-system, sans-serif;
   --r-sm: 8px;

@@ -26,20 +26,6 @@ h2.sec { display: flex; align-items: baseline; gap: 8px; margin: 40px 0 12px; fo
 .who { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; }
 .who > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ── Settings ── */
-.sec2 + .sec2 { margin-top: 28px; }
-.sec2 h2 { margin: 0 0 8px; font: 600 14px/20px var(--font); }
-.sec2 > p { margin: 0 0 12px; font-size: 13px; color: var(--soft); }
-.sec2 > .card { padding: 0; }
-.r2 { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 14px 16px; }
-.r2 + .r2 { border-top: 1px solid var(--hair); }
-.r2 .x { flex: 1; min-width: 0; }
-.r2 .x b { display: block; font-weight: 500; }
-.r2 .x small { display: block; font-size: 13px; color: var(--soft); }
-.fprev { gap: 8px 16px; }
-.fprev .vr { width: 1px; height: 24px; background: var(--hair); }
-.credit { display: block; margin-top: 8px; font-size: 12px; line-height: 16px; color: var(--soft); }
-.more { margin: 32px 0 0; font-size: 13px; }
 
 @media (max-width: 600px) {
   .wr { grid-template-columns: 40px minmax(0, 1fr); }

@@ -36,7 +36,7 @@ export function Login() {
           onChange={(e) => setToken(e.target.value)}
           required
         />
-        {error && <p role="alert" style={{ color: "var(--alarm)", margin: 0 }}>{error}</p>}
+        {error && <p role="alert" style={{ color: "var(--red)", margin: 0 }}>{error}</p>}
         <button className="button" type="submit" disabled={busy || !token.trim()}>
           Log in
         </button>

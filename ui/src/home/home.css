@@ -1,7 +1,6 @@
 /* Home: a facts headline, Since you left (full width), then Needs you beside the Due rail (300 px).
    On a phone, Needs you comes first and the timeline is a list. No block changes height on a click. */
 .home { display: flex; flex-direction: column; gap: 24px; }
-.hh .dt { margin: 0 0 2px; font-size: 13px; line-height: 18px; color: var(--soft); }
 .hh h1 { margin: 0; font: 600 24px/30px var(--font); letter-spacing: -0.015em; font-variant-numeric: tabular-nums; }
 .hgrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px 32px; align-items: start; }
 /* side by side: Needs you's heading has row 1 over the left column alone, so its card and the Due card

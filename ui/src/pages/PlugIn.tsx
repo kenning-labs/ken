@@ -74,8 +74,8 @@ export function TokenRow({ token, show, onShow }: { token: string | null; show: 
   return (
     <div className="tok">
       <code aria-label="The new token">{token && show ? token : MASK}</code>
-      <button type="button" className="btn sm" aria-pressed={show} disabled={!token} onClick={() => onShow(!show)}>{show ? "Hide" : "Show"}</button>
-      <button type="button" className="btn sm" disabled={!token} onClick={() => token && copy(token, "token")}>Copy</button>
+      <button type="button" className="btn" aria-pressed={show} disabled={!token} onClick={() => onShow(!show)}>{show ? "Hide" : "Show"}</button>
+      <button type="button" className="btn" disabled={!token} onClick={() => token && copy(token, "token")}>Copy</button>
     </div>
   );
 }
@@ -88,7 +88,7 @@ export function Setup({ plat, name, token, show }: { plat: Plat; name: string; t
     <div className="card snip">
       <div className="top">
         <b>{how}</b>
-        <button type="button" className="btn sm" disabled={!token} onClick={() => token && copy(snippet(plat, url, token, name)[1], "setup")}>Copy</button>
+        <button type="button" className="btn" disabled={!token} onClick={() => token && copy(snippet(plat, url, token, name)[1], "setup")}>Copy</button>
       </div>
       <pre>{text.split(MARK).flatMap((x, i) => (i ? [<span key={i} className="tk">{token && show ? token : MASK}</span>, x] : [x]))}</pre>
     </div>
@@ -187,7 +187,7 @@ export function PlugIn() {
         <Stack on={made ? 1 : 0} parts={[
           <>
             <div className="tok">
-              <button type="button" className="btn sm pri" disabled={!ok || busy} onClick={make}>Make the token</button>
+              <button type="button" className="btn pri" disabled={!ok || busy} onClick={make}>Make the token</button>
             </div>
             <small className={error ? "late" : undefined} role={error ? "alert" : undefined}>
               {error || (ok ? `For ${name}, with the rights above.` : "Give it a name first.")}
@@ -224,7 +224,7 @@ export function PlugIn() {
       </Step>
 
       <Peek open={peek} onOpenChange={setPeek} kicker="Rights" title={`What ${n} may do`}
-        footer={<button type="button" className="btn sm" onClick={() => setPeek(false)}>Done</button>}>
+        footer={<button type="button" className="btn" onClick={() => setPeek(false)}>Done</button>}>
         <p className="note">Read lets it see a kind. Propose lets it suggest a change; you answer each one on a card.</p>
         <RightsGrid name={n} rights={rights} onToggle={(verb, kind) => {
           const next = toggle(rights, verb, kind);

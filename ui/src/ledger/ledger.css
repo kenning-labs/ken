@@ -1,23 +1,12 @@
 /* Ledger: the kinds and the entry page, from the v10 mockup. Display only: lists sit on the page; a card
    holds one thing you open. A click never changes the page height: a closer look or a form opens in the peek. */
-.page:has(> .ledger) { max-width: 1120px; }
-.ledger { --seg-on: light-dark(#FFFFFF, #3B3C3F); --ok-ink: light-dark(#42603A, #A8C69A); }
+.page > .ledger { max-width: 1120px; }
+.ledger { --ok-ink: light-dark(#42603A, #A8C69A); }
 .ph { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; margin: 0 0 24px; }
 .ph h1 { margin: 0; }
 .ledger .n { font-weight: 400; color: var(--soft); font-variant-numeric: tabular-nums; }
 
 /* the switcher and the filters */
-.seg {
-  display: inline-flex; gap: 2px; max-width: 100%; padding: 3px; overflow-x: auto; scrollbar-width: none;
-  border-radius: var(--r-pill); background: var(--row);
-}
-.seg > * {
-  flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 0;
-  border-radius: var(--r-pill); background: none; color: var(--soft); font: 500 13px/18px var(--font);
-  text-decoration: none; white-space: nowrap; cursor: pointer;
-}
-.seg > *:hover { color: var(--ink); }
-.seg > [aria-current="page"] { background: var(--seg-on); color: var(--ink); box-shadow: 0 1px 2px rgb(20 20 18 / 0.1); }
 .seg .si { width: 14px; height: 14px; }
 .sel {
   height: 40px; max-width: 100%; padding: 0 32px 0 12px; border: 1px solid var(--hair); border-radius: var(--r-pill);

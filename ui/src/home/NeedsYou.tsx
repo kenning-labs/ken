@@ -26,6 +26,8 @@ interface Props {
   slot: RefObject<HTMLDivElement | null>;
   onAnswer: (card: Card, yes: boolean) => void;
   onSkip: (id: string) => void;
+  held: string | null; // the last answer, not sent yet: its words
+  onUndo: () => void;
 }
 
 const SETTLE = 400; // ms after a new card takes the front: a second click or key meant for the old one is dropped
@@ -83,6 +85,11 @@ export function NeedsYou({ slot, ...p }: Props) {
     setPeek(null);
     p.onAnswer(card, yes);
   };
+  // Undo: the card comes back to the front, and the focus goes to it
+  const undo = () => {
+    focusNext.current = true;
+    p.onUndo();
+  };
   const ctx = peek && peek !== "done" ? peek.card : null;
   const open = ctx && p.queue.some((c) => c.card_id === ctx.card_id);
 
@@ -100,19 +107,24 @@ export function NeedsYou({ slot, ...p }: Props) {
           <div className="stk">
             {p.cards.map((c) => (
               <CardView key={c.card_id} card={c} active={c.card_id === front?.card_id} busy={p.busy} now={p.now}
-                canSkip={p.queue.length > 1} onAnswer={answer} onSkip={p.onSkip} onContext={() => setPeek({ card: c })} />
+                canSkip={p.queue.length > 1} onAnswer={answer} onSkip={p.onSkip} onUndo={undo} onContext={() => setPeek({ card: c })} />
             ))}
             {!front && <AllClear answered={p.answered} over />}
           </div>
         )}
       </div>
-      <div className="ft">
-        {p.answered.length > 0 && (
+      <div className="ft" role="status">
+        {p.held ? (
+          <span className="last">
+            Noted: <b>{p.held}</b>
+            <button type="button" className="lnk" aria-keyshortcuts="Z" onClick={undo}>Undo</button>
+          </span>
+        ) : p.answered.length > 0 && (
           <button type="button" className="lnk dn" aria-haspopup="dialog" onClick={() => setPeek("done")}>
             <Icon name="check" />You answered · {p.answered.length}
           </button>
         )}
-        <span className="keys" aria-hidden="true">Y yes · N no · S skip · D discuss</span>
+        <span className="keys" aria-hidden="true">Y yes · N no · S skip · Z undo · D discuss</span>
         {p.queue.length > 1 && front && (
           <button type="button" className="lnk" aria-keyshortcuts="S" onClick={() => p.onSkip(front.card_id)}>
             Skip<Icon name="go" />
@@ -178,6 +190,7 @@ function CardView(p: {
   canSkip: boolean;
   onAnswer: (c: Card, yes: boolean, e: MouseEvent | KeyboardEvent) => void;
   onSkip: (id: string) => void;
+  onUndo: () => void;
   onContext: () => void;
 }) {
   const { card } = p;
@@ -187,12 +200,13 @@ function CardView(p: {
   const ev = readable(card);
   const via = ev.find((e) => !isUrl(e.ref))?.source || (card.who === "owner" ? "your own write" : "");   // a link has its chip
   const effect = card.show.effect ?? card.show.done;
-  // keys on the card that has focus: Y yes, N no, S skip, D discuss in Ask. A held key is one press.
+  // keys on the card that has focus: Y yes, N no, S skip, Z undo, D discuss in Ask. A held key is one press.
   const keys = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName)) return;
     const k = e.key.toLowerCase();
     if (k === "y" || k === "n") p.onAnswer(card, k === "y", e);
     else if (k === "s" && p.canSkip && !e.repeat) p.onSkip(id);
+    else if (k === "z" && !e.repeat) p.onUndo();
     else if (k === "d") void navigate(`/ask?card=${id}`);
     else return;
     e.preventDefault();

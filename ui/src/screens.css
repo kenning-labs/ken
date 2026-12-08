@@ -19,9 +19,6 @@
 .back .si { width: 14px; height: 14px; transform: scaleX(-1); }
 h2.sec { display: flex; align-items: baseline; gap: 8px; margin: 40px 0 12px; font: 600 14px/20px var(--font); }
 .n { font-weight: 400; color: var(--soft); font-variant-numeric: tabular-nums; }
-.empty { max-width: 620px; }
-.empty p { margin: 0; color: var(--soft); }
-.empty b { color: var(--ink); font-weight: 600; }
 
 
 /* ── Plug in ── */

@@ -11,7 +11,7 @@
 .atop { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .atop .intro { flex: 1; margin: 0; font-size: var(--t14); line-height: calc(20px * var(--k)); color: var(--soft); }
 .atop .achats { margin: 0 -6px 0 auto; }
-.chs { width: 320px; padding: 6px; gap: 0; max-height: min(70vh, 480px); overflow-y: auto; }
+.pop.chs { width: 320px; padding: 6px; gap: 0; max-height: min(70vh, 480px); overflow-y: auto; }   /* over Home's popover */
 .chl { list-style: none; margin: 0; padding: 0; }
 .chl a {
   display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; border-radius: var(--r-sm);
@@ -250,7 +250,7 @@ button.pk:hover { text-decoration-color: currentColor; }
 .cthw { position: sticky; top: 0; z-index: 6; padding: 2px 0 10px; background: var(--ground); }
 .cth.card { max-width: none; padding: 10px 14px; border-radius: var(--r-lg); }   /* Home's card sits in a slot; this one spans the column */
 .cth .ph1 {
-  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 0; border: 0; background: none;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; width: 100%; min-width: 0; padding: 0; border: 0; background: none;
   color: inherit; font: inherit; text-align: left;
 }
 button.ph1 { cursor: pointer; }
@@ -279,7 +279,8 @@ button.ph1 { cursor: pointer; }
 .cthw.small { height: 54px; }
 .cthw.small .cth { position: absolute; left: 0; right: 0; top: 2px; }
 .cthw.small .cth:has(> button.ph1:only-child) { flex-direction: row; align-items: center; min-height: 42px; padding-block: 6px; }
-.cthw.small .ph1 .q { font-size: var(--t14); line-height: calc(20px * var(--k)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cthw.small:not(.open) .ph1 { flex-wrap: nowrap; }
+.cthw.small:not(.open) .ph1 .q { font-size: var(--t14); line-height: calc(20px * var(--k)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cthw.small .ph1 .cdone { min-height: 0; }
 .cthw.small .ph1 .cdone > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cthw.small.open .cth { box-shadow: inset 0 0 0 1px var(--hair), var(--shadow); }

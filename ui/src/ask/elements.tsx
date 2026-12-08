@@ -376,8 +376,8 @@ function Progress({ d }: { d: ProgressData }) {
 function Choice({ d, picked, busy, onPick }: { d: ChoiceData; picked?: string; busy: boolean; onPick: (name: string) => void }) {
   const { now } = useContext(PeekCtx);
   return (
-    // it waits for you until you pick: the one surface of an answer; after the pick, plain rows on the ground
-    <div className={picked ? "pick" : "pick card"} role="group" aria-label="Which one?">
+    // while you can pick, it waits for you: the one surface of an answer. Then plain rows on the ground
+    <div className={picked || busy ? "pick" : "pick card"} role="group" aria-label="Which one?">
       {d.options.map((o) => (
         <button key={o.name} type="button" className="opt" aria-pressed={picked === o.name}
           disabled={busy || (!!picked && picked !== o.name)} onClick={() => !picked && onPick(o.name)}>

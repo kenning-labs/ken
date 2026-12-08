@@ -4,9 +4,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { api, tokens } from "../api";
-import { Face, Icon, toast } from "../parts";
+import { Face, toast } from "../parts";
 import { DAY, isoLocal, parseLocal, shortDate, startOfDay } from "../time";
-import { type Field, type Kind, type Ruling, type Task, type World, entryPath, keyOf, kindOfNoun, ledger, person, readersOf } from "./data";
+import { type Field, type Kind, type Ruling, type Task, type World, entryPath, keyOf, kindOfNoun, ledger, readersOf } from "./data";
 
 export const useWorld = () => useQuery({ queryKey: ["world"], queryFn: ledger.world });
 export const useTasks = () => useQuery({ queryKey: ["tasks", "all"], queryFn: ledger.tasks });
@@ -46,26 +46,21 @@ export function useDone() {
 
 /** A kind with nothing in it: what fills it, in plain words. */
 export function Empty({ k, children }: { k: Kind; children: string }) {
-  return (
-    <div className="lemp" role="status">
-      <span className="ktile sm"><Icon name={k.icon} /></span>
-      <p><b>No {k.label.toLowerCase()} yet.</b> {children}</p>
-    </div>
-  );
+  return <p className="lemp" role="status"><b>No {k.label.toLowerCase()} yet.</b> {children}</p>;
 }
 
-/** Links to what a decision or a rule affects; none: it holds for every agent. */
-export function AffectChips({ r }: { r: Ruling }) {
-  if (!r.affects.length) return <span className="chips"><span className="chip"><Icon name="agents" /><span>Every agent</span></span></span>;
+/** What a decision or a rule affects, as links in a line; none: it holds for every agent. */
+export function Affects({ r }: { r: Ruling }) {
+  if (!r.affects.length) return <span className="dim">Every agent</span>;
   return (
-    <span className="chips">
-      {r.affects.map((a) => {
+    <span className="aff">
+      {r.affects.map((a, i) => {
         const k = kindOfNoun(a.kind);
-        return k ? (
-          <Link key={`${a.kind}:${a.name}`} className={`chip${k.seg === "people" ? " p" : ""}`} to={entryPath(k, a.name)}>
-            {k.seg === "people" ? <Face actor={person(a.name)} size={20} /> : <Icon name={k.icon} />}<span>{a.name}</span>
-          </Link>
-        ) : <span key={`${a.kind}:${a.name}`} className="chip"><span>{a.name}</span></span>;
+        return (
+          <span key={`${a.kind}:${a.name}`}>
+            {i > 0 && ", "}{k ? <Link to={entryPath(k, a.name)}>{a.name}</Link> : a.name}
+          </span>
+        );
       })}
     </span>
   );
@@ -88,7 +83,7 @@ export function Readers({ id, name, ns, compact }: { id?: string; name: string; 
       aria-label={`Read by ${rs.map((r) => `${said(r)}: ${r.n} ${r.n === 1 ? "read" : "reads"}`).join("; ")} since ${since}`}>
       {rs.map((r) => (
         <span key={r.who} className={`rdr${r.n ? "" : " off"}`} title={`${said(r)}: ${r.n} ${r.n === 1 ? "read" : "reads"} since ${since}`}>
-          <Face actor={{ key: `agent:${r.who}`, kind: "agent", name: r.who }} size={20} /><b>{r.n}</b>
+          <Face actor={{ key: `agent:${r.who}`, kind: "agent", name: r.who }} size={compact ? 16 : 20} /><b>{r.n}</b>
           {!compact && <span className="nm">{said(r)}</span>}
         </span>
       ))}
@@ -105,7 +100,5 @@ export function FieldValue({ f, v, world }: { f: Field; v?: string; world?: Worl
   const dot = v.indexOf(".");
   const k = kindOfNoun(v.slice(0, dot), world);
   const name = v.slice(dot + 1).replaceAll("_", " ");
-  return k ? (
-    <span className="chips"><Link className="chip" to={entryPath(k, name)}><Icon name={k.icon} /><span>{name}</span></Link></span>
-  ) : <>{name}</>;
+  return k ? <Link to={entryPath(k, name)}>{name}</Link> : <>{name}</>;
 }

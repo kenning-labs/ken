@@ -4,7 +4,7 @@
 // then rests. Every slide sits in one grid cell, so the overlay keeps its size from slide to slide.
 import * as Dialog from "@radix-ui/react-dialog";
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { hosted } from "./api";
+import { signInUrl } from "./api";
 import type { Mood } from "./faces";
 import { Face, Icon, type IconName, KenCharacter, copy } from "./parts";
 import { VISIT } from "./time";
@@ -177,7 +177,7 @@ export function NextSteps({ open, onOpenChange }: { open: boolean; onOpenChange:
     if (box.current && (!box.current.contains(now) || now?.closest(".nss.off"))) box.current.focus();
   }, [at]);
 
-  const own = hosted("ken-mcp-url");   // a host (Ken Cloud) gives its shared OAuth address
+  const own = signInUrl();   // a host (Ken Cloud): the shared address where an app signs in, not the account's token address
   const text = prompt(own ?? `${location.origin}/mcp`, own !== undefined);
   const steps: { title: string; line?: string; art: ReactNode }[] = [
     {

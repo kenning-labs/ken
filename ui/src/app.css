@@ -225,7 +225,7 @@ a.chip:hover { text-decoration: underline; }
 /* a tag: the kind of a thing, in the brand's pixel face, on the brand's tile */
 .tag {
   display: inline-block; padding: 3px 8px 2px; border-radius: 6px; background: var(--pill); color: var(--waitink);
-  font: 400 13px/1.5 "Silkscreen", ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase;
+  font: 400 var(--t12)/calc(16px * var(--k)) "Silkscreen", ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase;
 }
 
 /* one cell that holds several states: as tall as the tallest, only one shows */
@@ -534,7 +534,7 @@ a.chip:hover { text-decoration: underline; }
   .field { min-height: 32px; }
   .seg > * { min-height: 28px; padding: 0 10px; }
   .sw { --t: 28px; width: 32px; height: 32px; }
-  .tag { padding: 1px 6px; border-radius: 5px; font-size: 12px; line-height: 16px; letter-spacing: 0.09em; }
+  .tag { padding: 1px 6px; border-radius: 5px; letter-spacing: 0.09em; }
 }
 @media (pointer: coarse) {
   a.chip, button.chip { min-height: 44px; }

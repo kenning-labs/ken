@@ -4,11 +4,11 @@
 // page reloads. One template for every card: its tag, the question, the thing (now, then proposed), who asks and
 // why, the answers (the first is filled), and what each answer does. A closer look (Why?) opens in the peek.
 import { useQuery } from "@tanstack/react-query";
-import { type KeyboardEvent, type MouseEvent, type RefObject, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { type Card, api } from "../api";
 import { useHints } from "../ask/hints";
-import { Face, Icon, type IconName, KenCharacter, Peek, State } from "../parts";
+import { Face, Icon, KenCharacter, Peek, State } from "../parts";
 import { dayKey, hm, parseLocal, shortDate } from "../time";
 import { type Field, fieldLabel } from "../ledger/data";
 import { FieldValue, Readers, useAgents, useWorld } from "../ledger/shared";
@@ -48,11 +48,6 @@ const when = (at: string, now: number) => {
 /** The value in the ledger now that a yes would change: a record write or an identity question.
  *  null: the card adds a new record (a retire or a links card says it in its question). */
 export const held = (card: Card) => (/^(identity:|[^:]*$)/.test(card.kind) ? card.current ?? card.existing ?? null : null);
-
-export function typeIcon(card: Card): IconName {
-  if (held(card) != null) return "pen";
-  return iconOf(card.kind);
-}
 
 const said = (a: Answer) => a.card.show.done[a.yes ? 0 : 1];
 
@@ -162,20 +157,22 @@ function AnsweredList({ answered }: { answered: Answer[] }) {
   );
 }
 
-function Answers(p: {
+/** A card's two answers: the first (yes) filled with ink. `keys`: the card answers Y and N (Home). */
+export function Answers(p: {
   card: Card;
   busy: boolean;
   onAnswer: (c: Card, yes: boolean, e: MouseEvent) => void;
   describe?: string;
+  keys?: boolean;
 }) {
   return (
     <>
       <button type="button" className="btn pri" disabled={p.busy} aria-describedby={p.describe}
-        aria-keyshortcuts={p.describe && "Y"} onClick={(e) => p.onAnswer(p.card, true, e)}>
+        aria-keyshortcuts={p.keys ? "Y" : undefined} onClick={(e) => p.onAnswer(p.card, true, e)}>
         {p.card.show.yes}
       </button>
       <button type="button" className="btn" disabled={p.busy} aria-describedby={p.describe}
-        aria-keyshortcuts={p.describe && "N"} onClick={(e) => p.onAnswer(p.card, false, e)}>
+        aria-keyshortcuts={p.keys ? "N" : undefined} onClick={(e) => p.onAnswer(p.card, false, e)}>
         {p.card.show.no}
       </button>
     </>
@@ -196,9 +193,6 @@ function CardView(p: {
   const { card } = p;
   const id = card.card_id;
   const navigate = useNavigate();
-  const asker = askerOf(card);
-  const ev = readable(card);
-  const via = ev.find((e) => !isUrl(e.ref))?.source || (card.who === "owner" ? "your own write" : "");   // a link has its chip
   const effect = card.show.effect ?? card.show.done;
   // keys on the card that has focus: Y yes, N no, S skip, Z undo, D discuss in Ask. A held key is one press.
   const keys = (e: KeyboardEvent) => {
@@ -217,15 +211,11 @@ function CardView(p: {
       <span className="tag">{card.title}</span>
       <p className="q" id={`q-${id}`}>{card.show.question}</p>
       <NowProposed card={card} />
-      <p className="by">
-        <Face actor={asker} size={20} />
-        <span>
-          <b>{asker.name}</b>{(card.note || via) && ` · ${card.note || via}`}{" "}
-          <button type="button" className="lnk in" aria-haspopup="dialog" onClick={p.onContext}>Why?</button>
-        </span>
-      </p>
+      <AskedBy card={card}>
+        <button type="button" className="lnk in" aria-haspopup="dialog" onClick={p.onContext}>Why?</button>
+      </AskedBy>
       <div className="a">
-        <Answers card={card} busy={p.busy} onAnswer={p.onAnswer} describe={`q-${id} eff-${id}`} />
+        <Answers card={card} busy={p.busy} onAnswer={p.onAnswer} describe={`q-${id} eff-${id}`} keys />
         <Link className="lnk" to={`/ask?card=${id}`} aria-keyshortcuts="D">Discuss in Ask</Link>
       </div>
       <p className="hint" id={`eff-${id}`}>If yes: {effect[0]}. · If no: {effect[1]}.</p>
@@ -233,10 +223,22 @@ function CardView(p: {
   );
 }
 
+/** Who asks, and why: the asker's face and name, then the card's note or where it came from. */
+export function AskedBy({ card, children }: { card: Card; children?: ReactNode }) {
+  const asker = askerOf(card);
+  const via = readable(card).find((e) => !isUrl(e.ref))?.source || (card.who === "owner" ? "your own write" : "");   // a link has its chip
+  return (
+    <p className="by">
+      <Face actor={asker} size={20} />
+      <span><b>{asker.name}</b>{(card.note || via) && ` · ${card.note || via}`}{children && <>{" "}{children}</>}</span>
+    </p>
+  );
+}
+
 /** The thing a card asks about: what the ledger holds now, an arrow, then what is proposed (its label in blue: it
  *  waits for you). A new record shows the proposal alone; a new person, its face, name and note. No box of its
  *  own: the card is the one surface. */
-function NowProposed({ card }: { card: Card }) {
+export function NowProposed({ card }: { card: Card }) {
   const now = held(card);
   const person = card.kind.startsWith("people.") && card.subject;
   const proposed = person ? (

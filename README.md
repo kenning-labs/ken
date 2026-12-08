@@ -70,7 +70,7 @@ that my AI agents share over MCP. Work in my terminal. Never print or repeat a k
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-home-dark.webp">
-    <img src=".github/assets/ui-home-light.webp" alt="Ken's Home page for an invented design studio. A timeline shows what each agent did since 07:15: the coder proposed that the booking beta shipped, the n8n inbox flow proposed a new launch date, the scout found a new person, the writer proposed a commitment. Below, a card asks: Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed: launch moved to 19 January. Buttons: Yes, update and No, keep it. On the right, what is due this week." width="100%">
+    <img src=".github/assets/ui-home-light.webp" alt="Ken's Home page for an invented design studio. Since you left: one row for each agent and for you, with what each one did today. The coder logged the booking beta build on TestFlight and says the beta shipped, the n8n inbox flow proposes a new launch date, the scout found a new person, the writer proposes a commitment. Agents read Ken 7 times. Below, a card asks: Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed: launch moved to 19 January. Buttons: Yes, update and No, keep it. On the right, what is due this week." width="100%">
   </picture>
 </p>
 <p align="center"><sub><b>Home.</b> What your agents changed and read since you left, what waits for you, and what is due. The data is an invented studio.</sub></p>
@@ -92,7 +92,7 @@ with everything your business knows. Done with one? Unplug it. The ledger stays,
 <td width="50%" valign="top">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-card-dark.webp">
-  <img src=".github/assets/ui-card-light.webp" alt="A card: Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed by the inbox agent (n8n): launch moved to 19 January. Buttons: Yes, update; No, keep it; Discuss in Ask." width="100%">
+  <img src=".github/assets/ui-card-light.webp" alt="A card: Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed by the inbox agent (n8n): launch moved to 19 January, because Priya asked for one more review round. Buttons: Yes, update; No, keep it; Discuss in Ask." width="100%">
 </picture><br>
 <b>Agents propose, you decide.</b> A write from an agent waits as a card, next to what the ledger
 holds now. The agent gets <code>pending</code> back and keeps working. Your yes or no is the
@@ -101,7 +101,7 @@ change.
 <td width="50%" valign="top">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-agents-dark.webp">
-  <img src=".github/assets/ui-agents-light.webp" alt="Three agent cards with their rights: coder on Claude Code reads all and proposes all; scout on Grok is write-only, no reads; crm on any MCP or HTTP client proposes people only, no reads." width="100%">
+  <img src=".github/assets/ui-agents-light.webp" alt="Three agents with their rights and trust: coder on Claude Code reads all and proposes all; writer on Paperclip reads projects and people and proposes all; inbox on n8n is write-only, no reads. Each one asks first, and one change from each waits for you." width="100%">
 </picture><br>
 <b>One token per agent, with its own rights.</b> Read only, read and propose, write-only, or one
 kind of record. A bot that reads the web can hold a token that cannot read your ledger.
@@ -111,7 +111,7 @@ kind of record. A bot that reads the web can hold a token that cannot read your 
 <td width="50%" valign="top">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-ledger-dark.webp">
-  <img src=".github/assets/ui-ledger-light.webp" alt="Two lanes of commitments. Today: review Mira's booking screens, send Harbor Clinic the revised estimate at 15:00, renew the Figma team plan (done). This week: get the holiday menu photos from Jonas (you, Mon 7 Dec), ship the booking beta to TestFlight (owner: the coder agent, Wed 9 Dec)." width="100%">
+  <img src=".github/assets/ui-ledger-light.webp" alt="Three lanes of commitments. Overdue: send Priya the data processing agreement (Tue 8 Dec). Today: review Mira's booking screens, send Harbor Clinic the revised estimate at 15:00, renew the Figma team plan (done). This week: ship the booking beta to TestFlight (owner: the coder agent, Fri 11 Dec), get the holiday menu photos from Jonas (Mon 14 Dec)." width="100%">
 </picture><br>
 <b>The ledger.</b> Commitments (who promised what, by when, a person or an agent), projects,
 people, decisions and rules, linked. Every change keeps who made it, the card it went through and
@@ -120,7 +120,7 @@ its evidence.
 <td width="50%" valign="top">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-ask-dark.webp">
-  <img src=".github/assets/ui-ask-light.webp" alt="Ask: the question 'What is still open on the Harbor Clinic app, and who owns each part?' Ken answers: four things are open, three are yours and the coder agent owns the TestFlight beta. The agreement for Priya is late, and the revised estimate is due today at 3pm. Two cards wait for you: Claude Code says the beta is done, and an inbox flow wants to move the launch to 19 January." width="100%">
+  <img src=".github/assets/ui-ask-light.webp" alt="Ask: the question 'What is still open on the Harbor Clinic app, and who owns each part?' Ken answers: four tasks are open, three are yours and the coder agent owns the TestFlight beta. The agreement for Priya is overdue, and the revised estimate is due today, with a slot at 15:00. Two changes wait for your yes: the coder says the beta is done, and an inbox card moves the launch to 19 January." width="100%">
 </picture><br>
 <b>Ask.</b> Your own chat with the ledger. Ken answers from what it holds, and tells you what
 still waits for your yes.

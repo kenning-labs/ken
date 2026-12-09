@@ -1,7 +1,8 @@
 // Shared parts for every screen: icons, faces, the peek panel, toasts and the states of a block.
 import * as Dialog from "@radix-ui/react-dialog";
 import { Component, type CSSProperties, type PointerEvent, type ReactNode, createContext, useContext, useEffect, useRef, useSyncExternalStore } from "react";
-import { type Mood, faceUri, hash, useFacesReady } from "./faces";
+import { type Mood, faceUri, useFacesReady } from "./faces";
+import { DOME, SMILE } from "./kenart";
 
 // ── icons: the Rune Icons pixel set (https://runeicons.com, Apache-2.0, see NOTICE), drawn on 40×40 ──
 const PATHS = {
@@ -46,26 +47,31 @@ export function Icon({ name }: { name: IconName }) {
   );
 }
 
-// the Ken mark: a 7×7 dot grid, each row's radii (0 = no dot)
-const MARK = [
-  [0, 0, 1.35, 1.26, 1.08, 0, 0], [0, 1.43, 1.42, 1.32, 1.15, 0.91, 0], [1.37, 1.43, 1.38, 1.27, 1.11, 0.89, 0.6],
-  [1.3, 1.34, 1.29, 1.17, 1.02, 0.8, 0.6], [1.13, 1.19, 1.14, 1.03, 0.87, 0.65, 0.6],
-  [0, 0.96, 0.93, 0.83, 0.66, 0.6, 0], [0, 0, 0.61, 0.6, 0.6, 0, 0],
-];
+// the Ken mark: the app icon's crop of Ken at small size (no pupils, thick rims). The dome is --sky, the face --kenface.
 export function KenMark() {
   return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <g fill="currentColor">
-        {MARK.flatMap((row, y) =>
-          row.map((r, x) => (r ? <circle key={`${x}-${y}`} cx={1.43 + x * 2.857} cy={1.43 + y * 2.857} r={r} /> : null)),
-        )}
+    <svg className="km" viewBox="0 0 100 100" aria-hidden="true">
+      <g transform="translate(50 100) scale(1.04) translate(-50 -100)">
+        <g transform="translate(-6 2) rotate(-6 50 70)">
+          <path d={DOME} fill="currentColor" />
+          <g transform="translate(29 33)">
+            <g transform="translate(10 -4) rotate(-2 21 21) translate(21 21) scale(1.3) translate(-21 -21)">
+              <g transform="translate(0 2)" className="kms">
+                <circle cx="10" cy="11" r="7.4" strokeWidth="4.4" />
+                <ellipse cx="30.8" cy="10.6" rx="6.4" ry="7.4" strokeWidth="4.4" />
+                <path d="M18.6 10Q21.5 6.7 24.5 9.6" strokeWidth="3.4" />
+              </g>
+              <g transform="translate(2.95 23.3) scale(1.1)"><path className="kmf" d={SMILE} /></g>
+            </g>
+          </g>
+        </g>
       </g>
     </svg>
   );
 }
 
-// ── faces. Agents and people never look alike: an agent is a Thumbs face in its seal, a person a Notionists
-// face on a round sand disc, Ken itself its mark. ──
+// ── faces. Agents and people never look alike: an agent is a Thumbs face in its own colour, a person a Notionists
+// face on a round sand disc, Ken the one blue face. ──
 export type Actor = { key: string; kind: "agent" | "person" | "you" | "ken" | "unknown"; name: string };
 
 /** The platform an agent runs on, as its badge glyph. */
@@ -75,40 +81,28 @@ export function platformIcon(platform: string | null | undefined): IconName | nu
     : p.includes("grok") ? "search" : p.includes("n8n") ? "nodes" : "plug";
 }
 
-// v10 sealSvg: each agent's seal (shape and tilt from its name), on a 40×40 grid. The face inside stays upright.
-const poly = (n: number, r: number, rot: number, r2 = r) => Array.from({ length: n }, (_, i) => {
-  const a = (i / n) * Math.PI * 2 + rot, rr = i % 2 ? r2 : r;
-  return `${(20 + rr * Math.cos(a)).toFixed(2)},${(20 + rr * Math.sin(a)).toFixed(2)}`;
-}).join(" ");
-const SEALS: [ReactNode, number][] = [
-  [<rect x="3.5" y="3.5" width="33" height="33" rx="4" />, -6],
-  [<circle cx="20" cy="20" r="17.5" />, 8],
-  [<polygon points={poly(6, 18.6, Math.PI / 6)} />, 0],
-  [<polygon points={poly(32, 18.6, 0, 16.4)} />, -10],
-];
-
 /** Each agent's platform, by name, from the tokens list (the Shell's one query). A name with no token is not in it. */
 export const Platforms = createContext<ReadonlyMap<string, string | null>>(new Map());
 
 /** `platform`: the badge; leave it out to take the agent's platform from `Platforms`, null for no badge.
  *  `mood`: an agent's other look, drawn over its face in an image of class "md" that a picture fades in and out. */
-export function Face({ actor, size = 24, platform, off = false, mood }: { actor: Actor; size?: number; platform?: string | null; off?: boolean; mood?: Mood }) {
+export function Face({ actor, size = 24, platform, off = false, mood, slot }: { actor: Actor; size?: number; platform?: string | null; off?: boolean; mood?: Mood; slot?: number }) {
   useFacesReady();
   const known = useContext(Platforms);
   const letter = actor.name.charAt(0).toUpperCase() || "?";
   if (actor.kind === "agent") {
-    const uri = faceUri("agent", actor.name);
-    const alt = mood && uri ? faceUri("agent", actor.name, mood) : null;
-    const [shape, tilt] = SEALS[hash(actor.name) % SEALS.length]!;
+    // ponytail: colour = place in the order agents connected (the token list), so the first 5 never repeat. A revoked
+    // name made live again moves to the end and the agents after it change colour; store a colour per agent if that matters.
+    const order = [...known.keys()].indexOf(actor.name);
+    const at = slot ?? (order >= 0 ? order : undefined);
+    const uri = faceUri("agent", actor.name, undefined, at);
+    const alt = mood && uri ? faceUri("agent", actor.name, mood, at) : null;
     const badge = platformIcon(platform === undefined ? known.get(actor.name) : platform);
     return (
       <span className={`fc ag${off ? " zz" : ""}`} style={{ "--s": `${size}px` } as CSSProperties} aria-hidden="true">
         <span className="fi">
-          <svg viewBox="0 0 40 40">
-            <g className="seal-s" transform={`rotate(${tilt} 20 20)`}>{shape}</g>
-            {uri ? <image href={uri} x="7.5" y="8" width="25" height="25" /> : <text className="seal-t" x="20" y="24.5">{letter}</text>}
-            {alt && <image className="md" href={alt} x="7.5" y="8" width="25" height="25" />}
-          </svg>
+          {uri ? <img src={uri} alt="" /> : letter}
+          {alt && <img className="md" src={alt} alt="" />}
         </span>
         {badge && <span className="rb"><Icon name={badge} /></span>}
       </span>

@@ -41,8 +41,8 @@ export function prompt(url: string, cloud: boolean): string {
   ].join("\n");
 }
 
-const agent = (name: string, platform: string | null, size: number, mood?: Mood) =>
-  <Face actor={{ key: name, kind: "agent", name }} size={size} platform={platform} mood={mood} />;
+const agent = (name: string, platform: string | null, size: number, mood?: Mood, slot?: number) =>
+  <Face actor={{ key: name, kind: "agent", name }} size={size} platform={platform} mood={mood} slot={slot} />;
 const row = (icon: IconName, text: ReactNode, cls = "") => <span className={`nsr${cls}`}><Icon name={icon} />{text}</span>;
 // Ken receives: its face beside the ledger, a list with hairlines (no box)
 const ken = (rows: ReactNode) => (
@@ -146,7 +146,7 @@ function Paste({ cloud, text }: { cloud: boolean; text: string }) {
         <li>
           <b><span className="nb">2</span>Paste as the first message</b>
           <span className="apps">
-            {apps.map((a, n) => <span key={a} style={{ "--n": n } as CSSProperties}>{agent(a, null, 40, "shut")}<small>{a}</small></span>)}
+            {apps.map((a, n) => <span key={a} style={{ "--n": n } as CSSProperties}>{agent(a, null, 40, "shut", n)}<small>{a}</small></span>)}
           </span>
         </li>
         <li>

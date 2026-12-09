@@ -17,7 +17,8 @@
   --wait: light-dark(#E4E9F6, #1A2340);     /* a thing that waits for you: its fill */
   --waitink: light-dark(#13285E, #DFE6FF);  /* … and its text */
   --sky: light-dark(#2751B8, #7D9BEB);      /* iron-gall blue: what waits for you, the focus ring */
-  --pill: light-dark(#E3E8F4, #1B2444);     /* the brand's tile: behind Ken's mark, inside an agent's seal */
+  --pill: light-dark(#E3E8F4, #1B2444);     /* the brand's tile: behind Ken */
+  --kenface: light-dark(#FFFFFF, #14161A);  /* Ken's glasses and smile on its blue dome */
   --red: light-dark(#B9472F, #FF5A4D);
   --ok: light-dark(#5E7F4E, #62D394);
   --sand: light-dark(#EADFC8, #D6C8AB);     /* a person's face */

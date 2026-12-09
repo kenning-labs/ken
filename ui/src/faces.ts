@@ -1,6 +1,7 @@
 // Faces: DiceBear Thumbs for agents, Notionists for people. Bundled from npm (CC0 designs, MIT code),
 // never fetched from a CDN. They load in their own chunk; until then a face shows its first letter.
 import { useSyncExternalStore } from "react";
+import { kenCharacter } from "./kenart";
 
 type Lib = {
   createAvatar: typeof import("@dicebear/core").createAvatar;
@@ -58,11 +59,11 @@ export function setFacesOn(next: boolean) {
  *  re-renders when they load and when the theme changes. */
 export const useFacesReady = () => useSyncExternalStore(subscribe, () => (lib && on ? (dark() ? "dark" : "light") : ""), () => "");
 
-// one blue ramp for agents, each its own lightness: [shape, eyes and mouth]. Dark mode lifts the ramp, so no
-// face sinks into the ground (v10 TONE).
+// agents: five muted colours, no red (red means overdue), Ken's blue never. [shape, eyes and mouth, tint].
+// Dark mode lifts the colours, so no face sinks into the ground.
 const TONES = {
-  light: [["13285e", "ffffff"], ["2751b8", "ffffff"], ["4f76d8", "ffffff"], ["7d9beb", "1f1f1c"], ["3a5fc4", "ffffff"]],
-  dark: [["c9d5f8", "18191a"], ["86a3ee", "18191a"], ["5f82dc", "ffffff"], ["4468c6", "ffffff"], ["a6baf1", "18191a"]],
+  light: [["5b8a5b", "ffffff", "d8e3d8"], ["3c8588", "ffffff", "d0e2e2"], ["d6a446", "2b2620", "f5e9d3"], ["86598a", "ffffff", "e2d7e3"], ["6b7280", "ffffff", "dbdde1"]],
+  dark: [["8fbf89", "14161a", "3b473b"], ["79bfc1", "14161a", "35474a"], ["e9c47c", "14161a", "524838"], ["c197c3", "14161a", "483d4a"], ["a6adb8", "14161a", "414248"]],
 };
 const INK = "#2B2620"; // a person's line art: one warm ink
 
@@ -72,11 +73,6 @@ export function hash(s: string): number {
   return Math.abs(h);
 }
 
-// Ken's own character (an empty state): upright, eyes closed, a small smile, in the accent tone
-const CALM: import("@dicebear/thumbs").Options = {
-  eyes: ["variant2W12"], mouth: ["variant3"], face: ["variant3"], shapeRotation: [0], shapeOffsetX: [0], shapeOffsetY: [0],
-  faceRotation: [0], faceOffsetX: [0], faceOffsetY: [0],
-};
 
 /** An agent's other look, for a picture that moves (Next steps): the same face with other eyes or mouth.
  *  read: eyes down; glad: eyes closed, a wide smile; shut: eyes closed (a blink). */
@@ -87,19 +83,20 @@ const MOODS: Record<Mood, { eyes: string; mouth?: NonNullable<Thumbs["mouth"]>[n
   read: { eyes: "variant7" }, glad: { eyes: "variant2", mouth: "variant2" }, shut: { eyes: "variant2" },
 };
 
-/** A face as a data URI, or null while the styles load. */
-export function faceUri(kind: "agent" | "person" | "ken", seed: string, mood?: Mood): string | null {
+/** A face as a data URI, or null while the styles load. `slot`: an agent's colour, its place in the order
+ *  agents connected; else one from its name. */
+export function faceUri(kind: "agent" | "person" | "ken", seed: string, mood?: Mood, slot?: number): string | null {
   if (!lib || !on) return null;
   const tone = dark() ? "dark" : "light";
-  const key = `${kind}:${seed}:${kind === "person" ? "" : tone}:${mood ?? ""}`;
+  const key = `${kind}:${seed}:${kind === "person" ? "" : tone}:${mood ?? ""}:${slot ?? ""}`;
   let uri = cache.get(key);
   if (uri === undefined) {
     let svg: string;
-    if (kind !== "person") {
-      const [shape, eyes] = TONES[tone][kind === "ken" ? 1 : hash(seed) % TONES[tone].length]!;
-      const opts: Thumbs & import("@dicebear/core").Options = {   // the face inside its seal (parts.tsx Face)
-        seed, shapeColor: [shape!], eyesColor: [eyes!], mouthColor: [eyes!], backgroundColor: ["transparent"], scale: 100,
-        ...(kind === "ken" ? CALM : {}),
+    if (kind === "ken") svg = kenCharacter(tone === "dark");
+    else if (kind !== "person") {
+      const [shape, eyes, tint] = TONES[tone][(slot ?? hash(seed)) % TONES[tone].length]!;
+      const opts: Thumbs & import("@dicebear/core").Options = {   // the dome on a tint of its colour, in a circle (parts.tsx Face)
+        seed, shapeColor: [shape!], eyesColor: [eyes!], mouthColor: [eyes!], backgroundColor: [tint!], scale: 100,
       };
       let made = lib.createAvatar(lib.thumbs, opts);
       if (mood) {   // the same picks (the seed draws them in the same order), other eyes of the same width

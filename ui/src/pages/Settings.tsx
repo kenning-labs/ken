@@ -36,7 +36,7 @@ export function Settings() {
     <div className="setx">
       <section aria-labelledby="h-faces">
         <h2 id="h-faces">Faces</h2>
-        <p className="slead">An agent is a Thumbs face in its own seal, with a badge for where it runs. A person is a hand-drawn face on a round sand disc. Ken itself is its mark.</p>
+        <p className="slead">An agent is a Thumbs face in its own colour, with a badge for where it runs. A person is a hand-drawn face on a round sand disc. Ken is the blue face with glasses.</p>
         <div className="fprev" aria-label="How faces look">
           {(agents.length ? agents : [{ id: "writer", platform: "Paperclip" }, { id: "builder", platform: "Claude Code" }]).map((p) => (
             <span key={p.id} className="who"><Face actor={{ key: p.id, kind: "agent", name: p.id }} size={28} platform={p.platform} /><span>{p.id}</span></span>

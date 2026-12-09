@@ -16,7 +16,7 @@
   flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--edge);
   color: var(--soft); font: 400 var(--t12)/1 var(--font); font-variant-numeric: tabular-nums;
 }
-.pst .no .si { width: 14px; height: 14px; stroke-width: 2.4; }
+.pst .no .si { width: 14px; height: 14px; }
 .pst.on .no { box-shadow: inset 0 0 0 1px var(--sky); color: var(--sky); }
 .pst.dn .no { background: color-mix(in srgb, var(--ok) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 60%, transparent); color: var(--ok); }
 .pst h2 { margin: 0; font: 500 var(--t14)/calc(24px * var(--k)) var(--font); color: var(--ink); }
@@ -52,7 +52,6 @@
 .stat { display: flex; align-items: flex-start; gap: 10px; margin-top: 10px; font-size: var(--t13); line-height: calc(18px * var(--k)); }
 .stat small { display: block; color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); }
 .stat .ic { flex: none; display: grid; place-items: center; width: 16px; height: calc(18px * var(--k)); color: var(--ok); }
-.stat .ic .si { stroke-width: 2.4; }
 .wdots { display: inline-flex; gap: 3px; }
 .wdots i { width: 4px; height: 4px; border-radius: 50%; background: var(--soft); animation: wdot 1.2s infinite; }
 .wdots i:nth-child(2) { animation-delay: 0.2s; }

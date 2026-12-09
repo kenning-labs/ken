@@ -12,3 +12,9 @@ PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 
 The full license text is in the LICENSE file, and at
 <https://www.gnu.org/licenses/agpl-3.0.txt>.
+
+The app's icons (ui/src/parts.tsx and ui/src/ask/elements.tsx) come from the
+Rune Icons pixel set, Copyright (c) 2026 Rune Icons Team, <https://runeicons.com>,
+licensed under the Apache License, Version 2.0
+<https://www.apache.org/licenses/LICENSE-2.0>. Each icon's rectangles are
+merged into one path and rounded to one decimal.

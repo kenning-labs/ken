@@ -83,7 +83,7 @@
 .ehd h1 { display: flex; align-items: center; gap: 10px; margin: 4px 0 0; overflow-wrap: anywhere; }
 .ds { margin: 4px 0 0; max-width: 64ch; color: var(--soft); font-size: var(--t13); line-height: calc(19px * var(--k)); overflow-wrap: anywhere; }
 .sl { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: var(--t13); line-height: calc(18px * var(--k)); }
-.sl.ok .si { color: var(--ok); stroke-width: 2; }
+.sl.ok .si { color: var(--ok); }
 .ewhy { margin: 8px 0 0; max-width: 64ch; font-size: var(--t13); line-height: calc(19px * var(--k)); overflow-wrap: anywhere; }
 .ewhy > span:first-child { margin-right: 8px; color: var(--soft); font-size: var(--t12); }
 /* a card about it waits on Home: the one blue surface here */

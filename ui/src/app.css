@@ -45,9 +45,9 @@ button, input { font: inherit; color: inherit; }
 .nav a:hover { color: var(--ink); }
 .nav a[aria-current="page"] { background: var(--row); color: var(--ink); font-weight: 500; }
 .nav .sp { flex: 1; min-height: 16px; }   /* Settings sits apart, at the foot */
-/* the main navigation (the sidebar, the phone's top bar and tab bar) draws its icons at 24 px: one art pixel
-   per CSS pixel, so the pixel steps show */
-.nav a .si, .tops a .si, .tabs a .si { width: 24px; height: 24px; }
+/* the main navigation (the sidebar, the phone's top bar and tab bar) draws its icons at 20 px: big enough that the
+   pixel steps show, as tall as the labels */
+.nav a .si, .tops a .si, .tabs a .si { width: 20px; height: 20px; }
 /* the count of open cards: the one count of what waits, so it is blue */
 .badge {
   display: grid; place-items: center; margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px;
@@ -115,7 +115,7 @@ h2 { margin: 24px 0 8px; font: 500 var(--t13)/calc(18px * var(--k)) var(--font);
     min-height: 52px; border-radius: 12px; color: var(--soft); text-decoration: none; font-size: var(--t12); line-height: calc(16px * var(--k));
   }
   .tabs a[aria-current="page"] { background: var(--row); color: var(--ink); font-weight: 500; }
-  .tabs .badge { position: absolute; top: 4px; left: calc(50% + 8px); margin: 0; }
+  .tabs .badge { position: absolute; top: 4px; left: calc(50% + 7px); margin: 0; }
   .page, .page.wide { padding: 0 16px calc(64px + 32px + env(safe-area-inset-bottom, 0px)); }
 }
 

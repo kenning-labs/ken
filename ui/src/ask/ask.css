@@ -237,7 +237,7 @@ button.pk:hover { text-decoration-color: currentColor; }
 }
 .sendb::after { content: ""; position: absolute; inset: -6px; }
 .sendb:disabled { background: var(--row); color: var(--dim); cursor: default; }
-.sendb .si { width: 16px; height: 16px; stroke-width: 2; }
+.sendb .si { width: 16px; height: 16px; }
 .sendb .sq { width: 8px; height: 8px; border-radius: 1.5px; background: currentColor; }
 /* a closed card's thread: the old turns, and this line where the box was */
 .cro {
@@ -276,7 +276,7 @@ button.ph1 { cursor: pointer; }
   flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--ok);
   background: color-mix(in srgb, var(--ok) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 55%, transparent);
 }
-.okd .si { width: 12px; height: 12px; stroke-width: 2; }
+.okd .si { width: 12px; height: 12px; }
 .prow .bk { margin-left: -6px; }
 .cthw.small { position: sticky; top: 0; z-index: 6; height: 56px; }
 .cthw.ov { margin-bottom: -56px; }

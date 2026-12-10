@@ -11,128 +11,71 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kenning-labs/ken/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/kenning-labs/ken/ci.yml?branch=main&style=flat-square&label=CI"></a>
-  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-5A5650?style=flat-square">
-  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-5A5650?style=flat-square"></a>
-  <a href="https://kenninglabs.com/?ref=github"><img alt="Ken Cloud: 7-day free trial" src="https://img.shields.io/badge/Ken%20Cloud-7--day%20free%20trial-2751B8?style=flat-square"></a>
-</p>
-
-<p align="center">
   <a href="#install"><b>Install</b></a> &nbsp;·&nbsp;
-  <a href="#what-you-get">What you get</a> &nbsp;·&nbsp;
-  <a href="#how-it-works">How it works</a> &nbsp;·&nbsp;
-  <a href="#self-host-or-ken-cloud">Ken Cloud</a> &nbsp;·&nbsp;
-  <a href="#benchmark">Benchmark</a> &nbsp;·&nbsp;
-  <a href="#faq">FAQ</a>
+  <a href="https://kenninglabs.com/?ref=github"><b>Try Ken Cloud</b></a> &nbsp;·&nbsp;
+  <a href="docs/tour.md">Tour</a>
 </p>
 
 <br>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-home-dark.webp">
-  <img src=".github/assets/ui-home-light.webp" alt="Ken's Home page for an invented design studio. Since you left: one lane for each agent (coder, inbox, scout, writer) and for you, with what each one did today. Agents read Ken 7 times. Needs you: a card asks, Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed by the n8n inbox flow: launch moved to 19 January. Buttons: Yes, update and No, keep it. Due this week: a week calendar and four commitments, one of them overdue." width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ken-home-dark.webp">
+  <img src=".github/assets/ken-home-light.webp" alt="Ken's Home page for an invented design studio. Since you left: a timeline with a lane for each agent and for you. coder uploaded booking beta build 0.4.2 to TestFlight, and its card to ship the beta waits. inbox has a card for the Harbor clinic app. scout found Ana Duarte. writer has a card for the Thursday update for Felix. You noted a call with Priya and renewed the Figma team plan. A blue dot marks each card that waits. Agents read Ken 7 times since midnight. Needs you: a card asks, Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed by inbox, the n8n inbox flow: launch moved to 19 January, because Priya asked for one more review round. Buttons: Yes, update; No, keep it; Discuss in Ask. Due this week: a week strip and four commitments, one of them overdue." width="100%">
 </picture>
-<p align="center"><sub><b>Home.</b> What your agents changed and read since you left, what waits for you, and what is due. The data is an invented studio.</sub></p>
+<p align="center"><sub><b>Home.</b> A lane for each agent and for you. A blue dot is a change that waits for your yes. The data is invented.</sub></p>
 
 ## Why
 
-**Every tool remembers only for itself.** Claude's memory stays in Claude. ChatGPT's stays in
-ChatGPT. Your Paperclip routine and your n8n flow each keep their own notes. So you carry your
-business between them by hand: you are the copy-paste.
+**Every tool remembers only for itself.** Claude's memory stays in Claude, ChatGPT's in ChatGPT, and
+your n8n flow keeps its own notes. So you carry your business between them by hand.
 
 **Ken is one ledger for all of them.** Your tools do the work; Ken keeps what they know. Every agent
-reads the ledger before it works and proposes updates after. New tool? Plug it in, and it starts
-with everything your business knows. Done with one? Unplug it. The ledger stays, and it is yours.
+reads the ledger before it works and proposes updates after.
 
-## What you get
-
-<table>
-<tr>
-<td width="50%" valign="top">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-card-dark.webp">
-  <img src=".github/assets/ui-card-light.webp" alt="A card: Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed by the inbox agent (n8n): launch moved to 19 January, because Priya asked for one more review round. Buttons: Yes, update; No, keep it; Discuss in Ask." width="100%">
-</picture>
-<b>Agents propose, you decide.</b> A write from an agent waits as a card, next to what the ledger
-holds now. The agent gets <code>pending</code> back and keeps working.
-</td>
-<td width="50%" valign="top">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-agents-dark.webp">
-  <img src=".github/assets/ui-agents-light.webp" alt="Four agents, each with its own colour and rights: coder on Claude Code reads all and proposes all; writer on Paperclip reads projects and people and proposes all; inbox on n8n and scout on Grok are write-only, with no reads. Each one asks first." width="100%">
-</picture>
-<b>One token per agent, with its own rights.</b> Read only, read and propose, or write-only. A bot
-that reads the web can hold a token that cannot read your ledger.
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-ledger-dark.webp">
-  <img src=".github/assets/ui-ledger-light.webp" alt="Commitments in lanes. Overdue: send Priya the data processing agreement (Tue 8 Dec). Today: review Mira's booking screens, send Harbor Clinic the revised estimate at 15:00, renew the Figma team plan (done). This week: ship the booking beta to TestFlight (owner: the coder agent, Fri 11 Dec), get the holiday menu photos from Jonas (Mon 14 Dec)." width="100%">
-</picture>
-<b>The ledger.</b> Commitments, projects, people, decisions and rules, linked. Every change keeps
-who made it, the card it went through and its evidence.
-</td>
-<td width="50%" valign="top">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ui-ask-dark.webp">
-  <img src=".github/assets/ui-ask-light.webp" alt="Ask: the question 'What is still open on the Harbor Clinic app, and who owns each part?' Ken answers: four tasks are open, three are yours and the coder agent owns the TestFlight beta. The agreement for Priya is overdue, and the revised estimate is due today, with a slot at 15:00. Two changes wait for your yes." width="100%">
-</picture>
-<b>Ask.</b> Your own chat with the ledger. Ken answers from what it holds, and tells you what
-still waits for your yes.
-</td>
-</tr>
-</table>
-
-- **Any platform.** MCP for Claude Code, Codex, Claude Desktop and any other MCP client. Plain HTTP
-  for n8n, a script or a phone Shortcut.
-- **A judge on every write.** With a model set, Ken saves a clear new fact, merges a repeat, and
-  holds a contradiction until you say which one is right.
-- **A secret filter.** A write that holds an API key, a password or a card number is refused. Ken
-  stores nothing and sends nothing to a model.
-- **The overnight check** (optional). Once a night Ken reads the whole ledger and finds two records
-  for one thing, facts that went stale, and small facts worth keeping. You answer in the morning.
-- **You own it.** AGPL, one SQLite file in `~/.ken`, no telemetry. Reads take `as_of`, so you can
-  ask what the ledger said last Tuesday.
+**New tool? Plug it in. Done with one? Unplug it.** A new tool starts with everything your business
+knows. The ledger stays, and it is yours.
 
 ## How it works
 
-```mermaid
-flowchart LR
-    subgraph agents["Your agents, on any platform"]
-        cc["Claude Code"]
-        pc["Paperclip routine"]
-        n8["n8n flow"]
-        any["Any MCP or HTTP client"]
-    end
-    agents -- "read before work" --> L[("Ken ledger<br/>one SQLite file")]
-    agents -- "propose a write" --> F["Secret filter"]
-    F --> J{"Judge"}
-    J -- "your own words,<br/>clear" --> L
-    J -- "an agent's write, a change<br/>or a conflict" --> C["Card"]
-    C -- "you: yes or no" --> L
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/how-it-works-dark.webp">
+  <img src=".github/assets/how-it-works-light.webp" alt="Your agents, on any platform (coder on Claude Code, writer on Paperclip, inbox on n8n, scout on Grok, any MCP or HTTP client) propose to Ken and read from it. Ken is the ledger, one SQLite file: 1 secret filter, 2 judge, 3 a card for you. The card goes to you, for example 'Update what Ken knows about Harbor clinic app?' with Yes and No, on Home, in your chat app or with ken decide. Your yes goes back to the ledger." width="100%">
+</picture>
 
-1. Each agent connects with its own token, over MCP or HTTP. It reads the commitments, people and
-   rules it needs (`tasks`, `get_context`, `find`).
-2. It proposes what it learned. The secret filter runs first, then the judge (when you set a
-   model). Your own words land at once. A write from an agent token, a change to a record, or a
-   conflict becomes a card.
-3. You answer the card on Home, in your chat app, or with `ken decide`. Only your yes changes the
+1. **Read.** Each agent has its own token and reads what it needs, over MCP or plain HTTP.
+2. **Propose.** A write goes through the secret filter, then the judge (when you set a model). Your
+   own words land at once. An agent's write, a change to a record or a conflict waits as a card, and
+   the agent keeps working.
+3. **Decide.** You answer on Home, in your chat app or with `ken decide`. Only your yes changes the
    ledger.
 
-Ken stores and serves. It never acts for you: it sends no email, message or post on your behalf. The full tool
-list and the HTTP routes are in [docs/reference.md](docs/reference.md). How it is built is in
-[ARCHITECTURE.md](ARCHITECTURE.md).
+Ken stores and serves. It never acts for you: it sends no email, message or post on your behalf.
+Tools and routes: [docs/reference.md](docs/reference.md). Design: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## What's inside
+
+- **Any platform.** MCP for Claude Code, Codex and other MCP clients; plain HTTP for n8n, a script or
+  a phone Shortcut.
+- **A token per agent,** each with its own rights. A bot that reads the web can write without reading
+  your ledger.
+- **A judge on every write** (with a model set). It saves a clear fact, merges a repeat, and holds a
+  contradiction until you say which one is right.
+- **A secret filter.** A write that holds an API key, a password or a card number is refused.
+- **The overnight check** (optional). It finds two records for one thing, stale facts, and small facts
+  worth keeping.
+- **Yours.** AGPL, one SQLite file, no telemetry. Reads take `as_of`: ask what the ledger said last
+  Tuesday.
+
+Every screen of the web app is in [the tour](docs/tour.md).
 
 ## Install
 
-Ken is in alpha: expect changes.
-
-Paste this into Claude Code, Codex, Cursor or any coding agent with a terminal. It installs the
-open-source Ken on your Mac or Linux machine, starts it, connects the agent, and tells you what to do
+Ken is in alpha. Paste the prompt below into Claude Code, Codex, Cursor or any coding agent with a
+terminal. It installs Ken on your Mac or Linux machine, connects the agent, and tells you what to do
 next.
+
+<details>
+<summary><b>The install prompt</b></summary>
 
 ```text
 Install Ken from https://github.com/kenning-labs/ken: an open-source, self-hosted ledger
@@ -157,24 +100,12 @@ that my AI agents share over MCP. Work in my terminal. Never print or repeat a k
    and how to undo it all (the "Uninstall" part of docs/install.md in the repo).
 ```
 
-**Or by hand:** [docs/install.md](docs/install.md), a few commands. **Rather not install anything?**
-[Ken Cloud](#self-host-or-ken-cloud) runs it for you: sign in with Google, 7 days free, no card.
+</details>
 
-## Self-host or Ken Cloud
-
-| | Self-host | Ken Cloud |
-|---|---|---|
-| **Price** | free, AGPL-3.0 | 7-day free trial, no card; then $9.99 a month |
-| **Where it runs** | your machine: one SQLite file in `~/.ken` | your own engine and disk, in Frankfurt (EU) |
-| **Setup** | [the prompt above](#install), or [by hand](docs/install.md) | sign in with Google |
-| **Model that checks writes** | yours: OpenAI key, Claude Code login, any OpenAI-compatible API, a local model, or none | included |
-| **Connect claude.ai, ChatGPT, a phone** | a tunnel or proxy you run, plus a token | one address, sign in with Google |
-| **The overnight check** | off by default (`dreamer.enabled`) | on |
-| **Updates** | `git pull` and reinstall | we deploy them |
-| **Leaving** | it is one file, and it is yours | ask us for your database file |
-
-**[Start Ken Cloud →](https://kenninglabs.com/?ref=github)** &nbsp;How to connect each app, and
-what changes when we host it: [docs/ken-cloud.md](docs/ken-cloud.md).
+**By hand:** [docs/install.md](docs/install.md). **Rather not install anything?**
+[Ken Cloud](https://kenninglabs.com/?ref=github) runs it for you: sign in with Google, 7 days free
+with no card, then $9.99 a month. [Self-host or Ken Cloud](docs/ken-cloud.md#self-host-or-ken-cloud)
+compares the two.
 
 ## Benchmark
 
@@ -183,29 +114,15 @@ what changes when we host it: [docs/ken-cloud.md](docs/ken-cloud.md).
   <img alt="ken-bench, preview run: what is true today? Score out of 100: Ken 92, a to-do file 89, mem0 87. False reports stored, mean per run: Ken 0, to-do file 6.8, mem0 6.6. Ken asks you 53 questions in 16 weeks; the others ask nothing." src=".github/assets/bench-light.png" width="100%">
 </picture>
 
-[ken-bench](https://github.com/kenning-labs/ken-bench) asks one question: does a system keep the
-current state right while things change? Each scenario is 16 weeks of changes, written as chats,
-emails and Slack messages, with false reports planted in them. It is our own benchmark, and a
-preview: 4 scenarios, 3 runs each, every system on the same model.
+[ken-bench](https://github.com/kenning-labs/ken-bench) is our own benchmark, and a preview: 4
+scenarios of 16 weeks of changes, 3 runs each, every system on the same model. No planted false value
+reached Ken's store; Ken pays for that with about 3 questions a week. The method, the limits and every
+raw answer are in the repo.
 
-No planted false value reached Ken's store in 12 runs. The overall gap is small, and Ken pays for
-it with questions: about 3 a week. The method, the limits and every raw answer are in
-[ken-bench](https://github.com/kenning-labs/ken-bench).
+## FAQ
 
 <details>
-<summary><b>All the numbers</b></summary>
-
-| Mean per run | Ken | whole history in the prompt | to-do file | mem0 |
-|---|---|---|---|---|
-| Planted false values found in the store | **0** | n/a | 6.8 | 6.6 |
-| Answers that repeat a planted false value | **0** | 1.8 | 1.8 | 1.3 |
-| Answers that give an out-of-date value | 1.0 | **0** | **0** | **0** |
-| Current-state score (0 to 1) | **0.92** | 0.87 | 0.89 | 0.87 |
-| Yes/no questions to the user in 16 weeks | 53 | 0 | 0 | 0 |
-
-</details>
-
-## Privacy
+<summary><b>Where does my data go?</b></summary>
 
 This is self-hosted Ken. For Ken Cloud, see [docs/ken-cloud.md](docs/ken-cloud.md).
 
@@ -216,8 +133,7 @@ This is self-hosted Ken. For Ken Cloud, see [docs/ken-cloud.md](docs/ken-cloud.m
   you turn it on.
 - Ken never reads your mail, chats or calendar itself. Your agents read them with their own tools
   and send Ken what matters.
-
-## FAQ
+</details>
 
 <details>
 <summary><b>How is this different from Claude's or ChatGPT's own memory?</b></summary>

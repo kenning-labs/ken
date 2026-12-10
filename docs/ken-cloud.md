@@ -6,6 +6,19 @@ overnight check turned on, and one address for every app. No install, no tunnel,
 **[Start at kenninglabs.com](https://kenninglabs.com/?ref=github).** Sign in with Google. You get a
 7-day free trial with no card. After that it is $9.99 a month.
 
+## Self-host or Ken Cloud
+
+| | Self-host | Ken Cloud |
+|---|---|---|
+| **Price** | free, AGPL-3.0 | 7-day free trial, no card; then $9.99 a month |
+| **Where it runs** | your machine: one SQLite file in `~/.ken` | your own engine and disk, in Frankfurt (EU) |
+| **Setup** | [the prompt](../README.md#install), or [by hand](install.md) | sign in with Google |
+| **Model that checks writes** | yours: OpenAI key, Claude Code login, any OpenAI-compatible API, a local model, or none | included |
+| **Connect claude.ai, ChatGPT, a phone** | a tunnel or proxy you run, plus a token | one address, sign in with Google |
+| **The overnight check** | off by default (`dreamer.enabled`) | on |
+| **Updates** | `git pull` and reinstall | we deploy them |
+| **Leaving** | it is one file, and it is yours | ask us for your database file |
+
 ## Connect your agents
 
 The address is the same for everyone:

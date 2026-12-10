@@ -20,9 +20,9 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ken-home-dark.webp">
-  <img src=".github/assets/ken-home-light.webp" alt="Ken's Home page for an invented design studio. Since you left: a feed with a time and a face for each change today. Scout found Ana Duarte, inbox wrote about the Harbor clinic app, coder uploaded booking beta build 0.4.2 to TestFlight, you noted a call with Priya (she wants one more review round before launch), writer drafted the Thursday update for Felix, and you renewed the Figma team plan. Agents read Ken 7 times since midnight. Needs you: a card asks, Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed by inbox, the n8n inbox flow: launch moved to 19 January, because Priya asked for one more review round. Buttons: Yes, update; No, keep it; Discuss in Ask." width="100%">
+  <img src=".github/assets/ken-home-light.webp" alt="Ken's Home page for an invented design studio. Since you left: a timeline with a lane for each agent and for you. coder uploaded booking beta build 0.4.2 to TestFlight, and its card to ship the beta waits. inbox has a card for the Harbor clinic app. scout found Ana Duarte. writer has a card for the Thursday update for Felix. You noted a call with Priya and renewed the Figma team plan. A blue dot marks each card that waits. Agents read Ken 7 times since midnight. Needs you: a card asks, Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed by inbox, the n8n inbox flow: launch moved to 19 January, because Priya asked for one more review round. Buttons: Yes, update; No, keep it; Discuss in Ask. Due this week: a week strip and four commitments, one of them overdue." width="100%">
 </picture>
-<p align="center"><sub><b>Home.</b> What your agents did since you left, and the changes that wait for your yes. The data is invented.</sub></p>
+<p align="center"><sub><b>Home.</b> A lane for each agent and for you. A blue dot is a change that waits for your yes. The data is invented.</sub></p>
 
 ## Why
 

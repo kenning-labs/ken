@@ -104,7 +104,10 @@ Every write from an agent token becomes a card for you. Only a token with `decid
 The web UI's **Agents** page makes the same tokens, with the setup text for each platform:
 
 <p align="center">
-<img alt="Plug in an agent: a name, where it runs (Claude Code, Paperclip, Grok Bot, Grok Build, Codex, n8n, any MCP or HTTP client), and its rights (read only, read and propose, write-only)." src="../.github/assets/ui-plug-in.webp" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../.github/assets/ui-plug-in-dark.webp">
+  <img alt="Plug in an agent: a name, where it runs (Claude Code, Paperclip, Grok Bot, Grok Build, Codex, n8n, any MCP or HTTP client), and its rights (read only, read and propose, write-only)." src="../.github/assets/ui-plug-in-light.webp" width="100%">
+</picture>
 </p>
 
 ## 4. Open the web UI

@@ -19,10 +19,10 @@
 <br>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ken-clip-dark.webp">
-  <img src=".github/assets/ken-clip-light.webp" alt="A 16-second clip in three columns. 1, An agent proposes: the inbox agent on n8n sends Ken a new note for the Harbor clinic app, launch moved to 19 January, and Ken answers: conflict, a card for you. 2, You decide: on Ken's phone screen the card 'Update what Ken knows about Harbor clinic app?' appears with Now and Proposed; a tap on 'Yes, update', then 'All clear'. 3, Other agents read it: the coder agent on Claude Code and the writer agent on Paperclip ask Ken about the Harbor clinic app and both get 'Launch moved to 19 January'." width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/ken-home-dark.webp">
+  <img src=".github/assets/ken-home-light.webp" alt="Ken's Home page for an invented design studio. Since you left: a feed with a time and a face for each change today. Scout found Ana Duarte, inbox wrote about the Harbor clinic app, coder uploaded booking beta build 0.4.2 to TestFlight, you noted a call with Priya (she wants one more review round before launch), writer drafted the Thursday update for Felix, and you renewed the Figma team plan. Agents read Ken 7 times since midnight. Needs you: a card asks, Update what Ken knows about Harbor clinic app? Now: launch on 12 January. Proposed by inbox, the n8n inbox flow: launch moved to 19 January, because Priya asked for one more review round. Buttons: Yes, update; No, keep it; Discuss in Ask." width="100%">
 </picture>
-<p align="center"><sub>A real run on invented data, sped up. One agent proposes, you say yes, and two other agents read it.</sub></p>
+<p align="center"><sub><b>Home.</b> What your agents did since you left, and the changes that wait for your yes. The data is invented.</sub></p>
 
 ## Why
 

@@ -44,7 +44,10 @@ One row for each agent: where it runs, its rights, and what it did this week.
 
 ## Plug in an agent
 
-<img src="../.github/assets/ui-plug-in.webp" alt="Plug in an agent: a name, where it runs (Claude Code, Paperclip, Grok Bot, Grok Build, Codex, n8n, any MCP or HTTP client), its rights (read only, read and propose, write-only), then Make the token and the setup text." width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../.github/assets/ui-plug-in-dark.webp">
+  <img src="../.github/assets/ui-plug-in-light.webp" alt="Plug in an agent: a name, where it runs (Claude Code, Paperclip, Grok Bot, Grok Build, Codex, n8n, any MCP or HTTP client), its rights (read only, read and propose, write-only), then Make the token and the setup text." width="100%">
+</picture>
 
 Give it a name, say where it runs and what it may do. Ken makes a token for that agent and shows the
 setup text to paste into it.

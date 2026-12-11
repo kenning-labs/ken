@@ -17,7 +17,8 @@ uv tool install --force "$HOME/src/ken/engine[mcp]"
 
 This gives you two commands: `ken` (the engine and the CLI) and `ken-mcp` (the MCP server that
 your apps talk to). If your shell cannot find them, add the folder that `uv tool dir --bin` prints
-to your `PATH`.
+to your `PATH`. The install copies the built web UI: if you build it later, run the
+`uv tool install` line again.
 
 <details>
 <summary>No web UI? One line, no clone</summary>
@@ -77,7 +78,8 @@ Every MCP client runs the same command: the full path of `ken-mcp` (`which ken-m
 | Cursor and other MCP clients | a stdio server named `ken` with the command `/full/path/to/ken-mcp` |
 | A script, n8n, a phone Shortcut | HTTP, see [Apps that need a URL](#apps-that-need-a-url) |
 
-Then, in Claude Code, say **"set up my world"**. Claude reads what it can already reach and
+An app loads a new MCP server when it starts: open a new session (or restart the app) after you
+add Ken. Then, in Claude Code, say **"set up my world"**. Claude reads what it can already reach and
 proposes your people, projects and documents in batches. Ken saves nothing until you say yes.
 
 <p align="center">
@@ -112,6 +114,9 @@ The web UI's **Agents** page makes the same tokens, with the setup text for each
 ```bash
 ken-mcp --http           # serves the MCP endpoint and the web UI on http://127.0.0.1:8765
 ```
+
+It runs only while that terminal stays open; the background service runs the engine, not this
+HTTP server.
 
 - **No token set, and no agent tokens:** the UI opens with no login. On localhost, every local
   caller is you.

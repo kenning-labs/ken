@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Install, for an agent (a test on a clean Ubuntu 24.04, 2026-12-11): the README prompt says that a web UI
+  built after the install needs the install again (the wheel copies `ken/web`), that a new MCP server loads
+  only in a new session (the agent calls `tasks` when it can, else it tells you to restart it), and that
+  `ken-mcp --http` runs only while its terminal stays open. AGENTS.md points an agent asked to install Ken
+  to that prompt. `mcp` is pinned below 3.
 - Durable text: a record says what a thing is, why it matters and where to look. It does not tell how the
   thing is today. A fact that a reader can look up at the link stays out of Ken.
   - The check: a typed write of a person, a project or an asset (`remember`, and each such item of a

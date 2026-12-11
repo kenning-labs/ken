@@ -1,10 +1,12 @@
 // Needs you: the one place that asks, one card at a time, on the one surface of the page. Every card of this
-// visit sits in one grid cell, stacked, so the cell is as tall as the tallest card and an answer never changes
-// the page height: the next card shows in the same place, the answered one stays in the cell, hidden, until the
-// page reloads. One template for every card: its tag, the question, the thing (now, then proposed), who asks and
+// visit sits in one grid cell, stacked; the cell is as tall as the front card. A card has one of five heights
+// (STEPS): the first that holds it, so a short card is never stretched to a long one and the answers stay in
+// place from card to card of one height. A card longer than the last height fades out, and its Why? reads
+// Show all (the peek holds the whole card). The answered card stays in the cell, hidden, until the page
+// reloads. One template for every card: its tag, the question, the thing (now, then proposed), who asks and
 // why, the answers (the first is filled), and what each answer does. A closer look (Why?) opens in the peek.
 import { useQuery } from "@tanstack/react-query";
-import { type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { type Card, api } from "../api";
 import { useHints } from "../ask/hints";
@@ -50,6 +52,34 @@ const when = (at: string, now: number) => {
 export const held = (card: Card) => (/^(identity:|[^:]*$)/.test(card.kind) ? card.current ?? card.existing ?? null : null);
 
 const said = (a: Answer) => a.card.show.done[a.yes ? 0 : 1];
+
+/** The five card heights at the desktop scale (px), 48 px (two lines) apart; the touch and phone scales multiply
+ *  them by --nstep (home.css). A card takes the first that holds it; past the last it is clipped. */
+export const STEPS = [208, 256, 304, 352, 400];
+export const stepOf = (need: number, k = 1) => {
+  const i = STEPS.findIndex((s) => s * k >= need);
+  return { h: Math.round(STEPS.at(i < 0 ? -1 : i)! * k), clip: i < 0 };
+};
+
+/** The card's height from what it holds: the body (tag, question, the thing) and the foot (who asks, the
+ *  answers). Both are measured at their own height, so the result does not depend on the height it sets. */
+function useStep(body: RefObject<HTMLDivElement | null>, foot: RefObject<HTMLDivElement | null>) {
+  const [step, setStep] = useState<{ h: number; clip: boolean } | null>(null);
+  useLayoutEffect(() => {
+    const b = body.current, f = foot.current;
+    if (!b || !f || typeof ResizeObserver === "undefined") return; // a test DOM: the card's own height
+    const fit = () => {
+      const k = parseFloat(getComputedStyle(b).getPropertyValue("--nstep")) || 1;
+      const next = stepOf(b.offsetHeight + f.offsetHeight, k);
+      setStep((s) => (s && s.h === next.h && s.clip === next.clip ? s : next));
+    };
+    const ro = new ResizeObserver(fit);
+    ro.observe(b);
+    ro.observe(f);
+    return () => ro.disconnect();
+  }, [body, foot]);
+  return step;
+}
 
 export function NeedsYou({ slot, ...p }: Props) {
   const [peek, setPeek] = useState<{ card: Card } | "done" | null>(null);
@@ -97,14 +127,14 @@ export function NeedsYou({ slot, ...p }: Props) {
         ) : p.failed && !p.cards.length ? (
           <div className="rcpt"><State retry={p.retry}>Could not load the cards.</State></div>
         ) : !p.cards.length ? (
-          <AllClear answered={[]} over={false} />
+          <AllClear answered={[]} />
         ) : (
           <div className="stk">
             {p.cards.map((c) => (
               <CardView key={c.card_id} card={c} active={c.card_id === front?.card_id} busy={p.busy} now={p.now}
                 canSkip={p.queue.length > 1} onAnswer={answer} onSkip={p.onSkip} onUndo={undo} onContext={() => setPeek({ card: c })} />
             ))}
-            {!front && <AllClear answered={p.answered} over />}
+            {!front && <AllClear answered={p.answered} />}
           </div>
         )}
       </div>
@@ -205,20 +235,29 @@ function CardView(p: {
     else return;
     e.preventDefault();
   };
+  const body = useRef<HTMLDivElement>(null);
+  const foot = useRef<HTMLDivElement>(null);
+  const step = useStep(body, foot);
   return (
     <div className={p.active ? "nc" : "nc off"} data-card={id} tabIndex={-1} aria-labelledby={`q-${id}`}
-      onKeyDown={keys} inert={!p.active} aria-hidden={!p.active}>
-      <span className="tag">{card.title}</span>
-      <p className="q" id={`q-${id}`}>{card.show.question}</p>
-      <NowProposed card={card} />
-      <AskedBy card={card}>
-        <button type="button" className="lnk in" aria-haspopup="dialog" onClick={p.onContext}>Why?</button>
-      </AskedBy>
-      <div className="a">
-        <Answers card={card} busy={p.busy} onAnswer={p.onAnswer} describe={`q-${id} eff-${id}`} keys />
-        <Link className="lnk" to={`/ask?card=${id}`} aria-keyshortcuts="D">Discuss in Ask</Link>
+      onKeyDown={keys} inert={!p.active} aria-hidden={!p.active} style={step ? { height: step.h } : undefined}>
+      <div className={step?.clip ? "ncb clip" : "ncb"}>
+        <div ref={body}>
+          <span className="tag">{card.title}</span>
+          <p className="q" id={`q-${id}`}>{card.show.question}</p>
+          <NowProposed card={card} />
+        </div>
       </div>
-      <p className="hint" id={`eff-${id}`}>If yes: {effect[0]}. · If no: {effect[1]}.</p>
+      <div className="ncf" ref={foot}>
+        <AskedBy card={card}>
+          <button type="button" className="lnk in" aria-haspopup="dialog" onClick={p.onContext}>{step?.clip ? "Show all" : "Why?"}</button>
+        </AskedBy>
+        <div className="a">
+          <Answers card={card} busy={p.busy} onAnswer={p.onAnswer} describe={`q-${id} eff-${id}`} keys />
+          <Link className="lnk" to={`/ask?card=${id}`} aria-keyshortcuts="D">Discuss in Ask</Link>
+        </div>
+        <p className="hint" id={`eff-${id}`}>If yes: {effect[0]}. · If no: {effect[1]}.</p>
+      </div>
     </div>
   );
 }
@@ -297,8 +336,8 @@ function KindValue({ card, v }: { card: Card; v: Record<string, unknown> }) {
 
 /** Nothing waits for you: Ken's character, one line, and what to do next, from your own ledger: questions
  *  that open Ask, and Plug in an agent while fewer than 2 agents have a live token. After your answers it
- *  lies over the answered cards, which keep the cell's height; what you answered is in the peek below. */
-function AllClear({ answered, over }: { answered: Answer[]; over: boolean }) {
+ *  takes the answered cards' place; what you answered is in the peek below. */
+function AllClear({ answered }: { answered: Answer[] }) {
   const qs = useHints() ?? [];
   const agents = useAgents();
   const plug = agents.isSuccess && agents.data.filter((a) => !a.revoked && a.tokens.some((t) => !t.revoked)).length < 2;
@@ -307,7 +346,7 @@ function AllClear({ answered, over }: { answered: Answer[]; over: boolean }) {
   const counts = [yes && `yes to ${yes}`, no && `no to ${no}`].filter(Boolean).join(", ");
   const last = Math.max(...answered.map((a) => a.at));
   return (
-    <div className={over ? "rcpt clear over" : "rcpt clear"} role="status" tabIndex={-1}>
+    <div className="rcpt clear" role="status" tabIndex={-1}>
       <KenCharacter size={40} />
       <b>{answered.length ? `All clear · ${hm(last)}` : "Nothing needs you"}</b>
       <p>{answered.length ? `You said ${counts}.` : "When an agent proposes a change that Ken cannot settle alone, it waits here."}</p>

@@ -10,6 +10,7 @@ import { Toasts } from "../parts";
 import { Shell, onQueryError } from "../Shell";
 import { isoLocal } from "../time";
 import { type Item, axis, buildLanes, chips } from "./model";
+import { stepOf } from "./NeedsYou";
 
 vi.mock("../api", async (real) => ({
   ...(await real<typeof import("../api")>()),
@@ -78,6 +79,15 @@ describe("in the shell", () => {
 });
 
 describe("Needs you", () => {
+  it("gives a card the first of five heights that holds it, and clips past the last", () => {
+    expect(stepOf(0)).toEqual({ h: 208, clip: false });
+    expect(stepOf(208)).toEqual({ h: 208, clip: false });
+    expect(stepOf(209)).toEqual({ h: 256, clip: false });
+    expect(stepOf(400)).toEqual({ h: 400, clip: false });
+    expect(stepOf(401)).toEqual({ h: 400, clip: true });
+    expect(stepOf(582, 1.6)).toEqual({ h: 640, clip: false }); // the phone scale
+  });
+
   it("answers the front card and shows the next one in the same slot", async () => {
     mock.pending.mockResolvedValueOnce([card("c1", "nina"), card("c2", "omar")]).mockResolvedValue([card("c2", "omar")]);
     mock.decide.mockResolvedValue({ outcome: "applied" });
@@ -86,7 +96,7 @@ describe("Needs you", () => {
     expect(slot).not.toBeNull();
     fireEvent.click(within(slot).getByRole("button", { name: "Yes, add" }));
     await waitFor(() => expect(mock.decide).toHaveBeenCalledWith("c1", true, false));
-    // the next card shows in the same cell; the answered one stays in it, hidden, so the height holds
+    // the next card shows in the same cell; the answered one stays in it, hidden
     expect((await within(slot).findByText("Add omar?")).closest(".nslot")).toBe(slot);
     expect(slot.querySelector('[data-card="c1"]')!.className).toContain("off");
     expect(slot.querySelector('[data-card="c2"]')!.className).not.toContain("off");

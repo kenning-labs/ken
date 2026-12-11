@@ -2,6 +2,8 @@
 
 This file is for a coding agent (Claude Code, Codex, Cursor) that changes this repository.
 If you are an agent that *uses* Ken, go to [the last section](#if-you-are-an-agent-that-uses-ken).
+If you were asked to *install* Ken, follow the prompt under "Install" in [README.md](README.md)
+(or [docs/install.md](docs/install.md), the same steps by hand).
 
 ## What Ken is
 

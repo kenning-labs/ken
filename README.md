@@ -143,7 +143,8 @@ that my AI agents share over MCP. Work in my terminal. Never print or repeat a k
 2. Clone: `git clone --depth 1 https://github.com/kenning-labs/ken ~/src/ken`
    (if ~/src/ken already holds this repo, run `git -C ~/src/ken pull` instead).
 3. If `node --version` is 22 or newer, build the web UI:
-   `cd ~/src/ken/ui && npm ci && npm run build`. Without Node, skip this step.
+   `cd ~/src/ken/ui && npm ci && npm run build`. Without Node, skip this step. Step 4 copies
+   the built UI: after a later build, run step 4 again.
 4. Install: `uv tool install --force "$HOME/src/ken/engine[mcp]"`. If `ken` is then not
    found, use the folder that `uv tool dir --bin` prints.
 5. Ask me which model Ken should use to check what agents write: my Claude Code login,
@@ -152,9 +153,12 @@ that my AI agents share over MCP. Work in my terminal. Never print or repeat a k
    Claude Code, else `--no-claude`.
 6. If you are not Claude Code, connect yourself: add a stdio MCP server named `ken` that
    runs the full path of `ken-mcp` (Codex: `codex mcp add ken -- <full path>`).
-7. Run `ken status`. Then tell me: whether the engine is live; how to open the web UI
-   (`ken-mcp --http`, then http://127.0.0.1:8765); that I can start with "set up my world";
-   and how to undo it all (the "Uninstall" part of docs/install.md in the repo).
+7. Run `ken status`. If this session already shows Ken's MCP tools, call `tasks` once to
+   check the connection. If it does not, the new server loads only in a new session.
+8. Then tell me: whether the engine is live and the connection works; to restart you (a new
+   session) if Ken's tools did not show, and then to start with "set up my world"; how to
+   open the web UI (`ken-mcp --http`, then http://127.0.0.1:8765; it runs only while that
+   terminal stays open); and how to undo it all (the "Uninstall" part of docs/install.md).
 ```
 
 **Or by hand:** [docs/install.md](docs/install.md), a few commands. **Rather not install anything?**

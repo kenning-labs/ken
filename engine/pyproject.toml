@@ -16,13 +16,13 @@ ken-mcp = "ken.mcp_server:main"   # needs the `mcp` extra
 
 [project.optional-dependencies]
 mcp = [
-  "mcp>=2",            # optional: `python -m ken.mcp_server` — tell/ask Ken from another agent session
+  "mcp>=2,<3",         # optional: `python -m ken.mcp_server` — tell/ask Ken from another agent session
 ]
 dev = [
   "pytest>=8.0",
   "pytest-asyncio>=0.23",
   "ruff==0.16.2",       # pinned: a new ruff changes its default rules and breaks CI
-  "mcp>=2",            # the MCP tests exercise the real server
+  "mcp>=2,<3",         # the MCP tests exercise the real server
 ]
 
 [build-system]

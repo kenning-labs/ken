@@ -66,17 +66,22 @@
 .pop .cx:hover { background: var(--row); color: var(--ink); }
 .pop .cx .si { width: 14px; height: 14px; }
 
-/* ── Needs you: one card at a time, on the one surface. Every card of the visit sits in one grid cell (.stk), so
-   the cell is as tall as the tallest card and an answer never changes its height. ── */
+/* ── Needs you: one card at a time, on the one surface. Every card of the visit sits in one grid cell (.stk); the
+   cell is as tall as the front card, and the others leave the flow. A card has one of five heights (STEPS in
+   NeedsYou.tsx, set inline): the body (tag, question, the thing) takes what it needs; who asks and the answers
+   sit at the bottom. Past the last height the body fades out and Show all opens the peek. ── */
 .nslot { padding: 18px; overflow: hidden; }
-.nslot > .stk { position: relative; min-height: 100%; }
-.nc { max-width: 720px; outline: none; border-radius: var(--r-sm); transition: background 0.2s; }
+.nslot > .stk { position: relative; }
+.stk > .nc.off { position: absolute; inset: 0 0 auto 0; }
+.nc { --nstep: 1.15; max-width: 720px; outline: none; border-radius: var(--r-sm); transition: background 0.2s; }
 .nc:focus-visible { outline: 2px solid var(--sky); outline-offset: 4px; }
 .nc.flash { background: var(--row); }
-/* the cell's other states: loading, failed, all clear. All clear lies over the answered cards, which keep the
-   cell's height; when it is taller, it scrolls inside it. */
+.nc > .ncb { align-self: stretch; flex: 0 1 auto; min-height: 0; overflow: hidden; }
+.nc > .ncb > div { display: flow-root; }
+.nc > .ncb.clip { margin-bottom: 8px; mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent); }
+.nc > .ncf { align-self: stretch; display: flow-root; margin-top: auto; }
+/* the cell's other states: loading, failed, all clear. All clear takes the answered cards' place. */
 .rcpt { display: flex; align-items: flex-start; gap: 12px 16px; outline: none; }
-.rcpt.over { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--well); }
 .rcpt.clear { flex-direction: column; align-items: center; justify-content: center; gap: 0; padding-block: 16px; text-align: center; }
 .rcpt.clear b { margin-top: 10px; font: 600 var(--t18)/calc(24px * var(--k)) var(--font); letter-spacing: -0.01em; }
 .rcpt.clear p { max-width: 420px; margin: 6px 0 0; color: var(--soft); }
@@ -119,6 +124,7 @@
   .pop .btn { min-height: 26px; font-size: var(--t12); }
   .pop .cx { width: 28px; height: 28px; }
   .nslot { padding: 14px 16px; }
+  .nc { --nstep: 1; }
   .needs .ft { min-height: 28px; }
   .needs .ft .keys { display: block; visibility: hidden; font-size: var(--t12); color: var(--soft); }
   .needs:hover .ft .keys, .needs:focus-within .ft .keys { visibility: visible; }
@@ -129,6 +135,7 @@
 @media (max-width: 899px) {
   .home .hgrid { display: contents; }
   .home .needs { order: 1; border-top: 0; }
+  .nc { --nstep: 1.6; } /* a narrow card wraps more: 333 to 640 px */
   .home .since { order: 2; }
   .home .due { order: 3; }
 }

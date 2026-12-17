@@ -12,7 +12,7 @@ import { type DefinedKind, type Kind, KINDS, LANES, RECENT, type Row, type Rulin
 import { EntryPage, EntryPeek } from "../ledger/Entry";
 import { KindForm } from "../ledger/KindForm";
 import "../ledger/ledger.css";
-import { Affects, Empty, EntryLink, FieldValue, Readers, useDone, useTasks, useWorld } from "../ledger/shared";
+import { Affects, AssignMenu, Empty, EntryLink, FieldValue, Readers, useDone, useTasks, useWorld } from "../ledger/shared";
 import { type Actor, Boundary, Face, Icon, State } from "../parts";
 import { dateOnly, dayKey, dayLabel, hm, parseLocal, shortDate } from "../time";
 
@@ -198,7 +198,7 @@ function when(t: Task, now: number, done: boolean): ReactNode {
   return `today${at && ` ${at}`}`;
 }
 
-/** The same row as Due on Home: a tick, the text (it opens the entry), the owner and when. */
+/** The same row as Due on Home: a tick, the text (it opens the entry), the owner (it opens Assign to…) and when. */
 function CommitmentRow({ t, now, done, onTick }: { t: Task; now: number; done: boolean; onTick: (t: Task) => void }) {
   const owner = ownerActor(t);
   return (
@@ -209,7 +209,7 @@ function CommitmentRow({ t, now, done, onTick }: { t: Task; now: number; done: b
         <EntryLink className="tx" k={KINDS[0]!} name={t.id}>{t.text}</EntryLink>
         <span className="m">
           {owner.kind !== "you" && <Face actor={owner} size={16} />}
-          <span>{owner.name} · {when(t, now, done)}</span>
+          <span>{done || t.status !== "open" ? owner.name : <AssignMenu t={t} owner={owner} />} · {when(t, now, done)}</span>
         </span>
       </span>
     </li>

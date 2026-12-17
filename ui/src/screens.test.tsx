@@ -157,14 +157,14 @@ describe("Shell", () => {
     show(<Shell />);
     expect(await screen.findAllByText("1 open cards")).toHaveLength(2);   // read aloud, in the sidebar and the tab bar
     const side = within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
-    expect(side.map((a) => a.getAttribute("href"))).toEqual(["/", "/ask", "/ledger", "/analytics", "/agents", "/settings"]);
+    expect(side.map((a) => a.getAttribute("href"))).toEqual(["/", "/ask", "/ledger", "/analytics", "/agents", "/office", "/settings"]);
     expect(within(side[0]!).getByText("1 open cards")).toBeTruthy();
     expect(side.every((a) => a.querySelector("svg.si"))).toBe(true);
     expect(side.at(-1)!.previousElementSibling!.className).toBe("sp");          // Settings at the foot, apart
     const tabs = within(screen.getByRole("navigation", { name: "Pages" })).getAllByRole("link");
     expect(tabs.map((a) => a.getAttribute("href"))).toEqual(["/", "/ask", "/ledger", "/agents"]);
     const tops = within(screen.getByRole("navigation", { name: "More" })).getAllByRole("link");
-    expect(tops.map((a) => a.getAttribute("aria-label"))).toEqual(["Analytics", "Settings"]);
+    expect(tops.map((a) => a.getAttribute("aria-label"))).toEqual(["Analytics", "Office", "Settings"]);
     fireEvent.keyDown(screen.getByRole("button", { name: /Your ledger/ }), { key: "Enter" });   // its visible text
     expect((await screen.findAllByRole("menuitem")).map((i) => i.textContent)).toEqual(["Next steps", "Log out"]);
     expect(screen.queryByRole("menuitemradio")).toBeNull();                      // the theme is in Settings only

@@ -3,11 +3,11 @@ import "@fontsource/silkscreen/latin-400.css";   // the brand's pixel face, for 
 import "./tokens.css";
 import "./app.css";
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode } from "react";
+import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
 import { Unauthorized } from "./api";
-import { Toasts } from "./parts";
+import { State, Toasts } from "./parts";
 import { Shell, applyTheme, onQueryError } from "./Shell";
 import { AgentPage, Agents } from "./pages/Agents";
 import { Analytics } from "./pages/Analytics";
@@ -18,6 +18,9 @@ import { Login } from "./pages/Login";
 import { Placeholder } from "./pages/Placeholder";
 import { PlugIn } from "./pages/PlugIn";
 import { Settings } from "./pages/Settings";
+
+// the Office and three.js load only when the Office opens
+const Office = lazy(() => import("./pages/Office").then((m) => ({ default: m.Office })));
 
 const queryClient = new QueryClient({
   queryCache: new QueryCache({ onError: onQueryError }),
@@ -42,6 +45,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="agents" element={<Agents />} />
             <Route path="agents/new" element={<PlugIn />} />
             <Route path="agents/:name" element={<AgentPage />} />
+            <Route path="office" element={<Suspense fallback={<State>Opening the office…</State>}><Office /></Suspense>} />
             <Route path="settings" element={<Settings />} />
             <Route path="*" element={<Placeholder title="Not found" />} />
           </Route>

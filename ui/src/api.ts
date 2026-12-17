@@ -16,6 +16,7 @@ export interface Commitment {
   owner: string | null;
   owner_type?: "person" | "agent" | null;
   slot?: { start: string; minutes: number; by?: "user"; missed?: boolean };
+  last_report?: { what: string; when: string } | null; // the newest report on it (tell with task_id)
 }
 
 export interface TasksResult {
@@ -183,13 +184,17 @@ export async function callTool<T>(name: string, args: Record<string, unknown> = 
 
 export const api = {
   pending: () => callTool<Card[]>("pending"),
-  tasks: (filter = "") => callTool<TasksResult>("tasks", { filter }),
+  // `owner`: one owner's commitments only ("principal:<id>" is that agent exactly, never a person of that name)
+  tasks: (filter = "", owner = "") => callTool<TasksResult>("tasks", owner ? { filter, owner } : { filter }),
   changes: (since: string, until?: string) => callTool<ChangesResult>("changes", until ? { since, until } : { since }),
   reads: (since: string) => callTool<ReadsResult>("reads", { since }),
   decide: (card_id: string, approved: boolean, keepalive = false) => callTool<Outcome>("decide", { card_id, approved }, keepalive),
   // the owner's own tick: provenance user, so it lands without a card
   completeTask: (task_id: string) =>
     callTool<Outcome>("complete_task", { task_id, source: "web UI", provenance: "user" }),
+  // your own commitment, for you or for an agent (owner "principal:<id>"): provenance user, so the judge alone checks it
+  addTask: (text: string, deadline: string, owner: string) =>
+    callTool<Outcome>("add_task", { text, deadline, owner, source: "web UI", provenance: "user" }),
   context: (task_id: string) => callTool<TaskContext>("get_context", { task_id }),
   whoIs: (name: string) => callTool<WhoIs>("who_is", { name }),
 };

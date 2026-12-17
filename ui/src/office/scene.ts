@@ -14,13 +14,14 @@ import type { Agent, Office, Seat } from "./model";
 
 type V3 = [number, number, number];
 /** public/office/layout.json, written with the Blender scene: glTF space (y up, metres, the room's front is +z). A
- *  `pos` is where a body's base stands; `rot_y` turns its face (+z) to where it looks. camera.fov: the horizontal angle,
- *  in degrees, kept on every screen. */
+ *  `pos` is where a body's base stands; `rot_y` turns its face (+z) to where it looks; `exit` is the floor point on
+ *  the way between a seat and the counter (the straight walks seat - exit - counter are clear). camera.fov: the
+ *  horizontal angle, in degrees, kept on every screen. waiting: the counter's spots, the middle one first. */
 export interface Layout {
   scale: number;
   camera: { pos: V3; target: V3; fov: number };
   ken: { pos: V3; rot_y: number };
-  seats: (Seat & { pos: V3; rot_y: number; pose: "sit" | "stand" | "armchair"; sign: V3 })[];
+  seats: (Seat & { pos: V3; rot_y: number; pose: "sit" | "stand" | "armchair"; sign: V3; exit: V3 })[];
   waiting: V3[];
   tray: V3;
   remote_screen: { pos: V3; w: number; h: number };
@@ -42,8 +43,8 @@ const kenFace = (pupils: boolean) => `<svg xmlns="http://www.w3.org/2000/svg" vi
 }<g transform="translate(5.5 23.3) scale(1.1)"><path d="${SMILE}" fill="#${INK}"/></g></g></svg>`;
 
 type Face = "base" | "read" | "glad" | "shut";
-interface Body { root: THREE.Object3D; face: THREE.BufferGeometry; top: number; width: number }
-interface Mascot { g: THREE.Group; inner: THREE.Group; faces: Record<Face, THREE.Texture>; fmat: THREE.MeshStandardMaterial }
+interface Body { root: THREE.Object3D; face: THREE.BufferGeometry; top: number; width: number; hand: THREE.Object3D | null }
+interface Mascot { g: THREE.Group; inner: THREE.Group; hands: THREE.Object3D[]; faces: Record<Face, THREE.Texture>; fmat: THREE.MeshStandardMaterial }
 interface Live { a: Agent; m: Mascot; route: THREE.Vector3[]; from: THREE.Vector3; place: string; yaw: number; blink: number; phase: number }
 
 export interface Scene { set(o: Office): void; dispose(): void }
@@ -53,7 +54,7 @@ export interface Scene { set(o: Office): void; dispose(): void }
 export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layout, pick: (key: string) => void): Promise<Scene> {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.toneMapping = THREE.AgXToneMapping;   // the lit things, as Blender drew them; the baked room is not tone mapped
   const gltf = new GLTFLoader();
   const load = (file: string) => gltf.loadAsync(ART + file).catch((): GLTF | null => null);
   const [room, body, props, env] = await Promise.all([load("room.glb"), load("mascot.glb"), load("props.glb"), environment(renderer)]);
@@ -61,6 +62,24 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#efe7da");
   scene.environment = env;
+  // the sun of the Blender scene (strength 7.5, low over the street): it falls in through the windows onto the lit things.
+  // Only the baked room casts, so the shadow map is drawn once.
+  const sun = new THREE.DirectionalLight("#fff0da", 7.5 * Math.PI);
+  sun.position.set(0.6, 0.85, -0.75).normalize().multiplyScalar(30).add(new V(0, 1, -0.5));
+  sun.target.position.set(0, 1, -0.5);
+  sun.castShadow = !!room;
+  Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 60 });
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.02;
+  scene.add(sun, sun.target);
+  // the side window by the notes nook (x = 8, z 0 to 2.4): its daylight on the armchair, as a lamp just inside it
+  const side = new THREE.PointLight("#fff1e0", 8);   // 8: the armchair close to ref.png
+  side.position.set(7.6, 2.0, 1.2);
+  if (room) scene.add(side);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   const textures: THREE.Texture[] = [];
   const S = layout.scale;
   const seats = new Map(layout.seats.map((s) => [s.id, s]));
@@ -69,7 +88,10 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   const roomRoot = room ? unlit(room.scene) : standInRoom(layout);
   scene.add(roomRoot);
   const chairs = new Map(layout.seats.map((s) => [s.id, roomRoot.getObjectByName(`chair_${s.id}`)]));
-  for (const c of chairs.values()) if (c) c.userData.y0 = c.rotation.y;
+  for (const c of chairs.values()) if (c) {
+    c.userData.y0 = c.rotation.y;
+    c.traverse((x) => (x.receiveShadow = true));
+  }
 
   // ── the bodies: one mascot, tinted for each agent, its face painted on ──
   const tpl = template(body);
@@ -91,26 +113,29 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   };
   function mascot(color: string, faces: Record<Face, THREE.Texture>, key: string, ken = false): Mascot {
     const g = new THREE.Group(), inner = new THREE.Group(), clone = tpl.root.clone(true);
-    clone.traverse((o) => {
+    const hands = tpl.hand ? [tpl.hand.clone(true), tpl.hand.clone(true)] : [];
+    for (const o of [clone, ...hands]) o.traverse((o) => {
       if (inside(o, "glasses")) o.visible = ken;
       else if (o instanceof THREE.Mesh) {
         o.material = (o.material as THREE.MeshStandardMaterial).clone();
         (o.material as THREE.MeshStandardMaterial).color.set(color);
       }
       o.userData.key = key;
+      o.receiveShadow = true;
     });
     const fmat = new THREE.MeshStandardMaterial({ map: faces.base, transparent: true, depthWrite: false, polygonOffset: true,
       polygonOffsetFactor: -4, roughness: 0.5 });
     const face = new THREE.Mesh(tpl.face, fmat);
     face.userData.key = key;
-    inner.add(clone, face);
-    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(tpl.width * 1.5, tpl.width * 1.5),
+    face.receiveShadow = true;
+    inner.add(clone, face, ...hands);
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(tpl.width * 1.25, tpl.width * 1.25),
       new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, toneMapped: false }));
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.004;
     g.add(inner, shadow);
     g.scale.setScalar(S);
-    return { g, inner, faces, fmat };
+    return { g, inner, hands, faces, fmat };
   }
 
   const ken = mascot(KEN, facesOf(" ken", (mood) => Promise.resolve(kenFace(mood !== "shut"))), "", true);   // "": no link
@@ -139,6 +164,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   const freeTpl = prop("free_sign", () => tent("FREE DESK"));
   const cardTpl = prop("card", () => new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.004, 0.18),
     new THREE.MeshStandardMaterial({ color: "#efe8d8", roughness: 0.8 })));
+  const cardH = new THREE.Box3().setFromObject(cardTpl).getSize(new V()).y;
   const signs = new THREE.Group(), tray = new THREE.Group();
   tray.position.fromArray(layout.tray);
   tray.userData.key = ":tray";
@@ -205,8 +231,6 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     const d = cam.clone().sub(p).setY(0).normalize().add(trayAt.clone().sub(p).setY(0).normalize().multiplyScalar(0.6));
     return Math.atan2(d.x, d.z);
   };
-  const beside = (s: Layout["seats"][number]) =>   // a step off the seat, on the floor, on the way to the counter
-    new V().fromArray(s.pos).add(new V(Math.cos(s.rot_y), 0, -Math.sin(s.rot_y)).multiplyScalar(0.7)).setY(0);
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   /** Takes a body or a zzz out of the scene, with its own materials (the geometry and the textures are shared). */
   const drop = (o: THREE.Object3D) => {
@@ -242,7 +266,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
         l.m.g.position.copy(goal);
         l.m.g.rotation.y = yaw;
       } else if (l.place !== place) {
-        l.route = atSeat || i < 0 ? [beside(seat), goal] : [goal];
+        l.route = atSeat || i < 0 ? [new V().fromArray(seat.exit), goal] : [goal];
         l.from = l.m.g.position.clone();
       }
       l.a = a;
@@ -251,7 +275,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       l.m.g.visible = a.doing !== "away";
       const dozing = a.doing === "dozing";
       if (dozing && !zzz.has(a.name)) {
-        const zs = [0, 1].map(() => {
+        const zs = [0].map(() => {
           const z = zzzTpl.clone(true);
           z.traverse((x) => {
             if (x instanceof THREE.Mesh || x instanceof THREE.Sprite) x.material = (x.material as THREE.Material).clone();
@@ -285,7 +309,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     tray.clear();
     for (let k = 0; k < Math.min(5, o.cards); k++) {
       const c = cardTpl.clone(true);
-      c.position.y = 0.006 + k * 0.012;
+      c.position.y = k * (cardH + 0.003);
       c.rotation.y = Math.sin(k * 2.1) * 0.25;
       c.traverse((x) => (x.userData.key = ":tray"));
       tray.add(c);
@@ -308,7 +332,8 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   let controls: OrbitControls | null = null;
   if (matchMedia("(pointer: fine)").matches) {
     controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.fromArray(layout.camera.target);
+    const aim = new V().fromArray(layout.camera.target).sub(cam);   // turn about where the view meets the floor
+    controls.target.copy(aim.y < 0 ? cam.clone().addScaledVector(aim, -cam.y / aim.y) : cam.clone().add(aim));
     Object.assign(controls, { enablePan: false, enableZoom: false, enableDamping: true, rotateSpeed: 0.35 });
     const s = new THREE.Spherical().setFromVector3(cam.clone().sub(controls.target));
     Object.assign(controls, { minAzimuthAngle: s.theta - 0.25, maxAzimuthAngle: s.theta + 0.25, minPolarAngle: s.phi - 0.12,
@@ -359,6 +384,21 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   const timer = new THREE.Timer();
   let t = 0;
   const v = new V();
+  /** The two mittens: at the sides (swinging when it walks), typing in front, or held together at the front. */
+  function hands(m: Mascot, pose: "side" | "type" | "front", swing: number) {
+    const R = tpl.width / 2, H = tpl.top;
+    m.hands.forEach((h, i) => {
+      const s = i ? 1 : -1;
+      if (pose === "type") {                             // on the desk, below the face: palms down, one hand up then the other
+        h.position.set(s * 0.32 * R, 0.27 * H + Math.max(0, s * swing) * 0.03, 1.02 * R);
+        h.rotation.set(Math.PI / 2, 0, 0);
+      } else {                                           // fingers down, palms in
+        h.position.set(pose === "front" ? s * 0.07 * R : s * 1.04 * R, (pose === "front" ? 0.36 : 0.34) * H,
+          pose === "front" ? 1.12 * R : swing * s * 0.12 * R);
+        h.rotation.set(Math.PI, (s * Math.PI) / 2, pose === "front" ? 0 : s * 0.25, "YXZ");
+      }
+    });
+  }
   function step(l: Live, dt: number, still: boolean) {
     const { g, inner, faces, fmat } = l.m;
     let face: Face = "base";
@@ -384,6 +424,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       const ph = t * 9 + l.phase;
       inner.position.y = Math.abs(Math.sin(ph)) * 0.06;
       inner.rotation.z = Math.sin(ph) * 0.09;
+      hands(l.m, "side", Math.sin(ph));
       fmat.map = faces.base;
       return;
     }
@@ -395,18 +436,22 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
         inner.position.y = w * Math.abs(Math.sin(p * 11)) * 0.012;
         inner.rotation.z = w * Math.sin(p * 2.3) * 0.035;
         face = still || p % 4 < 2.8 ? (still ? "glad" : "read") : "glad";
+        hands(l.m, "type", w * Math.sin(p * 14));
         break;
       case "waiting":                                    // standing at the counter, a gentle bob
         inner.position.y = w * (0.5 + 0.5 * Math.sin(p * 2.2)) * 0.025;
         inner.rotation.z = w * Math.sin(p * 1.1) * 0.02;
+        hands(l.m, "front", 0);
         break;
       case "dozing":                                     // slumped, slow breath, eyes shut
         inner.rotation.set(0.2, 0, 0.12);
         inner.scale.y = 1 + w * Math.sin(p * 0.9) * 0.02;
         face = "shut";
+        hands(l.m, "side", 0);
         break;
       default:                                           // idle: still, a slow breath
         inner.scale.y = 1 + w * Math.sin(p * 1.6) * 0.012;
+        hands(l.m, "side", 0);
     }
     if (!still && face !== "shut") {
       l.blink -= dt;
@@ -426,9 +471,10 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     step(kenLife, dt, still);
     for (const [name, zs] of zzz) {
       const g = live.get(name)!.m.g;
-      zs.forEach((z, i) => {
-        const k = still ? 0.35 + i * 0.3 : (t * 0.35 + i * 0.5) % 1;
-        z.position.copy(g.position).add(v.set(0.08 + k * 0.12, tpl.top * S + 0.08 + k * 0.4, 0));
+      zs.forEach((z, i) => {                            // rising over the head, fading in and out, turned to us
+        const k = still ? 0.5 : (t * 0.3 + i * 0.5) % 1;
+        z.position.copy(g.position).add(v.set(0.05, tpl.top * S + 0.05 + k * 0.25, 0));
+        z.rotation.y = Math.atan2(cam.x - z.position.x, cam.z - z.position.z);
         z.traverse((x) => {
           if (x instanceof THREE.Mesh || x instanceof THREE.Sprite) {
             Object.assign(x.material, { transparent: true, opacity: still ? 1 : Math.sin(k * Math.PI) });
@@ -574,19 +620,13 @@ async function environment(renderer: THREE.WebGLRenderer): Promise<THREE.Texture
   return env;
 }
 
-/** The room as Blender baked it: each material drawn as its texture (or colour), with no light. */
+/** The room as Blender baked it: its unlit meshes (KHR_materials_unlit) hold their light already, so they skip the tone
+ *  mapping. The chairs stay PBR, lit by env.hdr like the bodies. */
 function unlit(root: THREE.Object3D): THREE.Object3D {
   root.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return;
-    const m = o.material as THREE.MeshStandardMaterial;
-    if (m instanceof THREE.MeshBasicMaterial) {
-      m.toneMapped = false;
-      return;
-    }
-    const map = m.map ?? m.emissiveMap;
-    o.material = new THREE.MeshBasicMaterial({ map, color: map ? 0xffffff : m.color, transparent: m.transparent, opacity: m.opacity,
-      alphaTest: m.alphaTest, side: m.side, toneMapped: false });
-    m.dispose();
+    if (!(o instanceof THREE.Mesh) || !(o.material instanceof THREE.MeshBasicMaterial)) return;
+    o.material.toneMapped = false;
+    o.castShadow = !inside(o, "static_outside");   // the street does not shade the room
   });
   return root;
 }
@@ -621,10 +661,12 @@ function template(gltf: GLTF | null): Body {
     }
     root.add(main, glasses);
   }
+  const hand = root.getObjectByName("hand") ?? null;   // one mitten at the origin: each body gets two, posed
+  hand?.removeFromParent();
   root.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(main), size = box.getSize(new V()), s = size.x * 0.56;
   const face = new DecalGeometry(main, new V(0, box.min.y + size.y * 0.62, box.max.z), new THREE.Euler(), new V(s, s, size.z * 0.6));
-  return { root, face, top: box.max.y, width: size.x };
+  return { root, face, top: box.max.y, width: size.x, hand };
 }
 
 /** A box room for while room.glb is not there: the floor, two walls, a desk and a chair at each seat (chair_<id>), the

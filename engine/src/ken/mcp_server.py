@@ -366,6 +366,11 @@ def card_show(kind: str, subject: str | None, existing: str | None) -> dict:
         return out(f"Same {noun} as {other}?", f"Yes, the same {noun}", f"No, a different {noun}",
                    f"Added it to {other}", "Ken asks again, as a new record", f"Ken adds it to {other}",
                    "Ken asks again, as a new record")
+    if kind.startswith("agent:"):                     # a new caller of Ken (propose_agent): Yes or No, no edit
+        name = kind.split(":", 1)[1]
+        return out(f"Add the agent {name}?", "Add it", "Don't add it", f"Added the agent {name}", "Did not add it",
+                   f"Ken adds {name} with these rights and no token; the agent that asked takes its token once",
+                   "Nothing is made")
     if kind.startswith("links:"):                     # links only; the note stays as it is
         return out(f"Link {subject}?", "Yes, link it", "No, skip it", f"Linked {subject}", "Skipped it",
                    f"Ken links {subject}; its note stays", "Nothing changes")
@@ -414,6 +419,9 @@ def render_card(c: dict) -> str:
         out.append("   " + str(c["note"]).splitlines()[0])
     if c.get("items"):
         out += ["   " + ln for ln in gate._batch_note(c["items"]).splitlines()]
+    if a := c.get("agent"):
+        out.append(f"   rights: {', '.join(a['rights'])}" + (f" · platform: {a['platform']}" if a.get("platform") else ""))
+        out += [f"   first: {t}" for t in a.get("commitments") or []]
     out.append(f"   id {c['card_id']}")
     return "\n".join(out)
 
@@ -495,6 +503,11 @@ async def pending_cards(conversation_id: str = bus.MAIN, *, channel: str | None 
             card["json"] = {"proposed": _parsed(r["content"]), "current": _parsed(current)}
         if who not in ("ken", principals.OWNER_ID):         # the agent that asked reads the answer in its events
             card["show"]["effect"][1] += f"; {who} is told"
+        if r["ask_type"] == "agent":                        # the agent to add, as it is proposed: Yes or No
+            card["note"] = meta.get("why")
+            card["agent"] = {**{k: meta.get(k) for k in ("name", "rights", "platform", "why", "commitments")},
+                             "proposed_by": who}
+            card["answer"] = "decide(card_id, approved=true|false): an agent card takes no edit"
         if r["ask_type"] == "batch":
             card["items"] = meta.get("items") or []
             card["answer"] = ("ask keep / edit / drop per item, then decide(card_id, true, edited="
@@ -987,6 +1000,8 @@ def _card_about(kind: str) -> tuple[str, str]:
         return rec.split(".", 1)[0], title_of(rec)
     if head in ("task", "event"):                            # task:<text>, event:<text>
         return head + "s", rest
+    if head == "agent":                                      # agent:<name>: a new caller, not a ledger record
+        return "agents", rest
     return {"act": "tasks"}.get(head, "batch"), gate._card_label(kind, None)[0]
 
 
@@ -1435,8 +1450,9 @@ async def _mine() -> str | None:
 
 
 def _readable_card(kind: str) -> bool:
-    """A card shows only to a caller that may read the kind it is about, as a row in changes()."""
-    return _can(_card_about(kind)[0])
+    """A card shows only to a caller that may read the kind it is about, as a row in changes(). An agent card holds
+    only its proposal: it shows to whoever sees it (the owner, and the caller that raised it)."""
+    return kind.startswith("agent:") or _can(_card_about(kind)[0])
 
 
 async def cards(status: str = "open", since: str = "", until: str = "", before: str = "",
@@ -1639,7 +1655,7 @@ TOOL_NAMES = frozenset({"tasks", "get_context", "who_is", "find", "add_task", "c
                         "reschedule_task", "log_event", "remember", "forget", "tell", "pending", "decide",
                         "hydrate", "world", "schedule_task", "assign_task", "link_tasks", "events", "chat_history",
                         "inbox", "inbox_close", "inbox_apply", "inbox_chat", "changes", "reads", "cards", "card",
-                        "answer", "define_kind"})
+                        "answer", "define_kind", "propose_agent", "claim_agent"})
 
 # The right each tool and each plain-HTTP route needs (principals.RIGHTS). `allowed()` checks it on
 # every call; a tool or route missing here fails at build time and in the table test.
@@ -1655,6 +1671,9 @@ REQUIRES = {
     "log_event": "propose:events",
     **{t: "propose:any" for t in ("remember", "forget", "tell")},
     "define_kind": "propose",                           # a new namespace: only a caller that may propose every kind
+    # a new agent: any caller that proposes; it may give only the rights it holds (principals.lacking), and only
+    # the caller that proposed it takes its token
+    **{t: "propose:any" for t in ("propose_agent", "claim_agent")},
     **{t: "decide" for t in ("decide", "answer")},
     "reads": "decide",                                  # who read what: the owner's view, as who changed what
     **{t: "inbox" for t in ("inbox_chat", "inbox_apply", "inbox_close")},
@@ -1706,6 +1725,7 @@ TOOL_LABELS = {
     "cards": ("List cards", "read"), "card": ("Show a card", "read"), "answer": ("Answer a card", "write"),
     "discard_task": ("Drop a task", "remove"), "forget": ("Forget a saved belief", "remove"),
     "define_kind": ("Propose a record kind", "write"),
+    "propose_agent": ("Propose a new agent", "write"), "claim_agent": ("Take a new agent's token", "write"),
 }
 ICONS = (("https://kenninglabs.com/icon-192.png", "image/png", "192x192"), ("https://kenninglabs.com/icon-512.png", "image/png", "512x512"),
          ("https://kenninglabs.com/favicon.svg", "image/svg+xml", "any"))
@@ -1737,7 +1757,9 @@ def build_server():
                       "user works on it (schedule_task, start + minutes). A task is a commitment the user "
                       "made or accepted; advice or how-to steps from a chat are not tasks unless the user "
                       "says they will do them. If the user gives you commitments, call tasks(mine=true) at the "
-                      "start of each run, work them, and report each with tell(text, source, task_id)."))
+                      "start of each run, work them, and report each with tell(text, source, task_id). To add an "
+                      "agent, propose it with propose_agent; after the user's yes, call claim_agent(card_id) once "
+                      "for its token, then wire the new agent yourself."))
 
     def tool(name: str, description: str):
         title, does = TOOL_LABELS[name]                     # KeyError = a new tool with no label: add it above
@@ -1994,6 +2016,38 @@ def build_server():
         return await typed("define_kind", {"name": name, "plural": plural, "description": description,
                                            "fields": parsed}, source=source, ref=ref)
 
+    @tool(name="propose_agent", description=(
+        "Propose a new agent: a caller of Ken with its own name, rights and token. It is always a card: the agent "
+        "exists only after the user says yes. `name` = 1-40 characters: a-z, 0-9 and '-'. `rights` = a list, each a "
+        "right you hold yourself: read, propose, read:<kind>, propose:<kind> (a kind in tasks, events, people, projects, "
+        "assets, preferences, facts, decisions); decide, inbox and as-owner only if you hold them. A wider ask is "
+        "refused, and no card is made. `why` = one short sentence for the user. `platform` = where it runs (up to 40 "
+        "characters). `commitments` = up to 5 short texts: its first commitments, made on the yes. Refused too: a name "
+        "in use or with an open card, and a 4th open agent card of yours. After the yes, call claim_agent(card_id) "
+        "once to take its token."))
+    async def propose_agent_tool(name: str, rights: list[str], why: str, platform: str = "",
+                                 commitments: list[str] | None = None) -> str:
+        # the rights cap, at once and in words: a scoped caller gets no text from the engine (_scoped)
+        if lack := principals.lacking(await _principal(), rights if isinstance(rights, list) else []):
+            return json.dumps({"outcome": "forbidden", "cards": [], "text": "refused: you may not give rights you do "
+                                                                             f"not hold: {', '.join(lack)}; no card was made"})
+        return await typed("propose_agent", {"name": name, "rights": rights, "why": why, "platform": platform,
+                                             "commitments": commitments or []})
+
+    @tool(name="claim_agent", description=(
+        "Take the token of an agent you proposed with propose_agent, after the user said yes to its card: `card_id` = "
+        "that card's id. It works once, only for the caller that proposed it, and only within 7 days of the yes. The "
+        "token is in this answer only (Ken keeps its sha256): put it in the new agent's own config, and never log it "
+        "or tell it to Ken. A lost token: the user makes a new one on the agent's page (Replace the token)."))
+    async def claim_agent_tool(card_id: str) -> str:
+        p = await _principal()
+        got = await principals.claim(str(card_id or ""), p.id) if p else None
+        if got is None:
+            return json.dumps({"outcome": "refused", "text": "nothing to claim for this card id"})
+        name, token = got
+        return json.dumps({"outcome": "claimed", "name": name, "token": token,
+                           "text": f"the token of {name}: it is shown once. Wire {name} with it now"})
+
     @tool(name="forget", description=(
         "Forget a saved belief by kind and name (a card confirms). `at` = when this was said; older than "
         "the record's last update = `stale`, nothing forgotten. Search then no longer finds the record, nor an Ask "
@@ -2039,7 +2093,8 @@ def build_server():
         "that a yes would change; for a retire: or links: card, the record it names; null = a new record, or a "
         "record this caller may not read), `json` on a card about a kind or a record of a defined kind "
         "({proposed, current}: the JSON as stored, which an edit takes; `question` and `current` say it in words), "
-        "and the evidence [{ref, source}]: show the "
+        "`agent` on a card that adds an agent ({name, rights, platform, why, commitments, proposed_by}: show the "
+        "rights before the user answers), and the evidence [{ref, source}]: show the "
         "user where a card came from (the source tag, the ref as a link when it is a URL) before they decide. "
         "`show` = {question, yes, no, done: [if yes, if no], effect: [a yes does, a no does]}: the card in plain "
         "words, button labels that name the action, what each answer does (present tense) and the receipt it "

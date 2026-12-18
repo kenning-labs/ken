@@ -11,7 +11,7 @@ import { type GLTF, GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { TONES, features } from "../faces";
 import { SMILE } from "../kenart";
-import { type Act, type Spring, spring, sprung } from "./feel";
+import { type Act, type Spring, nextAct, spring, sprung } from "./feel";
 import { type Agent, type Office, type Seat, type View, ZOOM, frame as framing } from "./model";
 
 type V3 = [number, number, number];
@@ -57,19 +57,24 @@ const kenFace = (pupils: boolean) => `<svg xmlns="http://www.w3.org/2000/svg" vi
 
 type Face = "base" | "read" | "glad" | "shut";
 interface Body { root: THREE.Object3D; face: THREE.BufferGeometry; top: number; width: number }
+/** A body. held: the card it brings to the counter; hand: the things of its small actions (a mug, a phone; Ken's
+ *  binder), shown only while it uses them. */
 interface Mascot {
   g: THREE.Group; inner: THREE.Group; held: THREE.Object3D | null; shadow: THREE.Object3D;
-  faces: Record<Face, THREE.Texture>; fmat: THREE.MeshStandardMaterial;
+  faces: Record<Face, THREE.Texture>; fmat: THREE.MeshStandardMaterial; hand: Partial<Record<"mug" | "phone" | "binder", THREE.Object3D>>;
 }
 /** A body in the room. sq: its squash (a hover, a press), grow: its size (1, more under the pointer), look: its turn
  *  to the pointer, act: what it does now, from `t` seconds. */
 interface Live {
   a: Agent; m: Mascot; route: THREE.Vector3[]; from: THREE.Vector3; place: string; yaw: number; floor: number; blink: number; phase: number;
   sq: Spring; grow: Spring; look: number; act: { k: Act; t: number } | null;
+  /** next: when it may do something on its own; twist: the turn its action asks for; gaze: a point it turns to till
+   *  `until`; mark: the bubble over its head, and its size */
+  next: number; twist: number; gaze: { at: THREE.Vector3; until: number } | null; mark: THREE.Sprite | null; markS: Spring;
 }
 const life = (a: Agent, m: Mascot, at: THREE.Vector3, yaw: number, floor: number): Live => ({
   a, m, route: [], from: at.clone(), place: "", yaw, floor, blink: 2 + Math.random() * 3, phase: Math.random() * 10,
-  sq: sprung(), grow: sprung(1), look: 0, act: null,
+  sq: sprung(), grow: sprung(1), look: 0, act: null, next: 2 + Math.random() * 10, twist: 0, gaze: null, mark: null, markS: sprung(),
 });
 /** How long each action takes, in seconds. */
 const LEN: Record<Act, number> = { hi: 0.55, startle: 1.3, stretch: 1.6, look: 2.4, sip: 2, spin: 1.1, phone: 2.6, bulb: 2.2,
@@ -201,6 +206,20 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     }
     return set;
   };
+  // the things of the small actions, in a body's own space (its base at 0, its top at tpl.top)
+  const handTpl = (() => {
+    const T = tpl.top, Wd = tpl.width, thing = (geo: THREE.BufferGeometry, color: string, at: V3, rx = 0) => {
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.6 }));
+      m.position.set(at[0], at[1], at[2]);
+      m.rotation.x = rx;
+      return m;
+    };
+    return {
+      mug: thing(new THREE.CylinderGeometry(0.075, 0.065, 0.15, 20), "#c8775a", [0.28 * Wd, 0.36 * T, 0.5 * Wd]),
+      phone: thing(new THREE.BoxGeometry(0.12, 0.2, 0.02), "#26292f", [0, 0.4 * T, 0.6 * Wd], -0.6),
+      binder: thing(new THREE.BoxGeometry(0.3, 0.36, 0.07), "#27406f", [0, 0.42 * T, 0.62 * Wd], -0.3),
+    };
+  })();
   function mascot(color: string, faces: Record<Face, THREE.Texture>, key: string, ken = false): Mascot {
     const g = new THREE.Group(), inner = new THREE.Group(), clone = tpl.root.clone(true);
     clone.traverse((o) => {
@@ -224,7 +243,9 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       held.rotation.x = Math.PI / 2 - 0.3;
       held.traverse((o) => (o.userData.key = key));
     }
-    inner.add(clone, face, ...(held ? [held] : []));
+    const hand = ken ? { binder: handTpl.binder.clone() } : { mug: handTpl.mug.clone(), phone: handTpl.phone.clone() };
+    for (const o of Object.values(hand)) o.visible = false;
+    inner.add(clone, face, ...(held ? [held] : []), ...Object.values(hand));
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(tpl.width * 1.25, tpl.width * 1.25),
       new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, toneMapped: false }));
     shadow.rotation.x = -Math.PI / 2;
@@ -232,7 +253,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     shadow.renderOrder = 3;
     g.add(inner, shadow);
     g.scale.setScalar(S);
-    return { g, inner, held, shadow, faces, fmat };
+    return { g, inner, held, shadow, faces, fmat, hand };
   }
 
   const ken = mascot(KEN, facesOf(" ken", (mood) => Promise.resolve(kenFace(mood !== "shut"))), ":ken", true);
@@ -386,6 +407,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     for (const [name, l] of live) {
       if (o.agents.some((a) => a.name === name)) continue;
       drop(l.m.g);
+      if (l.mark) drop(l.mark);
       live.delete(name);
     }
     // the corners: one for each agent in the office, a rug of its colour; the others go
@@ -419,8 +441,13 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
         const [shape] = tone(a.slot);
         const m = mascot(`#${shape}`, facesOf(a.name, (mood) => features(a.name, INK, mood)), a.name);
         l = life(a, m, goal, yaw, 0);
+        l.mark = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, depthWrite: false, toneMapped: false }));
+        l.mark.center.set(0.5, 0);
+        l.mark.renderOrder = 10;
+        l.mark.visible = false;
+        l.mark.userData.key = a.name;
         live.set(a.name, l);
-        scene.add(m.g);
+        scene.add(m.g, l.mark);
       }
       const atSeat = l.place.startsWith("seat:");
       if (!l.place || motion.matches || (atSeat && l.place !== `seat:${s.id}` && i < 0) || l.a.doing === "away" || a.doing === "away") {
@@ -507,7 +534,8 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     const r = canvas.getBoundingClientRect();
     ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ptr, camera);
-    const targets = [ken.g, ...[...live.values()].filter((l) => l.m.g.visible).map((l) => l.m.g), tray, ...(screen?.visible ? [screen] : [])];
+    const shown = [...live.values()].filter((l) => l.m.g.visible);
+    const targets = [ken.g, ...shown.map((l) => l.m.g), ...shown.flatMap((l) => (l.mark?.visible ? [l.mark] : [])), tray, ...(screen?.visible ? [screen] : [])];
     for (const x of ray.intersectObjects(targets, true)) {
       for (let o: THREE.Object3D | null = x.object; o; o = o.parent) if (typeof o.userData.key === "string") return o.userData.key;
     }
@@ -626,6 +654,23 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     if (!motion.matches && l.m.g.visible) l.act = { k, t: 0 };
   };
 
+  // ── dust in the light of the windows (on the back wall, from x -0.5 to 5): a few dozen soft specks that drift down
+  //    the beams, in front of them (none with reduced motion) ──
+  const MOTES = 36, dust = new Float32Array(MOTES * 3), seeds = Array.from({ length: MOTES }, () => [Math.random(), Math.random(), Math.random(), Math.random() * 9] as const);
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute("position", new THREE.BufferAttribute(dust, 3));
+  const dustMat = new THREE.PointsMaterial({ color: "#fff1d0", transparent: true, opacity: 0.6, depthWrite: false, toneMapped: false,
+    blending: THREE.AdditiveBlending, map: canvasTexture(32, 32, (x) => {
+      const g = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+      g.addColorStop(0, "rgba(255,255,255,1)");
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      x.fillStyle = g;
+      x.fillRect(0, 0, 32, 32);
+    }) });
+  const motes = new THREE.Points(dustGeo, dustMat);
+  motes.frustumCulled = false;
+  scene.add(motes);
+
   // ── each frame ──
   const timer = new THREE.Timer();
   let t = 0;
@@ -649,6 +694,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
         g.position.copy(next);
         l.from = next.clone();
         l.route.shift();
+        if (!l.route.length && l.place.startsWith("counter")) arrive(l);
       } else {
         g.position.addScaledVector(d.normalize(), stride);
         g.position.y = THREE.MathUtils.lerp(l.from.y, next.y, 1 - (dist - stride) / leg);
@@ -663,9 +709,11 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       // a body that is awake turns up to 15° to the pointer's point on the floor; the one under it, to you
       const awake = !still && l.a.doing !== "dozing" && l.a.doing !== "away";
       const toward = (x: number, z: number, most: number) => clamp(wrap(Math.atan2(x - g.position.x, z - g.position.z) - l.yaw), most);
-      const want = !awake ? 0 : hover === key ? toward(cam.x, cam.z, 0.5) : aim ? toward(aim.x, aim.z, 0.26) : 0;
+      if (l.gaze && t > l.gaze.until) l.gaze = null;
+      const want = !awake ? 0 : l.gaze ? toward(l.gaze.at.x, l.gaze.at.z, 1.4) : hover === key ? toward(cam.x, cam.z, 0.5)
+        : aim ? toward(aim.x, aim.z, 0.26) : 0;
       l.look += (want - l.look) * Math.min(1, dt * 5);
-      g.rotation.y += wrap(l.yaw + l.look - g.rotation.y) * Math.min(1, dt * 6);
+      g.rotation.y += wrap(l.yaw + l.look + l.twist - g.rotation.y) * Math.min(1, dt * 6);
       const w = still ? 0 : 1, p = t + l.phase;
       switch (l.a.doing) {
         case "working":                                  // leaning in, a quick busy jiggle, reading then glad
@@ -678,9 +726,9 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
           inner.position.y = w * (0.5 + 0.5 * Math.sin(p * 2.2)) * 0.025;
           inner.rotation.z = w * Math.sin(p * 1.1) * 0.02;
           break;
-        case "dozing":                                   // slumped, slow breath, eyes shut
-          inner.rotation.set(0.2, 0, 0.12);
-          inner.scale.y = 1 + w * Math.sin(p * 0.9) * 0.02;
+        case "dozing":                                   // slumped, slow breath, eyes shut, a nod now and then
+          inner.rotation.set(0.2 + w * 0.12 * Math.max(0, Math.sin(p * 0.8)) ** 16, 0, 0.12);
+          inner.scale.y = 1 + w * Math.sin(p * 0.9) * 0.025;
           face = "shut";
           break;
         default:                                         // idle: still, a slow breath
@@ -691,8 +739,16 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
         if (l.blink < 0.12) face = "shut";
         if (l.blink <= 0) l.blink = 2.5 + Math.random() * 3;
       }
+      if (!still && !l.act && t >= l.next) {             // now and then, a small thing of its own
+        const sit = l.place.startsWith("seat:") && spots.get(l.place.slice(5))?.pose !== "stand";
+        const n = nextAct(l === kenLife ? "ken" : l.a.doing, sit, Math.random);
+        l.next = t + n.wait;
+        if (n.act) act(l, n.act);
+      }
     }
     // on top: what it does now, and the squash of a hover or a press
+    for (const o of Object.values(l.m.hand)) o.visible = false;
+    l.twist = 0;
     if (l.act) face = actOn(l, dt) ?? face;
     spring(l.sq, pressed === key ? -0.1 : 0, dt, 420, 14);
     spring(l.grow, hover === key ? 1.04 : 1, dt, 300, 18);
@@ -702,7 +758,8 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   }
   /** An action's frame, on top of the body's state: u runs from 0 to 1. Returns the face it shows, if any. */
   function actOn(l: Live, dt: number): Face | undefined {
-    const a = l.act!, u = (a.t += dt) / LEN[a.k], { inner } = l.m, arc = Math.sin(Math.PI * Math.min(1, u));
+    const a = l.act!, u = (a.t += dt) / LEN[a.k], { inner, hand } = l.m, arc = Math.sin(Math.PI * Math.min(1, u));
+    const show = (o: THREE.Object3D | undefined) => o && (o.visible = true);
     if (u >= 1) return void (l.act = null);
     switch (a.k) {
       case "hi":                                         // a small hop, glad
@@ -715,9 +772,108 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
         inner.position.y += u < 0.3 ? 0.2 * Math.sin((Math.PI * u) / 0.3) : 0;
         return u < 0.75 ? "base" : "shut";
       }
+      case "stretch":                                    // up tall and thin, leaning back, eyes shut at the top
+        inner.scale.y *= 1 + 0.1 * arc;
+        inner.scale.x *= 1 - 0.04 * arc;
+        inner.scale.z *= 1 - 0.04 * arc;
+        inner.rotation.x -= 0.14 * arc;
+        return arc > 0.6 ? "shut" : undefined;
+      case "look":                                       // a look round: one side, then the other
+        l.twist = 0.7 * Math.sin(2 * Math.PI * u);
+        return undefined;
+      case "sip":                                        // the mug up, a lean back, eyes shut, then glad
+        show(hand.mug);
+        hand.mug?.position.setY(tpl.top * (0.36 + 0.2 * arc));
+        inner.rotation.x -= 0.1 * arc;
+        return u > 0.8 ? "glad" : arc > 0.7 ? "shut" : undefined;
+      case "spin":                                       // a turn round in the chair
+        inner.rotation.y = 2 * Math.PI * (u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2);
+        return "glad";
+      case "phone":                                      // head down to the phone
+        show(hand.phone);
+        inner.rotation.x += 0.16 * arc;
+        return "read";
+      case "bulb":                                       // thinking (the bubble), then an idea: a hop, glad
+        inner.position.y += u > 0.5 && u < 0.65 ? 0.07 * Math.sin((Math.PI * (u - 0.5)) / 0.15) : 0;
+        return u > 0.5 ? "glad" : "read";
+      case "file":                                       // Ken: to the shelf, a binder out, back to us, reading it
+        l.twist = u < 0.45 ? SHELF : 0;
+        inner.rotation.x += u > 0.2 && u < 0.45 ? 0.12 * Math.sin((Math.PI * (u - 0.2)) / 0.25) : 0;
+        if (u > 0.38 && u < 0.96) show(hand.binder);
+        return u > 0.5 ? "read" : undefined;
+      case "wave":                                       // a rock from side to side, glad
+        inner.rotation.z += 0.12 * Math.sin(u * Math.PI * 6) * arc;
+        inner.position.y += 0.03 * arc;
+        return "glad";
       default:
         return undefined;
     }
+  }
+  // Ken's turn to his shelf: away from the counter's middle
+  const SHELF = wrap(Math.atan2(layout.ken.pos[0] - layout.counter.center[0], layout.ken.pos[2] - layout.counter.center[2]) - layout.ken.rot_y);
+  /** A body reached the counter: Ken turns to it and waves (with a binder in hand, he only turns). */
+  function arrive(l: Live) {
+    kenLife.gaze = { at: l.m.g.position, until: t + 2.4 };
+    if (kenLife.act?.k !== "file") act(kenLife, "wave");
+  }
+  // the bubbles over the heads: thinking (three dots that run), then an idea (a bulb)
+  const bubble = (draw: (x: CanvasRenderingContext2D) => void) => canvasTexture(128, 128, (x) => {
+    x.fillStyle = "#fff";
+    x.shadowColor = "rgba(31,31,28,0.3)";
+    x.shadowBlur = 6;
+    x.shadowOffsetY = 2;
+    x.beginPath();
+    x.roundRect(12, 22, 104, 66, 33);
+    x.arc(44, 100, 9, 0, Math.PI * 2);
+    x.fill();
+    x.beginPath();
+    x.arc(32, 117, 5, 0, Math.PI * 2);
+    x.fill();
+    x.shadowColor = "transparent";
+    draw(x);
+  });
+  const DOTS = [0, 1, 2].map((n) => bubble((x) => {
+    for (let i = 0; i < 3; i++) {
+      x.fillStyle = i === n ? "#1f1f1c" : "#bdb9b0";
+      x.beginPath();
+      x.arc(40 + i * 24, 55, 8, 0, Math.PI * 2);
+      x.fill();
+    }
+  }));
+  const BULB = bubble((x) => {
+    x.fillStyle = "#f2b630";
+    x.beginPath();
+    x.arc(64, 49, 17, 0, Math.PI * 2);
+    x.fill();
+    x.fillStyle = "#7d7a73";
+    x.fillRect(57, 64, 14, 11);
+    x.strokeStyle = "#f2b630";
+    x.lineWidth = 4;
+    x.lineCap = "round";
+    for (const a of [-2.4, -1.57, -0.74]) {
+      x.beginPath();
+      x.moveTo(64 + Math.cos(a) * 24, 49 + Math.sin(a) * 24);
+      x.lineTo(64 + Math.cos(a) * 31, 49 + Math.sin(a) * 31);
+      x.stroke();
+    }
+  });
+  /** The bubble over a body's head now, if any. */
+  function badge(l: Live): THREE.Texture | null {
+    const a = l.act;
+    if (a?.k === "bulb") return a.t / LEN.bulb < 0.5 ? DOTS[Math.floor(t * 5) % 3]! : BULB;
+    return null;
+  }
+  function mark(l: Live, dt: number, still: boolean) {
+    const m = l.mark;
+    if (!m) return;
+    const tex = l.m.g.visible && !l.route.length ? badge(l) : null, mat = m.material;
+    if (tex && (!m.visible || (tex === BULB) !== (mat.map === BULB))) l.markS = sprung(still ? 1 : 0.3);   // it pops in
+    m.visible = !!tex;
+    if (!tex) return;
+    mat.map = tex;
+    const s = 0.34 * (still ? 1 : spring(l.markS, 1, dt, 320, 13)), inner = l.m.inner;
+    m.scale.set(s, s, 1);
+    m.position.copy(l.m.g.position).add(v.set(0, (tpl.top * inner.scale.y + inner.position.y) * S + 0.05, 0));
   }
   const kenLife = life({ name: ":ken", slot: 0, doing: "idle", seat: null, cards: 0 }, ken, ken.g.position, layout.ken.rot_y, layout.ken.pos[1]);
   kenLife.place = "ken";
@@ -747,8 +903,20 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
         localStorage.setItem(KEY, JSON.stringify({ z: zoom, cx, cy }));
       } catch { /* private mode: the view is not kept */ }
     }
-    for (const l of live.values()) step(l, dt, still);
+    for (const l of live.values()) {
+      step(l, dt, still);
+      mark(l, dt, still);
+    }
     step(kenLife, dt, still);
+    motes.visible = !still;
+    if (!still && crop) {                                // the dust drifts in the light
+      for (let i = 0; i < MOTES; i++) {
+        const [a, b, c, ph] = seeds[i]!, f = b + 0.06 * Math.sin(t * 0.08 * (1 + c) + ph);   // f: how far down the beam
+        dust.set([-0.3 + a * 5 + 0.15 * Math.sin(t * 0.11 + ph), 2.5 - 1.9 * f, -4.45 + 1.5 * f + 0.3 * c + 0.08 * Math.sin(t * 0.15 + ph * 3)], i * 3);
+      }
+      dustGeo.attributes.position!.needsUpdate = true;
+      dustMat.size = 11 * (bw / crop.w) * renderer.getPixelRatio();
+    }
     for (const [k, x] of things) {                       // the tray and the screen: a hover lifts, a press squashes
       spring(x.s, pressed === k ? -0.08 : hover === k ? 0.05 : 0, dt, 420, 14);
       x.o.scale.copy(x.base).multiplyScalar(1 + x.s.x);

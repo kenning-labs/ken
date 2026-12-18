@@ -15,6 +15,7 @@ const NAV: { to: string; label: string; icon: IconName; tab: boolean }[] = [
   { to: "/ledger", label: "Ledger", icon: "ledger", tab: true },
   { to: "/analytics", label: "Analytics", icon: "chart", tab: false },
   { to: "/agents", label: "Agents", icon: "agents", tab: true },
+  { to: "/office", label: "Office", icon: "office", tab: false },
   { to: "/settings", label: "Settings", icon: "settings", tab: false },
 ];
 

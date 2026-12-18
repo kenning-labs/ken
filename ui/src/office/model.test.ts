@@ -33,13 +33,11 @@ describe("office", () => {
       ["head-of-content", "creator"], ["x-poster", "desk1"], ["builder", "coder"], ["notes", "notes"], ["codex", "desk2"],
       ["a", "desk3"], ["b", "desk4"], ["c", "desk5"]]);
     expect(o.remote.map((a) => [a.name, a.seat])).toEqual([["d", null], ["e", null]]);
-    expect(o.free).toEqual([]);
   });
 
-  it("puts an agent in a free corner when the desks are full, and lists the free seats", () => {
+  it("puts an agent in a free corner when the desks are full", () => {
     const o = office(["a", "b", "c", "d", "e", "f", "g"].map((n) => agent(n, 1)), [], SEATS, NOW);
     expect(o.agents.map((a) => a.seat)).toEqual(["desk1", "desk2", "desk3", "desk4", "desk5", "creator", "coder"]);
-    expect(o.free).toEqual(["notes"]);
   });
 
   it("finds a corner from a word in the name, not from a letter inside one", () => {

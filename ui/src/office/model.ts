@@ -13,8 +13,8 @@ export interface Seat { id: string; kind: SeatKind }
 /** slot: the agent's place in the tokens list, which gives its colour everywhere in the UI. seat: null on the screen. */
 export interface Agent { name: string; slot: number; doing: Doing; seat: string | null; cards: number }
 /** agents: the ones in the room, in the order of their slots. remote: the ones past the room's seats, on the screen.
- *  free: the seats with no agent. cards: all the open cards (the tray). */
-export interface Office { agents: Agent[]; remote: Agent[]; free: string[]; cards: number }
+ *  cards: all the open cards (the tray). */
+export interface Office { agents: Agent[]; remote: Agent[]; cards: number }
 
 export function doing(p: Principal, cards: number, now: number): Doing {
   if (p.paused) return "away";
@@ -57,7 +57,7 @@ export function office(principals: Principal[], cards: Pick<Card, "who">[], seat
   }
   for (const a of room) if (!a.seat) take(a, (s) => s.kind === "desk");
   for (const a of room) if (!a.seat) take(a, () => true);
-  return { agents: room, remote: all.slice(seats.length), free: [...free], cards: cards.length };
+  return { agents: room, remote: all.slice(seats.length), cards: cards.length };
 }
 
 // ── ?demo: invented agents, each one in its next state every few seconds, at its own time ──

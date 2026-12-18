@@ -14,9 +14,10 @@ vi.mock("../api", async (real) => ({
   api: { pending: vi.fn(), changes: vi.fn(), reads: vi.fn(), tasks: vi.fn(), addTask: vi.fn() },
   tokens: { list: vi.fn() },
 }));
+const room = vi.hoisted(() => ({ gave: vi.fn(), zoomBy: vi.fn() }));
 vi.mock("./scene", () => ({
   ART: "/office/",
-  mount: () => Promise.resolve({ set: () => {}, zoomBy: () => {}, fit: () => {}, select: () => {}, answered: () => {}, gave: () => {}, dispose: () => {} }),
+  mount: () => Promise.resolve({ set: () => {}, zoomBy: room.zoomBy, fit: () => {}, select: () => {}, answered: () => {}, gave: room.gave, dispose: () => {} }),
 }));
 const mapi = vi.mocked(api);
 const NOW = Date.now();
@@ -72,5 +73,21 @@ describe("Office", () => {
     fireEvent.click(screen.getByRole("button", { name: "Assign" }));
     await waitFor(() => expect(mapi.addTask).toHaveBeenCalledWith("Post the launch thread", "", "principal:writer"));
     expect(await screen.findByText("Given to writer. It sees it at its next call.")).toBeTruthy();
+    expect(room.gave).toHaveBeenCalledWith("writer");   // the paper plane
+  });
+
+  it("opens by key, closes with Esc, zooms with +, and keeps the sound choice", async () => {
+    show("/office");
+    const speaker = await screen.findByRole("button", { name: "Sounds" });
+    fireEvent.keyDown(window, { key: "1" });
+    await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/office?p=writer"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.getByTestId("at").textContent).toBe("/office"));
+    fireEvent.keyDown(window, { key: "+" });
+    expect(room.zoomBy).toHaveBeenCalledWith(1.25);
+    expect(speaker.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(speaker);
+    expect(speaker.getAttribute("aria-pressed")).toBe("true");
+    expect(localStorage.getItem("ken-office-sound")).toBe("1");
   });
 });

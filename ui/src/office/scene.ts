@@ -13,6 +13,7 @@ import { TONES, features } from "../faces";
 import { SMILE } from "../kenart";
 import { type Act, type Spring, nextAct, spring, sprung } from "./feel";
 import { type Agent, type Office, type Seat, type View, ZOOM, frame as framing } from "./model";
+import { play } from "./sound";
 
 type V3 = [number, number, number];
 /** A spot for one agent: `pos` and `rot_y` place its corner (rot_y 0 faces +z); `seat` is where its body's base is
@@ -596,6 +597,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       const k = hit(e);
       aim = ray.ray.intersectPlane(ground, aimAt);
       if (k !== hover) poke(k, 1.3);
+      if (k && k !== hover) play("tick");
       hover = k;
       canvas.style.cursor = k ? "pointer" : zoom > ZOOM.min ? "grab" : "";
       for (const el of labels.children) el.classList.toggle("hv", !!k && (el as HTMLElement).dataset.k === k);
@@ -635,6 +637,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     if (moved > 5) return;                               // the end of a drag, not a click
     const k = hit(e);
     if (!k) return;
+    play("pop");
     clearTimeout(later);
     if (motion.matches) pick(k);
     else later = window.setTimeout(() => pick(k), 90);  // the bounce first, then the panel
@@ -878,7 +881,10 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     fly(card(), 0.6, (u, o) => {
       o.position.lerpVectors(from, to, u).y += 0.35 * Math.sin(Math.PI * u);
       o.rotation.set(2 * Math.PI * u, 0, 0);
-    }, () => burst(to, 4, "puff"));
+    }, () => {
+      burst(to, 4, "puff");
+      play("ding");
+    });
   }
   const trayTop = () => new V().fromArray(layout.tray).add(v.set(0, Math.min(5, tray.children.length) * (cardH + 0.003) + 0.01, 0));
   const card = () => {
@@ -971,6 +977,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       const hands = ken.inner.localToWorld(new V(0, 0.45 * tpl.top, 0.7 * tpl.width));
       const shelf = new V().fromArray(layout.ken.pos).add(v.set(Math.sin(layout.ken.rot_y + SHELF) * 0.9, 1.1, Math.cos(layout.ken.rot_y + SHELF) * 0.9));
       kenLife.gaze = { at: from, until: t + 1 };
+      play("whoosh");
       fly(card(), 0.55, (u, o) => {
         o.position.lerpVectors(from, hands, u).y += 0.5 * Math.sin(Math.PI * u);
         o.rotation.set(-Math.PI * u, 0, 0.6 * u);
@@ -983,11 +990,13 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       });
       if (l) {
         act(l, "cheer");
+        play("cheer");
         const [shape] = tone(l.a.slot);
         burst(l.m.g.position.clone().add(v.set(0, tpl.top * S, 0)), 32, "confetti", [`#${shape}`, `#${TONES.light[l.a.slot % TONES.light.length]![0]}`, "#fffaf0"]);
       }
     } else {                                            // the card flutters down and is gone in a poof
       // (to the side, past the body in front of the counter: along the screen's right, (1, 0, -1))
+      play("whoosh");
       const floor = layout.counter.dais_h, sway = Math.random() * 6, side = (u: number) => 0.55 * u + 0.12 * Math.sin(u * 7 + sway) * u;
       fly(card(), 1.1, (u, o) => {
         o.position.copy(from).add(v.set(side(u), 0.2 * Math.sin(Math.PI * Math.min(1, u * 2.5)) - (from.y - floor) * u * u, -side(u)));
@@ -1002,6 +1011,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     if (!l || motion.matches || !l.m.g.visible) return;
     const from = trayTop().add(v.set(0, 0.25, 0)), aim = new V(), was = new V();
     const target = () => aim.copy(l.m.g.position).add(v.set(0, tpl.top * S * 0.75, 0));
+    play("whoosh");
     const plane = new THREE.Mesh(planeGeo, planeMat);
     plane.scale.setScalar(1.8);
     fly(plane, THREE.MathUtils.clamp(from.distanceTo(target()) / 3.2, 0.9, 1.8), (u, o) => {
@@ -1011,6 +1021,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     }, () => {
       act(l, "catch");
       burst(target(), 4, "puff");
+      play("pop");
     });
   }
   // the bubbles over the heads: thinking (three dots that run), then an idea (a bulb)

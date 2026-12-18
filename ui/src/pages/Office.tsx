@@ -14,6 +14,7 @@ import { DueRail } from "../home/DueRail";
 import "../home/home.css";
 import { NeedsYou } from "../home/NeedsYou";
 import { keyDo } from "../office/feel";
+import { setSound, sound } from "../office/sound";
 import { type Agent, type Doing, type Office as Room, demo, office } from "../office/model";
 import "../office/office.css";
 import { ART, type Layout, type Scene, mount } from "../office/scene";
@@ -60,6 +61,7 @@ export function Office() {
   const host = useRef<HTMLDivElement>(null), labels = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<Scene | null>(null);
   const [failed, setFailed] = useState(false);
+  const [loud, setLoud] = useState(sound.on);   // the room's sounds: off until you turn them on
   useEffect(() => {
     if (!layout.data || !host.current || !labels.current) return;
     let gone = false, made: Scene | null = null;
@@ -97,7 +99,7 @@ export function Office() {
   useEffect(() => {
     if (!scene) return;
     const down = (e: KeyboardEvent) => {
-      const at = e.target as HTMLElement | null;
+      const at = e.target instanceof Element ? e.target : null;
       if (e.ctrlKey || e.metaKey || e.altKey || at?.closest("input, textarea, select, [contenteditable=true]")) return;
       const k = keyDo(e.key, keys.current.seated);
       if (!k || ("close" in k && (!keys.current.open || e.defaultPrevented))) return;
@@ -135,11 +137,26 @@ export function Office() {
           <button type="button" className="ib" aria-label="Zoom in" onClick={() => scene.zoomBy(1.25)}><Icon name="plus" /></button>
           <button type="button" className="ib" aria-label="Zoom out" onClick={() => scene.zoomBy(0.8)}><span aria-hidden="true">−</span></button>
           <button type="button" className="ib" aria-label="Fit the whole room" onClick={() => scene.fit()}><span aria-hidden="true">Fit</span></button>
+          <button type="button" className="ib" aria-label="Sounds" aria-pressed={loud} title={loud ? "Sounds on" : "Sounds off"}
+            onClick={() => {
+              setSound(!loud);
+              setLoud(!loud);
+            }}><Speaker on={loud} /></button>
         </div>
       )}
       {!scene && <p className="ofw">Opening the office…</p>}
       {panel && (isDemo ? <Panel {...panel} /> : <LivePanel {...panel} />)}
     </div>
+  );
+}
+
+/** The speaker: with its waves when the sounds are on, crossed out when they are off. */
+function Speaker({ on }: { on: boolean }) {
+  return (
+    <svg className="si" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" />
+      {on ? <path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.5a7.8 7.8 0 0 1 0 11" /> : <path d="M16 9.5l5 5M21 9.5l-5 5" />}
+    </svg>
   );
 }
 

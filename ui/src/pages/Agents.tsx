@@ -8,7 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { type Card, type Change, type Principal, api, tokens } from "../api";
-import { type Flip, RightsTable, WEB_READ, canPropose, canRead, rightsLine, trustWord, where } from "../agents/rights";
+import { type Flip, RightsTable, WEB_READ, canPropose, canRead, rightsTrust, trustWord, where } from "../agents/rights";
 import "../agents/agents.css";
 import { Face, Icon, Peek, State } from "../parts";
 import { KINDS, dueLabel, kindOfNoun } from "../ledger/data";
@@ -20,8 +20,6 @@ const agent = (id: string) => ({ key: id, kind: "agent" as const, name: id });
 const plural = (n: number, w: string) => `${n} ${n === 1 ? w : `${w}s`}`;
 const waitsW = (n: number) => `${n} ${n === 1 ? "waits" : "wait"} for you`;
 const SHOW = 5;   // the week's rows before "Show all"
-/** "Reads all · proposes all · asks first": trust only for an agent that may propose. */
-const rightsTrust = (rights: string[]) => canPropose(rights) ? `${rightsLine(rights)} · ${trustWord(rights)}` : rightsLine(rights);
 
 export function lastUsed(p: Principal): number | null {
   return Math.max(0, ...p.tokens.map((t) => t.last_used_at ?? 0)) || null;
@@ -225,6 +223,7 @@ export function AgentPage() {
             <div>
               <h1 tabIndex={-1}>{name}</h1>
               <p>{meta}</p>
+              {p.proposed_by && <p>Proposed by {p.proposed_by === "owner" ? "you" : p.proposed_by} · approved {shortDate(p.created_at)}</p>}
             </div>
           </div>
 

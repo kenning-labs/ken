@@ -254,6 +254,40 @@ describe("a card about a kind", () => {
   });
 });
 
+describe("a card that adds an agent", () => {
+  const agentCard: Card = {
+    card_id: "a1", kind: "agent:researcher", type: "agent", title: "New agent", subject: "researcher", at: isoLocal(NOW - 60_000),
+    who: "writer", question: "Add the agent researcher?", current: null, note: "Finds launch threads for the morning posts",
+    agent: { name: "researcher", rights: ["read:tasks", "propose:tasks"], platform: "Claude Code", why: "Finds launch threads for the morning posts",
+      commitments: ["Find three launch threads", "Draft one reply for each"], proposed_by: "writer" },
+    show: { question: "Add the agent researcher?", yes: "Add it", no: "Don't add it", done: ["Added the agent researcher", "Did not add it"],
+      effect: ["Ken adds researcher with these rights and no token; the agent that asked takes its token once", "Nothing is made; writer is told"] },
+  };
+
+  it("shows the platform, the rights in the Agents page's words, the first commitments and who proposed it", async () => {
+    mock.pending.mockResolvedValue([agentCard]);
+    renderHome();
+    expect(await screen.findByText("Add the agent researcher?")).toBeTruthy();
+    const dl = document.querySelector(".nc dl[aria-label='The agent']")!;
+    const rows = [...dl.querySelectorAll("div")].map((d) => `${d.querySelector("dt")!.textContent}=${d.querySelector("dd")!.textContent}`);
+    expect(rows).toEqual(["Platform=Claude Code", "Rights=Reads commitments · proposes commitments · asks first",
+      "Commitments=Find three launch threadsDraft one reply for each"]);
+    const by = document.querySelector(".nc .by")!.textContent;
+    expect(by).toMatch(/^Proposed by writer · Finds launch threads for the morning posts/);
+    expect(screen.getByRole("button", { name: "Add it" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Don't add it" })).toBeTruthy();
+    expect(document.querySelector(".nslot")!.textContent).not.toMatch(/[{}[\]]|read:tasks/);   // words, never the raw rights
+  });
+
+  it("sends a plain yes: an agent card takes no edit", async () => {
+    mock.pending.mockResolvedValue([agentCard]);
+    mock.decide.mockResolvedValue({ outcome: "applied" });
+    renderHome();
+    fireEvent.click(await screen.findByRole("button", { name: "Add it" }));
+    await waitFor(() => expect(mock.decide).toHaveBeenCalledWith("a1", true, false));
+  });
+});
+
 describe("Since you left", () => {
   it("always shows your lane, empty or not", async () => {
     const lanes = buildLanes({ changes: [], cards: [], tasks: [], session: EMPTY, since: NOW - 1e6, now: NOW });

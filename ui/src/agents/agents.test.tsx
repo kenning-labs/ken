@@ -173,6 +173,18 @@ describe("An agent's page", () => {
     await waitFor(() => expect(mtok.setRights).toHaveBeenCalledTimes(2));
   });
 
+  it("says who proposed an agent from a card, and when you said yes; no token yet", async () => {
+    mtok.list.mockResolvedValue([agent("researcher", { proposed_by: "writer", rights: ["read:tasks"], tokens: [] }), agent("writer")]);
+    show("/agents/researcher");
+    const head = (await screen.findByRole("heading", { level: 1, name: "researcher" })).parentElement!;
+    expect(within(head).getByText(/^Proposed by writer · approved /)).toBeTruthy();
+    expect(within(head).getByText(/no live token/)).toBeTruthy();
+    cleanup();
+    show("/agents/writer");                                                  // plugged in by hand: no such line
+    await screen.findByRole("heading", { level: 1, name: "writer" });
+    expect(screen.queryByText(/^Proposed by/)).toBeNull();
+  });
+
   it("says so for a name with no token", async () => {
     mtok.list.mockResolvedValue([]);
     show("/agents/ghost");

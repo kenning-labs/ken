@@ -16,7 +16,7 @@ vi.mock("../api", async (real) => ({
 }));
 vi.mock("./scene", () => ({
   ART: "/office/",
-  mount: () => Promise.resolve({ set: () => {}, zoomBy: () => {}, fit: () => {}, dispose: () => {} }),
+  mount: () => Promise.resolve({ set: () => {}, zoomBy: () => {}, fit: () => {}, select: () => {}, dispose: () => {} }),
 }));
 const mapi = vi.mocked(api);
 const NOW = Date.now();

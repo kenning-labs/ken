@@ -13,6 +13,7 @@ import { type Answers, useAnswers } from "../home/answers";
 import { DueRail } from "../home/DueRail";
 import "../home/home.css";
 import { NeedsYou } from "../home/NeedsYou";
+import { keyDo } from "../office/feel";
 import { type Agent, type Doing, type Office as Room, demo, office } from "../office/model";
 import "../office/office.css";
 import { ART, type Layout, type Scene, mount } from "../office/scene";
@@ -76,6 +77,28 @@ export function Office() {
   useEffect(() => {
     if (scene && state) scene.set(state);
   }, [scene, state]);
+  useEffect(() => scene?.select(open), [scene, open]);
+  // the keys: 1 to 8 open the agents in the order of their seats round the room, K Ken, Esc closes, + − 0 zoom
+  const keys = useRef({ seated: [] as string[], open });
+  useEffect(() => {
+    keys.current = { seated: layout.data?.spots.flatMap((s) => state?.agents.find((a) => a.seat === s.id)?.name ?? []) ?? [], open };
+  });
+  useEffect(() => {
+    if (!scene) return;
+    const down = (e: KeyboardEvent) => {
+      const at = e.target as HTMLElement | null;
+      if (e.ctrlKey || e.metaKey || e.altKey || at?.closest("input, textarea, select, [contenteditable=true]")) return;
+      const k = keyDo(e.key, keys.current.seated);
+      if (!k || ("close" in k && (!keys.current.open || e.defaultPrevented))) return;
+      e.preventDefault();
+      if ("pick" in k) showRef.current(k.pick);
+      else if ("close" in k) showRef.current(null);
+      else if ("zoom" in k) scene.zoomBy(k.zoom);
+      else scene.fit();
+    };
+    addEventListener("keydown", down);
+    return () => removeEventListener("keydown", down);
+  }, [scene]);
 
   if (layout.isError) return <State retry={() => void layout.refetch()}>Could not load the office: {layout.error.message}</State>;
   if (failed) return <State>This browser could not draw the office.</State>;

@@ -11,6 +11,7 @@ import { type GLTF, GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { TONES, features } from "../faces";
 import { SMILE } from "../kenart";
+import { type Act, type Spring, spring, sprung } from "./feel";
 import { type Agent, type Office, type Seat, type View, ZOOM, frame as framing } from "./model";
 
 type V3 = [number, number, number];
@@ -44,6 +45,7 @@ const INK = "14161a";
 const KINDS = ["creator", "coder", "notes", "desk"] as const;
 const tone = (slot: number) => TONES.dark[slot % TONES.dark.length]!;   // the pastel bodies of the approved render
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const clamp = (x: number, m: number) => Math.max(-m, Math.min(m, x));
 const inside = (o: THREE.Object3D, name: string) => {
   for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p.name === name) return true;
   return false;
@@ -59,10 +61,23 @@ interface Mascot {
   g: THREE.Group; inner: THREE.Group; held: THREE.Object3D | null; shadow: THREE.Object3D;
   faces: Record<Face, THREE.Texture>; fmat: THREE.MeshStandardMaterial;
 }
-interface Live { a: Agent; m: Mascot; route: THREE.Vector3[]; from: THREE.Vector3; place: string; yaw: number; floor: number; blink: number; phase: number }
+/** A body in the room. sq: its squash (a hover, a press), grow: its size (1, more under the pointer), look: its turn
+ *  to the pointer, act: what it does now, from `t` seconds. */
+interface Live {
+  a: Agent; m: Mascot; route: THREE.Vector3[]; from: THREE.Vector3; place: string; yaw: number; floor: number; blink: number; phase: number;
+  sq: Spring; grow: Spring; look: number; act: { k: Act; t: number } | null;
+}
+const life = (a: Agent, m: Mascot, at: THREE.Vector3, yaw: number, floor: number): Live => ({
+  a, m, route: [], from: at.clone(), place: "", yaw, floor, blink: 2 + Math.random() * 3, phase: Math.random() * 10,
+  sq: sprung(), grow: sprung(1), look: 0, act: null,
+});
+/** How long each action takes, in seconds. */
+const LEN: Record<Act, number> = { hi: 0.55, startle: 1.3, stretch: 1.6, look: 2.4, sip: 2, spin: 1.1, phone: 2.6, bulb: 2.2,
+  file: 4, wave: 1.4, cheer: 1, shrug: 1, catch: 0.6 };
 
-/** zoomBy: zoom in (> 1) or out (< 1) about the middle; fit: the whole room again. */
-export interface Scene { set(o: Office): void; zoomBy(f: number): void; fit(): void; dispose(): void }
+/** zoomBy: zoom in (> 1) or out (< 1) about the middle; fit: the whole room again; select: the ring under the body of
+ *  the open panel (an agent's name, ":ken", or null), and its hi. */
+export interface Scene { set(o: Office): void; zoomBy(f: number): void; fit(): void; select(k: string | null): void; dispose(): void }
 
 /** Draws the office into `host` and places each name in `labels` (by its data-k: an agent's name, ":tray" or ":remote")
  *  over what it names. `pick` gets the key of what a click hit (also ":ken"). Rejects when the browser cannot draw WebGL. */
@@ -294,17 +309,21 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     }
   })();
   let zoom = saved?.z ?? 1, cx = saved?.cx ?? W / 2, cy = saved?.cy ?? H / 2;
-  let crop: View | null = null, goal: View | null = null;
-  /** Frames the view for the box now; `ease`: it moves there over a few frames (not with reduced motion). */
+  // crop: the view drawn now; goal: where it goes. Springs take crop to goal (x, y and the width; the height keeps
+  // the box's shape), with a little overshoot
+  let crop: View | null = null, goal: View | null = null, keep = false;
+  let cs = { x: sprung(), y: sprung(), w: sprung() };
+  const snap = (r: View) => (cs = { x: sprung(r.x), y: sprung(r.y), w: sprung(r.w) });
+  /** Frames the view for the box now; `ease`: it springs there (not with reduced motion). */
   function apply(ease: boolean) {
     const bw = host.clientWidth, bh = host.clientHeight;
     if (!bw || !bh) return;
     goal = framing(bw, bh, W, H, zoom, cx, cy);
     [zoom, cx, cy] = [goal.z, goal.x + goal.w / 2, goal.y + goal.h / 2];
-    try {
-      localStorage.setItem(KEY, JSON.stringify({ z: zoom, cx, cy }));
-    } catch { /* private mode: the view is not kept */ }
-    if (!ease || !crop || motion.matches) view((crop = goal));
+    keep = true;                                         // kept for the next visit when the view stops
+    if (ease && crop && !motion.matches) return;
+    snap((crop = goal));
+    view(crop);
   }
   /** Zooms by `f` about a point of the box (css px), so that point stays where it is. */
   function zoomAt(f: number, px: number, py: number, ease = false) {
@@ -312,15 +331,29 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     if (!r || !bw || !bh) return;
     const ix = r.x + (px / bw) * r.w, iy = r.y + (py / bh) * r.h;
     const z = Math.min(ZOOM.max, Math.max(ZOOM.min, zoom * f)), k = zoom / z;
-    [zoom, cx, cy] = [z, ix + (0.5 - px / bw) * r.w * k, iy + (0.5 - py / bh) * r.h * k];
+    [zoom, cx, cy, raw, glide] = [z, ix + (0.5 - px / bw) * r.w * k, iy + (0.5 - py / bh) * r.h * k, null, null];
     apply(ease);
   }
-  function pan(dx: number, dy: number) {
+  // a drag: `raw` is its own middle, which may go past the room's edges; the view follows it there a little, as on
+  // a rubber band, and springs back when you let go. `glide`: the drag's speed (css px/s), which runs on and slows.
+  let raw: { x: number; y: number } | null = null, glide: { x: number; y: number } | null = null;
+  function pan(dx: number, dy: number, ease = false) {
     const r = goal ?? crop;
     if (!r) return;
-    cx -= (dx / host.clientWidth) * r.w;
-    cy -= (dy / host.clientHeight) * r.h;
-    apply(false);
+    raw ??= { x: cx, y: cy };
+    raw.x -= (dx / host.clientWidth) * r.w;
+    raw.y -= (dy / host.clientHeight) * r.h;
+    [cx, cy] = [raw.x, raw.y];
+    apply(ease);
+    if (ease || motion.matches || !goal) return void (raw = null);
+    const R = goal.w * 0.05, rub = (e: number) => R * Math.tanh(e / (2 * R));
+    crop = { ...goal, x: goal.x + rub(raw.x - cx), y: goal.y + rub(raw.y - cy) };
+    snap(crop);
+    view(crop);
+  }
+  function fit() {
+    [zoom, cx, cy, raw, glide] = [ZOOM.min, W / 2, H / 2, null, null];
+    apply(true);
   }
   function view(r: View) {
     camera.setViewOffset(W, H, r.x, r.y, r.w, r.h);
@@ -385,7 +418,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       if (!l) {
         const [shape] = tone(a.slot);
         const m = mascot(`#${shape}`, facesOf(a.name, (mood) => features(a.name, INK, mood)), a.name);
-        l = { a, m, route: [], from: goal.clone(), place: "", yaw, floor: 0, blink: 2 + Math.random() * 3, phase: Math.random() * 10 };
+        l = life(a, m, goal, yaw, 0);
         live.set(a.name, l);
         scene.add(m.g);
       }
@@ -406,6 +439,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       const dozing = a.doing === "dozing";
       if (dozing && !zzz.has(a.name)) {
         const z = zzzTpl.clone(true);
+        z.userData.s = z.scale.clone();
         z.traverse((x) => {
           if (x instanceof THREE.Mesh || x instanceof THREE.Sprite) x.material = (x.material as THREE.Material).clone();
         });
@@ -463,9 +497,12 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   resize();
 
   // ── a click on a body, Ken, the tray or the screen; a hover shows that agent's name; the wheel or a pinch zooms,
-  //    a drag pans. A press that moved under 6 px is still a click. ──
+  //    a drag pans, a double click zooms in at that point (at the most, the whole room again). A press that moved
+  //    under 6 px is still a click. The thing under the pointer springs up, a press squashes it, and the bodies that
+  //    are awake turn a little to the pointer (a mouse: a touch has no hover). ──
   const canvas = renderer.domElement;
-  const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
+  const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(), ground = new THREE.Plane(new V(0, 1, 0), 0), aimAt = new V();
+  let hover: string | null = null, pressed: string | null = null, aim: THREE.Vector3 | null = null, later = 0;
   const hit = (e: PointerEvent | MouseEvent): string | null => {
     const r = canvas.getBoundingClientRect();
     ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -476,22 +513,36 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     }
     return null;
   };
+  // the tray and the screen spring as one piece; a body squashes and stretches (step)
+  const things = new Map<string, { o: THREE.Object3D; s: Spring; base: THREE.Vector3 }>(
+    [[":tray", tray] as const, [":remote", screen] as const].flatMap(([k, o]) => (o ? [[k, { o, s: sprung(), base: o.scale.clone() }]] : [])));
+  const springOf = (k: string | null): Spring | undefined =>
+    !k ? undefined : k === ":ken" ? kenLife.sq : live.get(k)?.sq ?? things.get(k)?.s;
+  const poke = (k: string | null, v: number) => {
+    const s = springOf(k);
+    if (s && !motion.matches) s.v += v;
+  };
   const down = new Map<number, { x: number; y: number }>();
-  let moved = 0;
+  let moved = 0, last = 0, vel = { x: 0, y: 0 };
   const local = (e: MouseEvent) => {
     const r = canvas.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
+  const dragging = () => down.size > 0 && moved > 5;
   const onDown = (e: PointerEvent) => {
     if (e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
-    if (!down.size) moved = 0;
+    if (!down.size) [moved, vel, glide, last, pressed] = [0, { x: 0, y: 0 }, null, e.timeStamp, hit(e)];
     down.set(e.pointerId, local(e));
   };
   const onMove = (e: PointerEvent) => {
     const was = down.get(e.pointerId);
     if (!was) {                                          // a hover
+      if (e.pointerType !== "mouse") return;
       const k = hit(e);
+      aim = ray.ray.intersectPlane(ground, aimAt);
+      if (k !== hover) poke(k, 1.3);
+      hover = k;
       canvas.style.cursor = k ? "pointer" : zoom > ZOOM.min ? "grab" : "";
       for (const el of labels.children) el.classList.toggle("hv", !!k && (el as HTMLElement).dataset.k === k);
       return;
@@ -506,47 +557,92 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       return;
     }
     moved += Math.abs(at.x - was.x) + Math.abs(at.y - was.y);
+    const dt = Math.max(1, e.timeStamp - last) / 1000;
+    last = e.timeStamp;
+    vel = { x: vel.x * 0.5 + ((at.x - was.x) / dt) * 0.5, y: vel.y * 0.5 + ((at.y - was.y) / dt) * 0.5 };
     if (moved > 5) {
+      pressed = null;
       canvas.style.cursor = zoom > ZOOM.min ? "grabbing" : "";
       pan(at.x - was.x, at.y - was.y);
     }
   };
-  const onUp = (e: PointerEvent) => void down.delete(e.pointerId);
+  const onUp = (e: PointerEvent) => {
+    if (!down.delete(e.pointerId) || down.size) return;
+    raw = null;                                          // the rubber band lets go
+    if (pressed) poke(pressed, 1);                      // the press springs back
+    pressed = null;
+    if (moved > 5 && moved < Infinity && e.timeStamp - last < 80 && Math.hypot(vel.x, vel.y) > 60 && !motion.matches) glide = vel;
+  };
+  const onLeave = () => {
+    [hover, aim] = [null, null];
+    for (const el of labels.children) el.classList.remove("hv");
+  };
   const onClick = (e: MouseEvent) => {
     if (moved > 5) return;                               // the end of a drag, not a click
     const k = hit(e);
-    if (k) pick(k);
+    if (!k) return;
+    clearTimeout(later);
+    if (motion.matches) pick(k);
+    else later = window.setTimeout(() => pick(k), 90);  // the bounce first, then the panel
+  };
+  const onDouble = (e: MouseEvent) => {
+    const at = local(e);
+    if (zoom >= ZOOM.max - 0.01) fit();
+    else zoomAt(1.5, at.x, at.y, true);
   };
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
     const dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1);   // lines, in Firefox
     const at = local(e);
-    zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), at.x, at.y);   // ctrl: a trackpad pinch
+    zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), at.x, at.y, true);   // ctrl: a trackpad pinch
   };
   canvas.style.touchAction = "none";
-  canvas.addEventListener("pointerdown", onDown);
-  canvas.addEventListener("pointermove", onMove);
-  canvas.addEventListener("pointerup", onUp);
-  canvas.addEventListener("pointercancel", onUp);
-  canvas.addEventListener("click", onClick);
-  canvas.addEventListener("wheel", onWheel, { passive: false });
+  const on: [string, (e: never) => void][] = [["pointerdown", onDown], ["pointermove", onMove], ["pointerup", onUp],
+    ["pointercancel", onUp], ["pointerleave", onLeave], ["click", onClick], ["dblclick", onDouble], ["wheel", onWheel]];
+  for (const [k, f] of on) canvas.addEventListener(k, f as EventListener, { passive: k !== "wheel" });
+
+  // ── the ring under the body of the open panel, in its colour, as in a strategy game ──
+  const ringTex = canvasTexture(256, 256, (x) => {
+    x.strokeStyle = "#fff";
+    x.lineWidth = 10;
+    x.beginPath();
+    x.arc(128, 128, 100, 0, Math.PI * 2);
+    x.stroke();
+    x.lineWidth = 12;
+    x.setLineDash([30, 22]);
+    x.beginPath();
+    x.arc(128, 128, 118, 0, Math.PI * 2);
+    x.stroke();
+  });
+  const ringMat = new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, depthWrite: false, toneMapped: false });
+  const ring = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.renderOrder = 2;
+  ring.visible = false;
+  scene.add(ring);
+  let sel: string | null = null, tinted: string | null = null;
+  const ringS = sprung();
+  const act = (l: Live, k: Act) => {
+    if (!motion.matches && l.m.g.visible) l.act = { k, t: 0 };
+  };
 
   // ── each frame ──
   const timer = new THREE.Timer();
   let t = 0;
   const v = new V();
   function step(l: Live, dt: number, still: boolean) {
-    const { g, inner, faces, fmat, shadow, held } = l.m;
+    const { g, inner, faces, fmat, shadow, held } = l.m, key = l.a.name;
     if (held) held.visible = l.a.doing === "waiting" && !l.route.length;
     let face: Face = "base";
     inner.position.set(0, 0, 0);
     inner.rotation.set(0, 0, 0);
     inner.scale.set(1, 1, 1);
-    const next = l.route[0];
-    if (next && still) {
+    if (l.route.length && still) {
       g.position.copy(l.route.at(-1)!);
       l.route = [];
-    } else if (next) {                                   // walking: a waddle, then its yaw at the end
+    }
+    const next = l.route[0];
+    if (next) {                                          // walking: a waddle, then its yaw at the end
       const d = v.copy(next).sub(g.position).setY(0), dist = d.length(), stride = 1.3 * dt;
       const leg = Math.max(0.001, Math.hypot(next.x - l.from.x, next.z - l.from.z));
       if (dist <= stride) {
@@ -561,59 +657,121 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       const ph = t * 9 + l.phase;
       inner.position.y = Math.abs(Math.sin(ph)) * 0.06;
       inner.rotation.z = Math.sin(ph) * 0.09;
-      fmat.map = faces.base;
       shadow.position.y = 0.004;
-      return;
+    } else {
+      shadow.position.y = (l.floor - g.position.y) / S + 0.004;   // on the floor, under a body in a chair too
+      // a body that is awake turns up to 15° to the pointer's point on the floor; the one under it, to you
+      const awake = !still && l.a.doing !== "dozing" && l.a.doing !== "away";
+      const toward = (x: number, z: number, most: number) => clamp(wrap(Math.atan2(x - g.position.x, z - g.position.z) - l.yaw), most);
+      const want = !awake ? 0 : hover === key ? toward(cam.x, cam.z, 0.5) : aim ? toward(aim.x, aim.z, 0.26) : 0;
+      l.look += (want - l.look) * Math.min(1, dt * 5);
+      g.rotation.y += wrap(l.yaw + l.look - g.rotation.y) * Math.min(1, dt * 6);
+      const w = still ? 0 : 1, p = t + l.phase;
+      switch (l.a.doing) {
+        case "working":                                  // leaning in, a quick busy jiggle, reading then glad
+          inner.rotation.x = 0.08;
+          inner.position.y = w * Math.abs(Math.sin(p * 11)) * 0.012;
+          inner.rotation.z = w * Math.sin(p * 2.3) * 0.035;
+          face = still || p % 4 < 2.8 ? (still ? "glad" : "read") : "glad";
+          break;
+        case "waiting":                                  // standing at the counter with its card, a gentle bob
+          inner.position.y = w * (0.5 + 0.5 * Math.sin(p * 2.2)) * 0.025;
+          inner.rotation.z = w * Math.sin(p * 1.1) * 0.02;
+          break;
+        case "dozing":                                   // slumped, slow breath, eyes shut
+          inner.rotation.set(0.2, 0, 0.12);
+          inner.scale.y = 1 + w * Math.sin(p * 0.9) * 0.02;
+          face = "shut";
+          break;
+        default:                                         // idle: still, a slow breath
+          inner.scale.y = 1 + w * Math.sin(p * 1.6) * 0.012;
+      }
+      if (!still && face !== "shut") {
+        l.blink -= dt;
+        if (l.blink < 0.12) face = "shut";
+        if (l.blink <= 0) l.blink = 2.5 + Math.random() * 3;
+      }
     }
-    shadow.position.y = (l.floor - g.position.y) / S + 0.004;   // on the floor, under a body in a chair too
-    g.rotation.y += wrap(l.yaw - g.rotation.y) * Math.min(1, dt * 6);
-    const w = still ? 0 : 1, p = t + l.phase;
-    switch (l.a.doing) {
-      case "working":                                    // leaning in, a quick busy jiggle, reading then glad
-        inner.rotation.x = 0.08;
-        inner.position.y = w * Math.abs(Math.sin(p * 11)) * 0.012;
-        inner.rotation.z = w * Math.sin(p * 2.3) * 0.035;
-        face = still || p % 4 < 2.8 ? (still ? "glad" : "read") : "glad";
-        break;
-      case "waiting":                                    // standing at the counter with its card, a gentle bob
-        inner.position.y = w * (0.5 + 0.5 * Math.sin(p * 2.2)) * 0.025;
-        inner.rotation.z = w * Math.sin(p * 1.1) * 0.02;
-        break;
-      case "dozing":                                     // slumped, slow breath, eyes shut
-        inner.rotation.set(0.2, 0, 0.12);
-        inner.scale.y = 1 + w * Math.sin(p * 0.9) * 0.02;
-        face = "shut";
-        break;
-      default:                                           // idle: still, a slow breath
-        inner.scale.y = 1 + w * Math.sin(p * 1.6) * 0.012;
-    }
-    if (!still && face !== "shut") {
-      l.blink -= dt;
-      if (l.blink < 0.12) face = "shut";
-      if (l.blink <= 0) l.blink = 2.5 + Math.random() * 3;
-    }
+    // on top: what it does now, and the squash of a hover or a press
+    if (l.act) face = actOn(l, dt) ?? face;
+    spring(l.sq, pressed === key ? -0.1 : 0, dt, 420, 14);
+    spring(l.grow, hover === key ? 1.04 : 1, dt, 300, 18);
+    const q = l.sq.x, k = l.grow.x;
+    inner.scale.multiply(v.set((1 - q / 2) * k, (1 + q) * k, (1 - q / 2) * k));
     fmat.map = faces[face];
   }
-  const kenLife: Live = { a: { name: "ken", slot: 0, doing: "idle", seat: null, cards: 0 }, m: ken, route: [], from: new V(), place: "ken",
-    yaw: layout.ken.rot_y, floor: layout.ken.pos[1], blink: 3, phase: 0 };
+  /** An action's frame, on top of the body's state: u runs from 0 to 1. Returns the face it shows, if any. */
+  function actOn(l: Live, dt: number): Face | undefined {
+    const a = l.act!, u = (a.t += dt) / LEN[a.k], { inner } = l.m, arc = Math.sin(Math.PI * Math.min(1, u));
+    if (u >= 1) return void (l.act = null);
+    switch (a.k) {
+      case "hi":                                         // a small hop, glad
+        inner.position.y += 0.12 * arc;
+        return "glad";
+      case "startle": {                                  // a dozing body wakes with a jump, looks, and drops off again
+        const up = u < 0.75 ? 1 : (1 - u) / 0.25;
+        inner.rotation.x *= 1 - up;
+        inner.rotation.z *= 1 - up;
+        inner.position.y += u < 0.3 ? 0.2 * Math.sin((Math.PI * u) / 0.3) : 0;
+        return u < 0.75 ? "base" : "shut";
+      }
+      default:
+        return undefined;
+    }
+  }
+  const kenLife = life({ name: ":ken", slot: 0, doing: "idle", seat: null, cards: 0 }, ken, ken.g.position, layout.ken.rot_y, layout.ken.pos[1]);
+  kenLife.place = "ken";
   function frame() {
     timer.update();
     const dt = Math.min(timer.getDelta(), 0.05), still = motion.matches;
     t += dt;
-    if (crop && goal && crop !== goal) {                 // the view eases to its new framing (the buttons)
-      const k = 1 - Math.exp(-dt * 8), d = Math.abs(goal.x - crop.x) + Math.abs(goal.y - crop.y) + Math.abs(goal.w - crop.w);
-      crop = d < 1 ? goal : { x: crop.x + (goal.x - crop.x) * k, y: crop.y + (goal.y - crop.y) * k, w: crop.w + (goal.w - crop.w) * k,
-        h: crop.h + (goal.h - crop.h) * k, z: goal.z };
+    const bw = host.clientWidth, bh = host.clientHeight;
+    if (glide && goal) {                                 // a drag runs on after you let go, and slows
+      pan(glide.x * dt, glide.y * dt, true);
+      const f = Math.exp(-dt * 4);
+      glide = Math.hypot(glide.x, glide.y) * f < 20 ? null : { x: glide.x * f, y: glide.y * f };
+    }
+    if (crop && goal && crop !== goal && !dragging()) {   // the view springs to its goal
+      const to = goal;
+      spring(cs.x, to.x, dt, 170, 22);
+      spring(cs.y, to.y, dt, 170, 22);
+      spring(cs.w, to.w, dt, 170, 22);
+      const off = Math.abs(cs.x.x - to.x) + Math.abs(cs.y.x - to.y) + Math.abs(cs.w.x - to.w);
+      const fast = Math.abs(cs.x.v) + Math.abs(cs.y.v) + Math.abs(cs.w.v);
+      crop = off < 0.5 && fast < 5 ? to : { x: cs.x.x, y: cs.y.x, w: cs.w.x, h: (cs.w.x * to.h) / to.w, z: to.z };
       view(crop);
+    }
+    if (keep && crop === goal && !dragging() && !glide && bw && bh) {
+      keep = false;
+      try {
+        localStorage.setItem(KEY, JSON.stringify({ z: zoom, cx, cy }));
+      } catch { /* private mode: the view is not kept */ }
     }
     for (const l of live.values()) step(l, dt, still);
     step(kenLife, dt, still);
+    for (const [k, x] of things) {                       // the tray and the screen: a hover lifts, a press squashes
+      spring(x.s, pressed === k ? -0.08 : hover === k ? 0.05 : 0, dt, 420, 14);
+      x.o.scale.copy(x.base).multiplyScalar(1 + x.s.x);
+    }
+    const sl = sel === ":ken" ? kenLife : sel ? live.get(sel) : undefined;
+    ring.visible = !!sl?.m.g.visible;
+    if (sl && tinted !== sel) {
+      tinted = sel;
+      ringMat.color.set(sel === ":ken" ? KEN : `#${TONES.light[sl.a.slot % TONES.light.length]![0]}`);
+    }
+    if (sl) {
+      const g = sl.m.g, r = tpl.width * S * 1.7 * (still ? 1 : spring(ringS, 1, dt, 260, 14) * (1 + 0.03 * Math.sin(t * 4)));
+      ring.scale.set(r, r, 1);
+      ring.position.set(g.position.x, (sl.route.length ? g.position.y : sl.floor) + 0.012, g.position.z);
+      if (!still) ring.rotation.z += dt * 0.5;
+    }
     for (const [name, zs] of zzz) {
-      const g = live.get(name)!.m.g;
+      const l = live.get(name)!, g = l.m.g, a = l.act?.k === "startle" ? l.act.t / LEN.startle : 1;
       zs.forEach((z, i) => {                            // rising over the head, fading in and out, turned to us
         const k = still ? 0.5 : (t * 0.3 + i * 0.5) % 1;
         z.position.copy(g.position).add(v.set(0.05, tpl.top * S + 0.05 + k * 0.25, 0));
         z.rotation.y = Math.atan2(cam.x - z.position.x, cam.z - z.position.z);
+        z.scale.copy(z.userData.s as THREE.Vector3).multiplyScalar(a < 0.15 ? 1 + 4 * a : a < 0.8 ? 0.001 : 1);   // startled: they pop
         z.traverse((x) => {
           if (x instanceof THREE.Mesh || x instanceof THREE.Sprite) {
             Object.assign(x.material, { transparent: true, opacity: still ? 1 : Math.sin(k * Math.PI) });
@@ -622,7 +780,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       });
     }
     renderer.render(scene, camera);
-    place();
+    place(dt, still);
   }
   // the links over the scene: each one above what it names, hidden when that is off the screen
   function anchor(k: string): THREE.Vector3 | null {
@@ -633,8 +791,10 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     if (l.a.doing === "away") return v.fromArray(spots.get(l.a.seat ?? "")?.sign ?? [0, -99, 0]).add(new V(0, 0.32, 0));
     return v.copy(l.m.g.position).add(new V(0, tpl.top * S + 0.12, 0));
   }
-  // (from the front: a label that would cover one nearer the bottom moves up above it; a name not shown takes no room)
-  function place() {
+  // (from the front: a label that would cover one nearer the bottom moves up above it; a name not shown takes no room).
+  // A name that comes up springs in from its foot.
+  const grows = new WeakMap<Element, Spring>();
+  function place(dt: number, still: boolean) {
     const w = host.clientWidth, h = host.clientHeight, shown: { el: HTMLElement; x: number; y: number }[] = [];
     for (const el of labels.children) {
       if (!(el instanceof HTMLElement)) continue;
@@ -656,7 +816,10 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
         l.y = over.y - over.h - 3;
       }
       if (!quiet) taken.push({ x: l.x, y: l.y, w: lw, h: lh });
-      l.el.style.transform = `translate(${l.x}px, ${l.y}px) translate(-50%, -100%)`;
+      let g = grows.get(l.el);
+      if (!g) grows.set(l.el, (g = sprung(quiet ? 0.6 : 1)));
+      const s = still ? 1 : spring(g, quiet ? 0.6 : 1, dt, 380, 16);
+      l.el.style.transform = `translate(${l.x}px, ${l.y}px) translate(-50%, -100%) scale(${s.toFixed(3)})`;
     }
   }
   renderer.setAnimationLoop(frame);
@@ -664,19 +827,19 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   return {
     set,
     zoomBy: (f) => zoomAt(f, host.clientWidth / 2, host.clientHeight / 2, true),
-    fit() {
-      [zoom, cx, cy] = [ZOOM.min, W / 2, H / 2];
-      apply(true);
+    fit,
+    select(k) {
+      if (k === sel) return;
+      sel = k;
+      ringS.x = ringS.v = 0;
+      const l = k === ":ken" ? kenLife : k ? live.get(k) : undefined;
+      if (l) act(l, l.a.doing === "dozing" ? "startle" : "hi");
     },
     dispose() {
       renderer.setAnimationLoop(null);
       sizes.disconnect();
-      canvas.removeEventListener("pointerdown", onDown);
-      canvas.removeEventListener("pointermove", onMove);
-      canvas.removeEventListener("pointerup", onUp);
-      canvas.removeEventListener("pointercancel", onUp);
-      canvas.removeEventListener("click", onClick);
-      canvas.removeEventListener("wheel", onWheel);
+      clearTimeout(later);
+      for (const [k, f] of on) canvas.removeEventListener(k, f as EventListener);
       const gone = (o: THREE.Object3D) => o.traverse((o) => {
         if (!(o instanceof THREE.Mesh || o instanceof THREE.Sprite)) return;
         o.geometry.dispose();

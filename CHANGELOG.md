@@ -12,6 +12,9 @@
     agent card from one caller.
   - The card: "Add the agent <name>?", with the platform, the rights in the words of the Agents page, why,
     the first commitments (up to 5) and who proposed it. Yes or No only: an edit is ignored.
+  - You answer this card in the Ken app only. `decide` from any other client (an MCP client, an OAuth app,
+    stdio, `ken decide`, the Ask loop) gets `app_only`, and the card stays open. An OAuth app acts as you, so
+    it cannot approve the agent that it proposed and then take its token.
   - On Yes: Ken makes the agent with its rights and platform and no token, and adds its first commitments
     (owner `principal:<name>`, your instruction through the card). The agent records who proposed it and the
     card. A name that went live while the card waited fails the yes, and nothing is made.

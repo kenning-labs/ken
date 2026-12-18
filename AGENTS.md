@@ -86,5 +86,6 @@ contract. In short:
 - **Learn the answers.** At the start of a run, call `events(since=<your last run>, answers=true)`
   to see how the owner answered your cards.
 - **Add an agent through a card.** Call `propose_agent(name, rights, why, platform, commitments)`. You can
-  give only rights that you hold. After the owner's yes, call `claim_agent(card_id)` one time to get the
-  token, then set up the new agent yourself. Do not log the token and do not send it to Ken.
+  give only rights that you hold. The owner answers this card in the Ken app only: `decide` on it gives
+  `app_only`, so tell the owner to open the app. After the owner's yes, call `claim_agent(card_id)` one
+  time to get the token, then set up the new agent yourself. Do not log the token and do not send it to Ken.

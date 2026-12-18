@@ -55,7 +55,9 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
    (`define_kind`, `kinds.py`) is a record `kinds.<plural>` that only a card makes; the owner's own kind
    (the Ledger's form, `PUT /kinds/<plural>`) lands at once after the same check. A write to such a
    kind skips the judge: the gate checks its fields against the kind and refuses a bad one as `invalid`.
-   A new agent (`propose_agent`) is also always a card, and no trust setting applies it. The agent may get
+   A new agent (`propose_agent`) is also always a card, and no trust setting applies it. Only the Ken app
+   answers it: the owner with the `X-Ken-UI: 1` header. From any other client (MCP, an OAuth app, stdio,
+   `ken decide`, the Ask loop) `gate.resolve` answers `app_only` and the card stays open. The agent may get
    only rights that its proposer holds. The gate refuses a name that is live or that has an open card, and a
    4th open agent card from one caller. A yes makes the principal with no token (`principals.approve`) and its
    first commitments (owner `principal:<name>`) in one transaction. A name that went live while the card

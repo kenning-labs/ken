@@ -10,6 +10,8 @@ import { Link, useParams } from "react-router";
 import { type Card, type Change, type Principal, api, tokens } from "../api";
 import { type Flip, RightsTable, WEB_READ, canPropose, canRead, rightsLine, trustWord, where } from "../agents/rights";
 import "../agents/agents.css";
+import type { Answers } from "../home/answers";
+import { NeedsYou } from "../home/NeedsYou";
 import { Face, Icon, Peek, State } from "../parts";
 import { KINDS, dueLabel, kindOfNoun } from "../ledger/data";
 import { EntryLink } from "../ledger/shared";
@@ -173,8 +175,14 @@ function Status({ said }: { said: Said }) {
   );
 }
 
-export function AgentPage() {
-  const name = useParams().name ?? "";
+/** An agent's page. With `name` it is bare, for a panel (the Office): its status line, what waits for you from it
+ *  (answered through `answers`), its commitments with the Give form, and Pause or Resume; no Back link and no h1
+ *  (the panel's title names it). */
+export function AgentPage({ name: given, answers }: { name?: string; answers?: Answers }) {
+  const param = useParams().name ?? "";
+  const name = given ?? param;
+  const bare = given !== undefined;
+  const top = bare ? null : <Back />;
   const [now] = useState(Date.now);
   const since = weekStart(now);
   const list = useQuery({ queryKey: ["tokens"], queryFn: tokens.list });
@@ -184,13 +192,13 @@ export function AgentPage() {
   const [all, setAll] = useState(false);
   const p = list.data?.find((x) => x.id === name);
 
-  if (list.isPending) return <div className="agx"><Back /><State>Loading {name}…</State></div>;
-  if (list.isError) return <div className="agx"><Back /><State retry={() => void list.refetch()}>Could not load the agents: {list.error.message}</State></div>;
+  if (list.isPending) return <div className="agx">{top}<State>Loading {name}…</State></div>;
+  if (list.isError) return <div className="agx">{top}<State retry={() => void list.refetch()}>Could not load the agents: {list.error.message}</State></div>;
   if (!p) {
     return (
       <div className="agx">
-        <Back />
-        <h1>{name}</h1>
+        {top}
+        {!bare && <h1>{name}</h1>}
         <p className="dim">No agent with a token has this name. An agent from the engine's config file (http.agent_tokens) shows only in its changes.</p>
       </div>
     );
@@ -215,6 +223,18 @@ export function AgentPage() {
     : p.paused ? <>{p.platform || "Platform not set"} · paused by you {dayKey(pausedAt) === dayKey(now) ? `at ${hm(pausedAt)}` : `on ${shortDate(pausedAt)}`}</>
     : <>{p.platform || "Platform not set"} · {st}{canPropose(p.rights) && ` · ${trustWord(p.rights)}`}</>;
 
+  if (bare) {
+    const mine = (c: Card) => c.who === name;
+    const asks = answers?.needs(mine);
+    return (
+      <div className="agx bare">
+        <p className="agmeta">{meta}</p>
+        {asks && asks.cards.length > 0 && <NeedsYou {...asks} now={now} />}
+        <Commitments name={name} live={!p.revoked} now={now} />
+        <Actions p={p} waits={waits} />
+      </div>
+    );
+  }
   return (
     <div className="agx">
       <Back />
@@ -369,6 +389,7 @@ function Give({ name, owner }: { name: string; owner: string }) {
     }, (e: Error) => setSaid({ text: `Not given: ${e.message}.` })).finally(() => {
       setBusy(false);
       void qc.invalidateQueries({ queryKey: ["tasks"] });
+      void qc.invalidateQueries({ queryKey: ["pending"] });   // a card it raised waits for you
     });
   };
   return (

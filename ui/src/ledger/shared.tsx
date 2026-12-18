@@ -132,7 +132,10 @@ export function AssignMenu({ t, owner }: { t: Pick<Commitment, "id" | "text" | "
     const id = to === "me" ? null : to.slice("principal:".length);
     ledger.assign(t.id, to).then((r) => {
       if (r.outcome === "queued") return toast("Ken saves it when its engine runs.");
-      if (r.outcome === "pending") return toast("Ken asks you first: see Home.");
+      if (r.outcome === "pending") {
+        void qc.invalidateQueries({ queryKey: ["pending"] });   // the card waits for you: the badge and the Office show it
+        return toast("Ken asks you first: see Home.");
+      }
       if (r.outcome !== "assigned") throw new Error(r.text || r.outcome);
       qc.setQueriesData<{ tasks: Pick<Commitment, "id" | "owner" | "owner_type">[] }>({ queryKey: ["tasks"] }, (old) => old && {
         ...old, tasks: old.tasks.map((x) => (x.id === t.id ? { ...x, owner: id, owner_type: id ? "agent" : null } : x)),

@@ -556,7 +556,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   //    are awake turn a little to the pointer (a mouse: a touch has no hover). ──
   const canvas = renderer.domElement;
   const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(), ground = new THREE.Plane(new V(0, 1, 0), 0), aimAt = new V();
-  let hover: string | null = null, pressed: string | null = null, aim: THREE.Vector3 | null = null, later = 0;
+  let hover: string | null = null, pressed: string | null = null, tap: string | null = null, aim: THREE.Vector3 | null = null, later = 0;
   const hit = (e: PointerEvent | MouseEvent): string | null => {
     const r = canvas.getBoundingClientRect();
     ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -626,7 +626,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     if (!down.delete(e.pointerId) || down.size) return;
     raw = null;                                          // the rubber band lets go
     if (pressed) poke(pressed, 1);                      // the press springs back
-    pressed = null;
+    [tap, pressed] = [pressed, null];                    // the click goes to the pressed body: its squash may leave the pointer
     if (moved > 5 && moved < Infinity && e.timeStamp - last < 80 && Math.hypot(vel.x, vel.y) > 60 && !motion.matches) glide = vel;
   };
   const onLeave = () => {
@@ -635,9 +635,10 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   };
   const onClick = (e: MouseEvent) => {
     if (moved > 5) return;                               // the end of a drag, not a click
-    const k = hit(e);
+    const k = tap ?? hit(e);
     if (!k) return;
     play("pop");
+    hi(k);                                               // at once, also on the body already open
     clearTimeout(later);
     if (motion.matches) pick(k);
     else later = window.setTimeout(() => pick(k), 90);  // the bounce first, then the panel
@@ -681,6 +682,11 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   const ringS = sprung();
   const act = (l: Live, k: Act) => {
     if (!motion.matches && l.m.g.visible) l.act = { k, t: 0 };
+  };
+  /** A body picked: a hi hop, or a startled jump when it dozes (not again while it does one). */
+  const hi = (k: string) => {
+    const l = k === ":ken" ? kenLife : live.get(k);
+    if (l && l.act?.k !== "hi" && l.act?.k !== "startle") act(l, l.a.doing === "dozing" ? "startle" : "hi");
   };
 
   // ── dust in the light of the windows (on the back wall, from x -0.5 to 5): a few dozen soft specks that drift down
@@ -1070,7 +1076,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     const a = l.act;
     if (l.a.doing === "waiting") return l.handed || t < l.bang ? null : BANG;
     if (a?.k === "bulb" && a.t / LEN.bulb >= 0.5) return BULB;
-    if (l.a.doing === "working" || a?.k === "bulb") return DOTS[Math.floor(t * 5 + l.phase) % 3]!;
+    if (l.a.doing === "working" || a?.k === "bulb") return DOTS[motion.matches ? 2 : Math.floor(t * 5 + l.phase) % 3]!;
     return null;
   }
   // the "!" of a body that waits for you, blue as what waits on the tray
@@ -1244,8 +1250,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       if (k === sel) return;
       sel = k;
       ringS.x = ringS.v = 0;
-      const l = k === ":ken" ? kenLife : k ? live.get(k) : undefined;
-      if (l) act(l, l.a.doing === "dozing" ? "startle" : "hi");
+      if (k) hi(k);
     },
     dispose() {
       renderer.setAnimationLoop(null);

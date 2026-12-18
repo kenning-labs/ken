@@ -57,7 +57,7 @@ async def test_a_new_token_is_shown_once_and_stored_as_its_hash(client):
     (made,) = listed.json()["principals"]
     assert made.pop("created_at") > 0
     assert made == {"id": "coder", "rights": ["propose:tasks", "read:tasks"], "revoked": False, "platform": "Claude Code",
-                    "revoked_at": None, "paused": False, "paused_at": None,
+                    "revoked_at": None, "paused": False, "paused_at": None, "proposed_by": None,
                     "tokens": [{"id": new["id"], "revoked": False, "last_used_at": None}]}
     full_hash = hashlib.sha256(new["token"].encode()).hexdigest()
     assert new["token"] not in listed.text and full_hash not in listed.text  # no secret, no hash

@@ -1,5 +1,6 @@
 // Agents: each agent with its own token, its rights and what it did this week. Tokens live here:
-// Plug in makes one (PlugIn.tsx), Replace the token makes a new one for a lost one, Pause stops it until Resume,
+// Plug in makes one (PlugIn.tsx), Make its token the first one of an agent from a card you proposed (it has none),
+// Replace the token makes a new one for a lost one, Pause stops it until Resume,
 // Revoke stops the agent.
 // The data: GET /tokens (owner only), changes(since Monday) for the week's rows, reads(since Monday), and pending
 // for what waits. The list and an agent's page count from the same rows, so they agree. The commitments you give an
@@ -493,8 +494,10 @@ function Actions({ p, waits }: { p: Principal; waits: number }) {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said>(null);
   const [made, setMade] = useState<string | null>(null);
+  const [first, setFirst] = useState(false);          // the token just made is the agent's first: nothing to replace
   const [show, setShow] = useState(false);
   const [plat, label] = platOf(p.platform);
+  const fresh = !p.tokens.some((t) => !t.revoked);   // no live token yet (an agent from a card you proposed): make one
   const keep = useRef<HTMLButtonElement>(null);
   const opener = useRef<"revoke" | "replace">("revoke");
   const box = useRef<HTMLDivElement>(null);
@@ -565,6 +568,11 @@ function Actions({ p, waits }: { p: Principal; waits: number }) {
       const r = await tokens.add({ name: p.id });
       setAsk(null);
       setMade(r.token);       // it exists now: show it, also when an old token could not be stopped
+      setFirst(fresh);
+      if (fresh) {
+        setSaid({ text: `Made the token of ${p.id}. Ken shows it one time.` });
+        return;
+      }
       try {
         const mine = (await tokens.list()).find((x) => x.id === p.id)?.tokens ?? [];
         await Promise.all(mine.filter((t) => !t.revoked && t.id !== r.id).map((t) => tokens.revoke(p.id, t.id)));
@@ -573,7 +581,8 @@ function Actions({ p, waits }: { p: Principal; waits: number }) {
         setSaid({ text: `An old token of ${p.id} still works: ${(e as Error).message}. Replace the token again.` });
       }
     } catch (e) {
-      setSaid({ text: `Not replaced: ${(e as Error).message}. The old token still works.`, act: { label: "Try again", run: () => void replace() } });
+      setSaid({ text: fresh ? `Not made: ${(e as Error).message}. ${p.id} has no token yet.` : `Not replaced: ${(e as Error).message}. The old token still works.`,
+        act: { label: "Try again", run: () => void replace() } });
     } finally {
       setBusy(false);
       void qc.invalidateQueries({ queryKey: ["tokens"] });
@@ -613,7 +622,8 @@ function Actions({ p, waits }: { p: Principal; waits: number }) {
       ) : (
         <div className="row">
           <button type="button" className="btn" disabled={busy} onClick={() => pause(!p.paused)}>{p.paused ? "Resume" : "Pause"}</button>
-          <button type="button" className="btn" data-a="replace" onClick={() => open("replace")}>Replace the token</button>
+          {fresh ? <button type="button" className="btn pri" data-a="replace" disabled={busy} onClick={() => void replace()}>Make its token</button>
+            : <button type="button" className="btn" data-a="replace" onClick={() => open("replace")}>Replace the token</button>}
           <button type="button" className="btn" data-a="revoke" onClick={() => open("revoke")}>Revoke…</button>
         </div>
       )}
@@ -621,7 +631,7 @@ function Actions({ p, waits }: { p: Principal; waits: number }) {
       <Peek open={made !== null} onOpenChange={(o) => !o && close()} kicker="Token" title={`New token for ${p.id}`}
         fallback={() => box.current?.querySelector<HTMLButtonElement>('[data-a="replace"]') ?? null}
         footer={<button type="button" className="btn" onClick={close}>Done</button>}>
-        <p className="note">Shown once: Ken keeps only a fingerprint. Copy it now. Put it where {p.id} runs, in place of the old token.</p>
+        <p className="note">Shown once: Ken keeps only a fingerprint. Copy it now. Put it where {p.id} runs{first ? "" : ", in place of the old token"}.</p>
         <TokenRow token={made} show={show} onShow={setShow} />
         <h3>{label} setup</h3>
         <Setup plat={plat} name={p.id} token={made} show={show} />

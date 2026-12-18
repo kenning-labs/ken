@@ -239,7 +239,8 @@ class Engine:
             by = gate._DECIDER.set(p.id)              # the answer records who decided
             try:
                 out = await gate.resolve(ask_id, approved=token.startswith("approve:"),
-                                         conversation_id=action.conversation_id, edited=action.text)
+                                         conversation_id=action.conversation_id, edited=action.text,
+                                         app=(getattr(action, "meta", None) or {}).get("app") is True)
             finally:
                 gate._DECIDER.reset(by)
                 gate._ACTION.reset(stamp)

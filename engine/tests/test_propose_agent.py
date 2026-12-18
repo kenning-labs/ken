@@ -2,19 +2,21 @@
 a yes makes the principal with no token and its first commitments; the agent that proposed it takes the token once
 (claim_agent). The token is never stored or shown anywhere else. The data is invented."""
 import asyncio
+import contextlib
 import json
 import logging
 
 import httpx
 
-from ken import db, mcp_server, principals
+from ken import ask, db, mcp_server, principals
 from ken.consent import gate
-from ken.contracts import Action, ActionKind
+from ken.contracts import Action, ActionKind, Evidence, Proposal
 from ken.conversation import bus
 from ken.engine import Engine
 from ken.memory import store
 from ken.util import new_id, now_ms
 
+from .test_ask import FakeLLM, _done
 from .test_web_ui import _running
 
 WRITER = principals.Principal("writer", frozenset({"read", "propose"}))
@@ -56,7 +58,7 @@ async def _mcp(p, tool: str, **args) -> dict:
 async def _approved(name: str = "researcher", rights=("read:tasks",)) -> str:
     body = await _propose("writer", name, list(rights), platform="Claude Code", commitments=FIRST)
     assert body["outcome"] == "pending" and len(body["cards"]) == 1, body
-    assert await gate.resolve(body["cards"][0], approved=True) == "applied"
+    assert await gate.resolve(body["cards"][0], approved=True, app=True) == "applied"
     return body["cards"][0]
 
 
@@ -100,7 +102,7 @@ async def test_the_card_shows_the_agent_and_a_yes_makes_it_with_no_token(tmp_pat
     assert [c["card_id"] for c in (await _mcp(SCOUT, "cards"))["cards"]] == []
     assert [c["card_id"] for c in (await _mcp(WRITER, "cards"))["cards"]] == [card["card_id"]]
     # Yes and No only: an edit is ignored, and no trust setting applies it without the card
-    assert await gate.resolve(card["card_id"], approved=True, edited="read, propose, decide") == "applied"
+    assert await gate.resolve(card["card_id"], approved=True, edited="read, propose, decide", app=True) == "applied"
     (p,) = [x for x in await principals.listing() if x["id"] == "researcher"]
     assert (p["rights"], p["platform"], p["proposed_by"], p["tokens"]) == (["read:tasks"], "Claude Code", "writer", [])
     rows = json.loads(await mcp_server.tasks(owner="principal:researcher"))["tasks"]
@@ -110,7 +112,7 @@ async def test_the_card_shows_the_agent_and_a_yes_makes_it_with_no_token(tmp_pat
     assert (await mcp_server.pending_cards()) == []
     # a No makes nothing
     no = await _propose("writer", "reviewer", ["read:tasks"], commitments=["Read the drafts"])
-    assert await gate.resolve(no["cards"][0], approved=False) == "rejected"
+    assert await gate.resolve(no["cards"][0], approved=False, app=True) == "rejected"
     assert await principals.resolve("reviewer") is None
     assert json.loads(await mcp_server.tasks(owner="principal:reviewer"))["tasks"] == []
 
@@ -146,12 +148,12 @@ async def test_a_claim_is_refused_to_others_before_the_answer_after_no_and_after
     nothing = {"outcome": "refused", "text": "nothing to claim for this card id"}
     open_card = (await _propose("writer", "researcher", ["read:tasks"]))["cards"][0]
     assert await _mcp(WRITER, "claim_agent", card_id=open_card) == nothing                # before the answer
-    assert await gate.resolve(open_card, approved=True) == "applied"
+    assert await gate.resolve(open_card, approved=True, app=True) == "applied"
     assert await _mcp(SCOUT, "claim_agent", card_id=open_card) == nothing                 # another principal
     assert await _mcp(principals.OWNER, "claim_agent", card_id=open_card) == nothing      # the owner did not propose it
     assert await _mcp(WRITER, "claim_agent", card_id="0" * 32) == nothing                 # no such card
     no = (await _propose("writer", "reviewer", ["read:tasks"]))["cards"][0]
-    assert await gate.resolve(no, approved=False) == "rejected"
+    assert await gate.resolve(no, approved=False, app=True) == "rejected"
     assert await _mcp(WRITER, "claim_agent", card_id=no) == nothing                       # after No
     async with db.get_db() as c:                                                          # the yes was 8 days ago
         await c.execute("UPDATE principals SET created_at=? WHERE id='researcher'", (now_ms() - 8 * 86_400_000,))
@@ -169,7 +171,7 @@ async def test_at_most_3_open_agent_cards_per_caller(tmp_path):
     fourth = await _propose("writer", "helper-4", ["read"])
     assert fourth["outcome"] == "invalid" and "3 agent cards of yours" in fourth["text"] and not fourth["cards"]
     assert (await _propose("scout", "scout-helper", ["read:tasks"]))["outcome"] == "pending"   # another caller's own 3
-    assert await gate.resolve(cards[0], approved=False) == "rejected"
+    assert await gate.resolve(cards[0], approved=False, app=True) == "rejected"
     assert (await _propose("writer", "helper-4", ["read"]))["outcome"] == "pending"
 
 
@@ -182,7 +184,7 @@ async def test_a_live_name_is_refused_and_a_name_that_goes_live_fails_the_yes(tm
     again = await _propose("scout", "helper", ["read:tasks"])
     assert again["outcome"] == "invalid" and "already waits" in again["text"]
     await principals.add("helper", ["read:people"], "n8n")                   # the owner plugs it in by hand meanwhile
-    assert await gate.resolve(card, approved=True) == "failed"
+    assert await gate.resolve(card, approved=True, app=True) == "failed"
     (p,) = [x for x in await principals.listing() if x["id"] == "helper"]
     assert (p["rights"], p["platform"], p["proposed_by"], len(p["tokens"])) == (["read:people"], "n8n", None, 1)
     assert json.loads(await mcp_server.tasks(owner="principal:helper"))["tasks"] == []
@@ -231,3 +233,67 @@ async def test_a_claim_race_has_one_winner(tmp_path):
     got = await asyncio.gather(*(principals.claim(card, "writer") for _ in range(4)))
     assert sum(g is not None for g in got) == 1
     assert [len(p["tokens"]) for p in await principals.listing() if p["id"] == "researcher"] == [1]
+
+
+@contextlib.asynccontextmanager
+async def _pumping():
+    """The engine's loop in the background, so a decide() over MCP gets its answer."""
+    eng, stop = Engine(), asyncio.Event()
+
+    async def pump():
+        while not stop.is_set():
+            await eng.pump_inbox()
+            await asyncio.sleep(0.02)
+    task = asyncio.create_task(pump())
+    try:
+        yield
+    finally:
+        stop.set()
+        await task
+
+
+async def test_an_agent_card_is_answered_only_in_the_ken_app(tmp_path, monkeypatch):
+    await _fresh(tmp_path)
+    one, two, three = [(await _propose("writer", n, ["read:tasks"]))["cards"][0] for n in ("researcher", "reviewer", "editor")]
+    await gate.apply(Proposal(intent="structured:people.jack", content="Jack is my manager",
+                              evidence=[Evidence(ref="m1", source="user")]), conversation_id=bus.MAIN, author="ken")
+    (plain,) = [c["card_id"] for c in await mcp_server.pending_cards() if c["type"] != "agent"]
+    owner, ui = {"authorization": "Bearer owner-secret"}, {"x-ken-ui": "1"}
+    monkeypatch.setattr(ask, "_decisions", lambda: None)
+    app = mcp_server.http_app("owner-secret")
+    async with _running(app), _pumping(), httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                                            base_url="http://127.0.0.1") as c:
+        async def tool(headers, name, **args):
+            call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}
+            r = await c.post("/mcp", json=call, headers={"accept": "application/json, text/event-stream", **headers})
+            assert r.status_code == 200, r.text
+            return json.loads(r.json()["result"]["content"][0]["text"])
+        # an MCP client or an OAuth app (the owner's token, no app header): refused, Yes or No; the card stays open
+        for approved in (True, False):
+            out = await tool(owner, "decide", card_id=one, approved=approved)
+            assert (out["outcome"], out["text"]) == ("app_only", mcp_server.APP_ONLY), out
+        assert (await tool(owner, "answer", card_id=one, approved=True))["outcome"] == "app_only"
+        (shown,) = [x for x in await tool(owner, "pending") if x["card_id"] == one]
+        assert shown["answer"].startswith(mcp_server.APP_ONLY)
+        # Ask runs in the app, but its model is not the owner's tap
+        llm = FakeLLM("Done.", calls=[("answer", {"card_id": one, "approved": True})])
+        monkeypatch.setattr(ask, "_llm", lambda: llm)
+        r = await c.post("/turns", headers={**owner, **ui}, json={"text": "add the researcher"})
+        await _done(c, r.json()["turn_id"])
+        assert json.loads(llm.outs[0])["outcome"] == "app_only"
+        # an ordinary card is answered from any client that holds `decide`, as before
+        assert (await tool(owner, "decide", card_id=plain, approved=True))["outcome"] == "applied"
+        # the Ken app: Ken Cloud's gateway (the owner's token and the header) and a session on the engine itself
+        assert (await tool({**owner, **ui}, "decide", card_id=two, approved=True))["outcome"] == "applied"
+        assert (await c.post("/login", json={"token": "owner-secret"})).status_code == 200
+        assert (await tool(ui, "decide", card_id=three, approved=False))["outcome"] == "rejected"
+        assert (await tool(ui, "decide", card_id=one, approved=True))["outcome"] == "applied"
+    # stdio and `ken decide` (no HTTP gate at all), and the gate itself by default: refused
+    four = (await _propose("writer", "auditor", ["read:tasks"]))["cards"][0]
+    async with _pumping():
+        assert json.loads(await mcp_server.decide(four, True, timeout=5))["outcome"] == "app_only"
+    assert await gate.resolve(four, approved=True) == "app_only"
+    assert [c["card_id"] for c in await mcp_server.pending_cards()] == [four]
+    assert mcp_server.APP_ONLY in mcp_server.render_card((await mcp_server.pending_cards())[0])
+    assert {p["id"] for p in await principals.listing()} >= {"researcher", "reviewer"}
+    assert await principals.resolve("editor") is None and await principals.resolve("auditor") is None

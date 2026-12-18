@@ -887,12 +887,16 @@ async def _apply(proposal, *, conversation_id: str, author: str) -> str:
 
 
 async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = None,
-                  author: str = "you", edited: str | None = None) -> str:
+                  author: str = "you", edited: str | None = None, app: bool = False) -> str:
     """Close a pending ask by its stable id, on the user's decision. The applier
     is deterministic: 'approve' applies the stored write, 'reject' drops it. A
     stale, superseded, or replayed tap finds no pending row and is a safe no-op.
-    Returns: 'applied' | 'rejected' | 'no_pending' | 'restaled' | 'act' (an approved
+    Returns: 'applied' | 'rejected' | 'no_pending' | 'restaled' | 'app_only' | 'act' (an approved
     action: a task verb the gate performed, or a verb nothing can perform, closed undone).
+
+    A card that adds an agent is answered only from the Ken app (`app`: the tap came from it); from anywhere
+    else it stays open and the answer is 'app_only'. An OAuth app acts as the owner: it must never approve
+    the agent it proposed and then take its token.
 
     `edited` (approve only) is the user's own text, replacing the proposed value — a
     confirm-AND-correct. Because the user just authored it, the write becomes USER_STATED
@@ -916,6 +920,9 @@ async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = 
         return "no_pending"                    # silent: the real outcome was already posted
     if conversation_id is not None and p["conversation_id"] != conversation_id:
         return "no_pending"                    # a token resolves only its own conversation's ask
+    if p["ask_type"] == "agent" and not app:
+        await _db.audit("agent_app_only", ask_id, _DECIDER.get() or "")
+        return "app_only"                      # the card stays open for the owner's tap in the app
     # what the card applies belongs to the principal that raised it, through this card (changes()); a
     # value the decider rewrote is theirs (a batch: per item, below)
     decider = _DECIDER.get() or _db.WHO.get()

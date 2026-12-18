@@ -87,6 +87,10 @@ def _blocked(kind: str) -> dict:
 # principal. What the caller may do is `principals.allowed()`, never the channel's shape.
 _CALLER: ContextVar[str] = ContextVar("ken_caller", default="mcp:user")
 _PRINCIPAL: ContextVar[principals.Principal | None] = ContextVar("ken_principal", default=None)
+# the call comes from the Ken app itself: the owner with the `X-Ken-UI: 1` header (the HTTP gate sets it). Only
+# such a call answers a card that adds an agent: an OAuth app is the owner too, and could else approve its own.
+_APP: ContextVar[bool] = ContextVar("ken_app", default=False)
+APP_ONLY = "answer this card in the Ken app"
 
 
 def _caller() -> str:
@@ -422,6 +426,7 @@ def render_card(c: dict) -> str:
     if a := c.get("agent"):
         out.append(f"   rights: {', '.join(a['rights'])}" + (f" · platform: {a['platform']}" if a.get("platform") else ""))
         out += [f"   first: {t}" for t in a.get("commitments") or []]
+        out.append(f"   {APP_ONLY}")
     out.append(f"   id {c['card_id']}")
     return "\n".join(out)
 
@@ -507,7 +512,7 @@ async def pending_cards(conversation_id: str = bus.MAIN, *, channel: str | None 
             card["note"] = meta.get("why")
             card["agent"] = {**{k: meta.get(k) for k in ("name", "rights", "platform", "why", "commitments")},
                              "proposed_by": who}
-            card["answer"] = "decide(card_id, approved=true|false): an agent card takes no edit"
+            card["answer"] = f"{APP_ONLY}: decide() from any other client is refused"
         if r["ask_type"] == "batch":
             card["items"] = meta.get("items") or []
             card["answer"] = ("ask keep / edit / drop per item, then decide(card_id, true, edited="
@@ -1637,13 +1642,15 @@ async def decide(card_id: str, approved: bool, edited: str = "", timeout: float 
         return json.dumps({"card_id": card_id, "outcome": "no_such_card"})
     token = f"{'approve' if approved else 'reject'}:{card_id}"
     body = await _post(ActionKind.ACTION_RESPONSE, (edited or "").strip(), token=token, anchor=card_id,
-                       timeout=timeout)
+                       timeout=timeout, meta={"app": True} if _APP.get() else None)
     out = body.get("outcome", "queued")
     res = {"card_id": card_id, "outcome": out, "edited": bool(edited), "cards": body.get("cards") or []}
     if out == "restaled":
         res["text"] = "the value changed under the card; a fresh card was raised — call pending()"
     elif out == "reasked":
         res["text"] = "not the same one — a fresh card asks to save it as new; call pending() and relay it"
+    elif out == "app_only":
+        res["text"] = APP_ONLY
     elif out == "queued":
         res["text"] = body.get("text") or QUEUED
     elif out == "secret_blocked":
@@ -1758,8 +1765,8 @@ def build_server():
                       "made or accepted; advice or how-to steps from a chat are not tasks unless the user "
                       "says they will do them. If the user gives you commitments, call tasks(mine=true) at the "
                       "start of each run, work them, and report each with tell(text, source, task_id). To add an "
-                      "agent, propose it with propose_agent; after the user's yes, call claim_agent(card_id) once "
-                      "for its token, then wire the new agent yourself."))
+                      "agent, propose it with propose_agent; the user answers that card in the Ken app only. After "
+                      "the yes, call claim_agent(card_id) once for its token, then wire the new agent yourself."))
 
     def tool(name: str, description: str):
         title, does = TOOL_LABELS[name]                     # KeyError = a new tool with no label: add it above
@@ -2674,9 +2681,14 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
                     await principals.touch(stored)
                 await plain(msg)
         tok, ptok, rtok = _CALLER.set(p.channel), _PRINCIPAL.set(p), _READABLE.set(None)
+        # the Ken app: its own header, from the owner (a session, the owner's token, or a tokenless loopback
+        # engine). Ken Cloud's gateway passes the header on only for the app's own calls.
+        atok = _APP.set(scope["type"] == "http" and p.id == principals.OWNER_ID
+                        and dict(scope["headers"]).get(b"x-ken-ui") == b"1")
         try:
             await app(scope, receive, send)
         finally:
+            _APP.reset(atok)
             _READABLE.reset(rtok)
             _PRINCIPAL.reset(ptok)
             _CALLER.reset(tok)

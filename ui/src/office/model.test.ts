@@ -49,7 +49,7 @@ describe("office", () => {
 describe("demo", () => {
   it("takes each invented agent through every state", () => {
     const seen = new Map<string, Set<string>>();
-    for (let tick = 0; tick < 15; tick++) {
+    for (let tick = 0; tick < 18; tick++) {
       const { principals, cards } = demo(tick, NOW);
       for (const a of office(principals, cards, SEATS, NOW).agents.concat(office(principals, cards, SEATS, NOW).remote)) {
         seen.set(a.name, (seen.get(a.name) ?? new Set()).add(a.doing));

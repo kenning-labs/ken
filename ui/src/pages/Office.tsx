@@ -74,9 +74,20 @@ export function Office() {
       setScene(null);
     };
   }, [layout.data]);
+  // the room follows the state; in the demo, a card that leaves is answered (yes or no) and a plane flies now and then
+  const was = useRef<Room | null>(null);
   useEffect(() => {
-    if (scene && state) scene.set(state);
-  }, [scene, state]);
+    if (!scene || !state) return;
+    if (isDemo && was.current) {
+      for (const a of was.current.agents) {
+        if (a.doing === "waiting" && state.agents.find((b) => b.name === a.name)?.doing !== "waiting") scene.answered(a.name, Math.random() < 0.6);
+      }
+      const busy = state.agents.filter((a) => a.doing === "working" || a.doing === "idle");
+      if (busy.length && Math.random() < 0.3) scene.gave(busy[Math.floor(Math.random() * busy.length)]!.name);
+    }
+    was.current = state;
+    scene.set(state);
+  }, [scene, state, isDemo]);
   useEffect(() => scene?.select(open), [scene, open]);
   // the keys: 1 to 8 open the agents in the order of their seats round the room, K Ken, Esc closes, + − 0 zoom
   const keys = useRef({ seated: [] as string[], open });
@@ -102,7 +113,7 @@ export function Office() {
 
   if (layout.isError) return <State retry={() => void layout.refetch()}>Could not load the office: {layout.error.message}</State>;
   if (failed) return <State>This browser could not draw the office.</State>;
-  const panel = open && state && { k: open, room: state, onClose: () => show(null), onOpen: show };
+  const panel = open && state && { k: open, room: state, onClose: () => show(null), onOpen: show, scene };
   return (
     // tabIndex -1: a click on the room focuses it by mouse first, so the panel title it opens takes the focus with
     // no ring; a name reached by Tab and opened with Enter still shows it
@@ -132,16 +143,16 @@ export function Office() {
   );
 }
 
-type PanelProps = { k: string; room: Room; onClose: () => void; onOpen: (k: string) => void; answers?: Answers };
+type PanelProps = { k: string; room: Room; onClose: () => void; onOpen: (k: string) => void; scene: Scene | null; answers?: Answers };
 
 /** The panel with your real data: one useAnswers for every panel of this visit, so an answer's Undo outlives a switch
  *  to another agent; closing the panel sends it. */
 function LivePanel(p: PanelProps) {
-  const answers = useAnswers(AFTER);
+  const answers = useAnswers(AFTER, (c, yes) => c.who && p.scene?.answered(c.who, yes));   // the room plays each answer
   return <Panel {...p} answers={answers} />;
 }
 
-function Panel({ k, room, onClose, onOpen, answers }: PanelProps) {
+function Panel({ k, room, onClose, onOpen, scene, answers }: PanelProps) {
   const agent: Agent | undefined = [...room.agents, ...room.remote].find((a) => a.name === k);
   const demo = !answers && <p className="note">This is a demo: {k === ":ken" ? "the agents and their cards are" : `${k} is`} invented. Open the Office without ?demo to work with yours.</p>;
   const [kicker, title] = k === ":ken" ? ["At the counter", "Ken"] : k === ":remote" ? ["On the wall screen", `${room.remote.length} more agents`]
@@ -158,7 +169,7 @@ function Panel({ k, room, onClose, onOpen, answers }: PanelProps) {
             </li>
           ))}
         </ul>
-      ) : demo || (k === ":ken" ? <KenPanel answers={answers!} /> : <AgentPage name={k} answers={answers} />)}
+      ) : demo || (k === ":ken" ? <KenPanel answers={answers!} /> : <AgentPage name={k} answers={answers} onGave={() => scene?.gave(k)} />)}
     </Peek>
   );
 }

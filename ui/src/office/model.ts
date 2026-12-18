@@ -63,7 +63,7 @@ export function office(principals: Principal[], cards: Pick<Card, "who">[], seat
 // ── ?demo: invented agents, each one in its next state every few seconds, at its own time ──
 const DEMO = ["post-writer", "site-builder", "idea-jar", "inbox-sorter", "trip-planner", "invoice-clerk", "research-owl",
   "release-bot", "translator", "support-desk"];
-const CYCLE: Doing[] = ["working", "waiting", "idle", "dozing", "away"];
+const CYCLE: Doing[] = ["working", "waiting", "idle", "dozing", "working", "away"];   // a wake, a pause, a return
 const AGO: Record<Doing, number> = { working: 2, waiting: 2, idle: 40, dozing: 300, away: 2 };
 
 /** The demo's agents and cards at a tick (one tick: 2 s). An agent changes every 3 ticks. */

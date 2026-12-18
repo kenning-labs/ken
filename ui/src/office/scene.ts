@@ -60,8 +60,9 @@ interface Body { root: THREE.Object3D; face: THREE.BufferGeometry; top: number; 
 /** A body. held: the card it brings to the counter; hand: the things of its small actions (a mug, a phone; Ken's
  *  binder), shown only while it uses them. */
 interface Mascot {
-  g: THREE.Group; inner: THREE.Group; held: THREE.Object3D | null; shadow: THREE.Object3D;
+  g: THREE.Group; inner: THREE.Group; held: THREE.Object3D | null; shadow: THREE.Mesh;
   faces: Record<Face, THREE.Texture>; fmat: THREE.MeshStandardMaterial; hand: Partial<Record<"mug" | "phone" | "binder", THREE.Object3D>>;
+  own: THREE.Material[];                                 // its own materials (not the card's or the hand's): a fade
 }
 /** A body in the room. sq: its squash (a hover, a press), grow: its size (1, more under the pointer), look: its turn
  *  to the pointer, act: what it does now, from `t` seconds. */
@@ -71,18 +72,26 @@ interface Live {
   /** next: when it may do something on its own; twist: the turn its action asks for; gaze: a point it turns to till
    *  `until`; mark: the bubble over its head, and its size */
   next: number; twist: number; gaze: { at: THREE.Vector3; until: number } | null; mark: THREE.Sprite | null; markS: Spring;
+  /** hold: it waits till then before it walks; handed: its card was answered; bang: its "!" shows from then; out: the
+   *  point where it fades, walking out (paused) or in (back) */
+  hold: number; handed: boolean; bang: number; out: THREE.Vector3 | null; going: "out" | "in" | null;
 }
 const life = (a: Agent, m: Mascot, at: THREE.Vector3, yaw: number, floor: number): Live => ({
   a, m, route: [], from: at.clone(), place: "", yaw, floor, blink: 2 + Math.random() * 3, phase: Math.random() * 10,
   sq: sprung(), grow: sprung(1), look: 0, act: null, next: 2 + Math.random() * 10, twist: 0, gaze: null, mark: null, markS: sprung(),
+  hold: 0, handed: false, bang: 0, out: null, going: null,
 });
 /** How long each action takes, in seconds. */
 const LEN: Record<Act, number> = { hi: 0.55, startle: 1.3, stretch: 1.6, look: 2.4, sip: 2, spin: 1.1, phone: 2.6, bulb: 2.2,
   file: 4, wave: 1.4, cheer: 1, shrug: 1, catch: 0.6 };
 
 /** zoomBy: zoom in (> 1) or out (< 1) about the middle; fit: the whole room again; select: the ring under the body of
- *  the open panel (an agent's name, ":ken", or null), and its hi. */
-export interface Scene { set(o: Office): void; zoomBy(f: number): void; fit(): void; select(k: string | null): void; dispose(): void }
+ *  the open panel (an agent's name, ":ken", or null), and its hi; answered: you answered a card of `who` (yes: the card
+ *  goes to Ken's shelf and it cheers; no: the card falls and it shrugs); gave: a paper plane takes it a commitment. */
+export interface Scene {
+  set(o: Office): void; zoomBy(f: number): void; fit(): void; select(k: string | null): void; answered(who: string, yes: boolean): void;
+  gave(who: string): void; dispose(): void;
+}
 
 /** Draws the office into `host` and places each name in `labels` (by its data-k: an agent's name, ":tray" or ":remote")
  *  over what it names. `pick` gets the key of what a click hit (also ":ken"). Rejects when the browser cannot draw WebGL. */
@@ -253,7 +262,10 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     shadow.renderOrder = 3;
     g.add(inner, shadow);
     g.scale.setScalar(S);
-    return { g, inner, held, shadow, faces, fmat, hand };
+    const own: THREE.Material[] = [];
+    clone.traverse((o) => o instanceof THREE.Mesh && own.push(o.material as THREE.Material));
+    own.push(fmat, shadow.material);
+    return { g, inner, held, shadow, faces, fmat, hand, own };
   }
 
   const ken = mascot(KEN, facesOf(" ken", (mood) => Promise.resolve(kenFace(mood !== "shut"))), ":ken", true);
@@ -449,20 +461,34 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
         live.set(a.name, l);
         scene.add(m.g, l.mark);
       }
-      const atSeat = l.place.startsWith("seat:");
-      if (!l.place || motion.matches || (atSeat && l.place !== `seat:${s.id}` && i < 0) || l.a.doing === "away" || a.doing === "away") {
+      const atSeat = l.place.startsWith("seat:"), was = l.a.doing, exit = new V().fromArray(s.exit);
+      const out = exit.clone().add(exit.clone().sub(new V().fromArray(s.seat)).setY(0).normalize().multiplyScalar(1.4)).setY(0);
+      if (!l.place || motion.matches || (atSeat && l.place !== `seat:${s.id}` && i < 0) || (was === "away" && a.doing === "away")) {
         l.route = [];
         l.m.g.position.copy(goal);
         l.m.g.rotation.y = yaw;
+        l.going = null;
+      } else if (a.doing === "away") {                   // paused: a wave, then it walks out and fades
+        l.route = atSeat ? [exit, out] : [out];
+        l.from = l.m.g.position.clone();
+        [l.out, l.going, l.hold] = [out, "out", t + LEN.wave];
+        act(l, "wave");
+      } else if (was === "away") {                       // back: it walks in from there, and sits down
+        l.m.g.position.copy(out);
+        l.route = i >= 0 ? [goal] : [exit, goal];
+        l.from = out.clone();
+        [l.out, l.going] = [out, "in"];
       } else if (l.place !== place) {
-        l.route = atSeat || i < 0 ? [new V().fromArray(s.exit), goal] : [goal];
+        l.route = atSeat || i < 0 ? [exit, goal] : [goal];
         l.from = l.m.g.position.clone();
       }
+      if (was === "dozing" && a.doing === "working") act(l, "stretch");   // woken: a stretch and a yawn
+      if (a.doing !== "waiting") l.handed = false;
       l.a = a;
       l.place = place;
       l.yaw = yaw;
       l.floor = i >= 0 ? goal.y : s.pos[1];
-      l.m.g.visible = a.doing !== "away";
+      l.m.g.visible = a.doing !== "away" || l.going === "out";
       const dozing = a.doing === "dozing";
       if (dozing && !zzz.has(a.name)) {
         const z = zzzTpl.clone(true);
@@ -677,7 +703,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   const v = new V();
   function step(l: Live, dt: number, still: boolean) {
     const { g, inner, faces, fmat, shadow, held } = l.m, key = l.a.name;
-    if (held) held.visible = l.a.doing === "waiting" && !l.route.length;
+    if (held) held.visible = l.a.doing === "waiting" && !l.route.length && !l.handed;
     let face: Face = "base";
     inner.position.set(0, 0, 0);
     inner.rotation.set(0, 0, 0);
@@ -686,7 +712,14 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       g.position.copy(l.route.at(-1)!);
       l.route = [];
     }
-    const next = l.route[0];
+    const holding = l.route.length > 0 && t < l.hold, next = holding ? undefined : l.route[0];
+    if (l.going && l.out) {                              // walking out or in: it fades near its way out
+      fade(l, l.route.length ? Math.min(1, g.position.distanceTo(l.out) / 0.9) : 1);
+      if (!l.route.length) {
+        if (l.going === "out") g.visible = false;
+        l.going = null;
+      }
+    }
     if (next) {                                          // walking: a waddle, then its yaw at the end
       const d = v.copy(next).sub(g.position).setY(0), dist = d.length(), stride = 1.3 * dt;
       const leg = Math.max(0.001, Math.hypot(next.x - l.from.x, next.z - l.from.z));
@@ -704,8 +737,9 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       inner.position.y = Math.abs(Math.sin(ph)) * 0.06;
       inner.rotation.z = Math.sin(ph) * 0.09;
       shadow.position.y = 0.004;
+      if (Math.floor(ph / Math.PI) !== Math.floor((ph - 9 * dt) / Math.PI)) burst(g.position, 2, "puff");   // a hop lands
     } else {
-      shadow.position.y = (l.floor - g.position.y) / S + 0.004;   // on the floor, under a body in a chair too
+      shadow.position.y = holding ? 0.004 : (l.floor - g.position.y) / S + 0.004;   // on the floor, under a body in a chair too
       // a body that is awake turns up to 15° to the pointer's point on the floor; the one under it, to you
       const awake = !still && l.a.doing !== "dozing" && l.a.doing !== "away";
       const toward = (x: number, z: number, most: number) => clamp(wrap(Math.atan2(x - g.position.x, z - g.position.z) - l.yaw), most);
@@ -713,7 +747,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       const want = !awake ? 0 : l.gaze ? toward(l.gaze.at.x, l.gaze.at.z, 1.4) : hover === key ? toward(cam.x, cam.z, 0.5)
         : aim ? toward(aim.x, aim.z, 0.26) : 0;
       l.look += (want - l.look) * Math.min(1, dt * 5);
-      g.rotation.y += wrap(l.yaw + l.look + l.twist - g.rotation.y) * Math.min(1, dt * 6);
+      if (!holding) g.rotation.y += wrap(l.yaw + l.look + l.twist - g.rotation.y) * Math.min(1, dt * 6);
       const w = still ? 0 : 1, p = t + l.phase;
       switch (l.a.doing) {
         case "working":                                  // leaning in, a quick busy jiggle, reading then glad
@@ -755,6 +789,14 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     const q = l.sq.x, k = l.grow.x;
     inner.scale.multiply(v.set((1 - q / 2) * k, (1 + q) * k, (1 - q / 2) * k));
     fmat.map = faces[face];
+  }
+  /** A body's opacity (it walks out or in); see-through only while it fades: an opaque body keeps the depth right. */
+  function fade(l: Live, op: number) {
+    for (const m of l.m.own) {
+      const see = op < 1 || m === l.m.fmat || m === l.m.shadow.material;
+      if (m.transparent !== see) [m.transparent, m.needsUpdate] = [see, true];   // OPAQUE is a shader define
+      m.opacity = op;
+    }
   }
   /** An action's frame, on top of the body's state: u runs from 0 to 1. Returns the face it shows, if any. */
   function actOn(l: Live, dt: number): Face | undefined {
@@ -801,6 +843,19 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
         inner.rotation.x += u > 0.2 && u < 0.45 ? 0.12 * Math.sin((Math.PI * (u - 0.2)) / 0.25) : 0;
         if (u > 0.38 && u < 0.96) show(hand.binder);
         return u > 0.5 ? "read" : undefined;
+      case "cheer":                                      // two happy jumps
+        inner.position.y += 0.16 * Math.abs(Math.sin(2 * Math.PI * u));
+        inner.rotation.z += 0.08 * Math.sin(2 * Math.PI * u);
+        return "glad";
+      case "shrug":                                      // up and wide for a moment, a tilt, eyes to the side
+        inner.scale.x *= 1 + 0.06 * arc;
+        inner.scale.z *= 1 + 0.06 * arc;
+        inner.position.y += 0.03 * arc;
+        inner.rotation.z += 0.1 * Math.sin(Math.PI * 2 * u) * arc;
+        return "read";
+      case "catch":                                      // a hop to catch it, glad
+        inner.position.y += 0.1 * arc;
+        return "glad";
       case "wave":                                       // a rock from side to side, glad
         inner.rotation.z += 0.12 * Math.sin(u * Math.PI * 6) * arc;
         inner.position.y += 0.03 * arc;
@@ -815,6 +870,148 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   function arrive(l: Live) {
     kenLife.gaze = { at: l.m.g.position, until: t + 2.4 };
     if (kenLife.act?.k !== "file") act(kenLife, "wave");
+    if (motion.matches) return;
+    // its card lands in the tray with a flip, and then its "!" pops up
+    l.bang = t + 0.6;
+    const from = l.m.inner.localToWorld(v.set(0, 0.42 * tpl.top, 0.58 * tpl.width)).clone();
+    const to = trayTop();
+    fly(card(), 0.6, (u, o) => {
+      o.position.lerpVectors(from, to, u).y += 0.35 * Math.sin(Math.PI * u);
+      o.rotation.set(2 * Math.PI * u, 0, 0);
+    }, () => burst(to, 4, "puff"));
+  }
+  const trayTop = () => new V().fromArray(layout.tray).add(v.set(0, Math.min(5, tray.children.length) * (cardH + 0.003) + 0.01, 0));
+  const card = () => {
+    const c = cardTpl.clone(true);
+    c.scale.setScalar(2);
+    return c;
+  };
+
+  // ── things that fly: a card, a paper plane. path(u, o) places o for u from 0 to 1; done: at the end ──
+  const flights: { o: THREE.Object3D; t: number; d: number; path: (u: number, o: THREE.Object3D) => void; done?: () => void }[] = [];
+  function fly(o: THREE.Object3D, d: number, path: (u: number, o: THREE.Object3D) => void, done?: () => void) {
+    path(0, o);
+    scene.add(o);
+    flights.push({ o, t: 0, d, path, done });
+  }
+  // ── puffs of dust, confetti: sprites that live a moment (a pool) ──
+  const puffTex = canvasTexture(64, 64, (x) => {
+    const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, "rgba(255,255,255,1)");
+    g.addColorStop(0.5, "rgba(255,255,255,0.6)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    x.fillStyle = g;
+    x.fillRect(0, 0, 64, 64);
+  });
+  const chipTex = canvasTexture(8, 8, (x) => {
+    x.fillStyle = "#fff";
+    x.fillRect(0, 0, 8, 8);
+  });
+  interface Bit { s: THREE.Sprite; v: THREE.Vector3; age: number; life: number; size: number; grow: number; spin: number; fall: number; flip: number }
+  const bits: Bit[] = [];
+  /** A burst at `at`: puffs of dust (a hop, a landing), a poof (a card gone), or confetti in `colors`. */
+  function burst(at: THREE.Vector3, n: number, kind: "puff" | "poof" | "confetti", colors: string[] = ["#efe9df"]) {
+    if (motion.matches) return;
+    for (let i = 0; i < n; i++) {
+      let b = bits.find((x) => !x.s.visible);
+      if (!b) {
+        if (bits.length >= 160) return;
+        const s = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false, toneMapped: false }));
+        s.renderOrder = 5;
+        scene.add(s);
+        bits.push((b = { s, v: new V(), age: 0, life: 1, size: 0, grow: 0, spin: 0, fall: 0, flip: 0 }));
+      }
+      const a = Math.random() * Math.PI * 2, conf = kind === "confetti", sp = conf ? 0.5 + Math.random() * 0.7 : kind === "poof" ? 0.5 : 0.35;
+      b.s.visible = true;
+      b.s.position.copy(at).add(v.set(Math.cos(a) * 0.05, conf ? 0 : 0.03, Math.sin(a) * 0.05));
+      b.v.set(Math.cos(a) * sp, conf ? 1.6 + Math.random() * 1.2 : 0.15 + Math.random() * 0.2, Math.sin(a) * sp);
+      [b.age, b.life, b.spin, b.flip] = [0, conf ? 1.1 + Math.random() * 0.4 : kind === "poof" ? 0.6 : 0.45, (Math.random() - 0.5) * 12, Math.random() * 6];
+      [b.size, b.grow, b.fall] = conf ? [0.065, 0, 4] : kind === "poof" ? [0.14, 0.45, 0] : [0.06, 0.14, 0];
+      const m = b.s.material;
+      m.map = conf ? chipTex : puffTex;
+      m.color.set(colors[i % colors.length]!);
+      m.rotation = 0;
+    }
+  }
+  function bitsOn(dt: number) {
+    for (const b of bits) {
+      if (!b.s.visible) continue;
+      const u = (b.age += dt) / b.life;
+      if (u >= 1) {
+        b.s.visible = false;
+        continue;
+      }
+      b.v.y -= b.fall * dt;
+      if (!b.fall) b.v.multiplyScalar(Math.exp(-dt * 3));   // dust slows in the air
+      b.s.position.addScaledVector(b.v, dt);
+      const size = b.size + b.grow * u, m = b.s.material;
+      b.s.scale.set(size * (b.fall ? Math.cos(b.age * 10 + b.flip) : 1), size * (b.fall ? 0.6 : 1), 1);   // confetti flips
+      m.rotation += b.spin * dt;
+      m.opacity = b.fall ? Math.min(1, (1 - u) * 4) : 0.75 * (1 - u);
+    }
+  }
+  // the paper plane: a nose, two wings and a keel
+  const planeGeo = new THREE.BufferGeometry();
+  planeGeo.setAttribute("position", new THREE.Float32BufferAttribute([
+    0, 0, 0.16, -0.1, 0.01, -0.08, 0, 0, -0.06, 0, 0, 0.16, 0, 0, -0.06, 0.1, 0.01, -0.08,
+    0, 0, 0.16, 0, 0, -0.06, 0, -0.04, -0.07], 3));
+  planeGeo.computeVertexNormals();
+  const planeMat = new THREE.MeshStandardMaterial({ color: "#fbf8f2", roughness: 0.7, side: THREE.DoubleSide, flatShading: true });
+  const liveOf = (who: string) => live.get(who);
+  /** You answered a card of `who`. */
+  function answered(who: string, yes: boolean) {
+    const l = liveOf(who);
+    if (l) {
+      l.handed = true;
+      l.hold = t + (yes ? LEN.cheer : LEN.shrug) + 0.2;   // its walk back waits for the moment
+    }
+    if (motion.matches) return;
+    const from = trayTop();
+    if (yes) {                                          // the card arcs to Ken, who catches it and files it
+      const hands = ken.inner.localToWorld(new V(0, 0.45 * tpl.top, 0.7 * tpl.width));
+      const shelf = new V().fromArray(layout.ken.pos).add(v.set(Math.sin(layout.ken.rot_y + SHELF) * 0.9, 1.1, Math.cos(layout.ken.rot_y + SHELF) * 0.9));
+      kenLife.gaze = { at: from, until: t + 1 };
+      fly(card(), 0.55, (u, o) => {
+        o.position.lerpVectors(from, hands, u).y += 0.5 * Math.sin(Math.PI * u);
+        o.rotation.set(-Math.PI * u, 0, 0.6 * u);
+      }, () => {
+        act(kenLife, "catch");
+        fly(card(), 0.45, (u, o) => {
+          o.position.lerpVectors(hands, shelf, u).y += 0.2 * Math.sin(Math.PI * u);
+          o.scale.setScalar(2 * (1 - 0.7 * u));
+        });
+      });
+      if (l) {
+        act(l, "cheer");
+        const [shape] = tone(l.a.slot);
+        burst(l.m.g.position.clone().add(v.set(0, tpl.top * S, 0)), 32, "confetti", [`#${shape}`, `#${TONES.light[l.a.slot % TONES.light.length]![0]}`, "#fffaf0"]);
+      }
+    } else {                                            // the card flutters down and is gone in a poof
+      // (to the side, past the body in front of the counter: along the screen's right, (1, 0, -1))
+      const floor = layout.counter.dais_h, sway = Math.random() * 6, side = (u: number) => 0.55 * u + 0.12 * Math.sin(u * 7 + sway) * u;
+      fly(card(), 1.1, (u, o) => {
+        o.position.copy(from).add(v.set(side(u), 0.2 * Math.sin(Math.PI * Math.min(1, u * 2.5)) - (from.y - floor) * u * u, -side(u)));
+        o.rotation.set(0.5 * Math.sin(u * 9 + sway), u * 2, 0.4 * Math.cos(u * 8));
+      }, () => burst(v.copy(from).setY(floor + 0.05).add(new V(side(1), 0, -side(1))), 10, "poof"));
+      if (l) act(l, "shrug");
+    }
+  }
+  /** You gave `who` a commitment: a paper plane flies from the counter to it, and it catches it. */
+  function gave(who: string) {
+    const l = liveOf(who);
+    if (!l || motion.matches || !l.m.g.visible) return;
+    const from = trayTop().add(v.set(0, 0.25, 0)), aim = new V(), was = new V();
+    const target = () => aim.copy(l.m.g.position).add(v.set(0, tpl.top * S * 0.75, 0));
+    const plane = new THREE.Mesh(planeGeo, planeMat);
+    plane.scale.setScalar(1.8);
+    fly(plane, THREE.MathUtils.clamp(from.distanceTo(target()) / 3.2, 0.9, 1.8), (u, o) => {
+      was.copy(o.position);
+      o.position.lerpVectors(from, target(), u).y += 1.5 * Math.sin(Math.PI * u);
+      if (u > 0) o.lookAt(v.copy(o.position).multiplyScalar(2).sub(was));   // its nose to where it goes
+    }, () => {
+      act(l, "catch");
+      burst(target(), 4, "puff");
+    });
   }
   // the bubbles over the heads: thinking (three dots that run), then an idea (a bulb)
   const bubble = (draw: (x: CanvasRenderingContext2D) => void) => canvasTexture(128, 128, (x) => {
@@ -860,9 +1057,27 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   /** The bubble over a body's head now, if any. */
   function badge(l: Live): THREE.Texture | null {
     const a = l.act;
-    if (a?.k === "bulb") return a.t / LEN.bulb < 0.5 ? DOTS[Math.floor(t * 5) % 3]! : BULB;
+    if (l.a.doing === "waiting") return l.handed || t < l.bang ? null : BANG;
+    if (a?.k === "bulb" && a.t / LEN.bulb >= 0.5) return BULB;
+    if (l.a.doing === "working" || a?.k === "bulb") return DOTS[Math.floor(t * 5 + l.phase) % 3]!;
     return null;
   }
+  // the "!" of a body that waits for you, blue as what waits on the tray
+  const BANG = canvasTexture(128, 128, (x) => {
+    x.fillStyle = KEN;
+    x.shadowColor = "rgba(31,31,28,0.3)";
+    x.shadowBlur = 6;
+    x.shadowOffsetY = 2;
+    x.beginPath();
+    x.arc(64, 60, 44, 0, Math.PI * 2);
+    x.fill();
+    x.shadowColor = "transparent";
+    x.fillStyle = "#fff";
+    x.font = '800 70px "Inter Variable", system-ui, sans-serif';
+    x.textAlign = "center";
+    x.textBaseline = "middle";
+    x.fillText("!", 64, 64);
+  });
   function mark(l: Live, dt: number, still: boolean) {
     const m = l.mark;
     if (!m) return;
@@ -871,9 +1086,10 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     m.visible = !!tex;
     if (!tex) return;
     mat.map = tex;
-    const s = 0.34 * (still ? 1 : spring(l.markS, 1, dt, 320, 13)), inner = l.m.inner;
+    const s = (tex === BANG ? 0.4 : 0.36) * (still ? 1 : spring(l.markS, 1, dt, 320, 13)), inner = l.m.inner;
+    const bounce = tex === BANG && !still ? 0.07 * Math.abs(Math.sin(t * 4 + l.phase)) : 0;   // a quest marker's bounce
     m.scale.set(s, s, 1);
-    m.position.copy(l.m.g.position).add(v.set(0, (tpl.top * inner.scale.y + inner.position.y) * S + 0.05, 0));
+    m.position.copy(l.m.g.position).add(v.set(0, (tpl.top * inner.scale.y + inner.position.y) * S + 0.05 + bounce, 0));
   }
   const kenLife = life({ name: ":ken", slot: 0, doing: "idle", seat: null, cards: 0 }, ken, ken.g.position, layout.ken.rot_y, layout.ken.pos[1]);
   kenLife.place = "ken";
@@ -908,6 +1124,15 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       mark(l, dt, still);
     }
     step(kenLife, dt, still);
+    for (let i = flights.length - 1; i >= 0; i--) {
+      const f = flights[i]!, u = Math.min(1, (f.t += dt) / f.d);
+      f.path(u, f.o);
+      if (u < 1) continue;
+      scene.remove(f.o);
+      flights.splice(i, 1);
+      f.done?.();
+    }
+    bitsOn(dt);
     motes.visible = !still;
     if (!still && crop) {                                // the dust drifts in the light
       for (let i = 0; i < MOTES; i++) {
@@ -957,7 +1182,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     const l = live.get(k);
     if (!l) return null;
     if (l.a.doing === "away") return v.fromArray(spots.get(l.a.seat ?? "")?.sign ?? [0, -99, 0]).add(new V(0, 0.32, 0));
-    return v.copy(l.m.g.position).add(new V(0, tpl.top * S + 0.12, 0));
+    return v.copy(l.m.g.position).add(new V(0, tpl.top * S + (l.mark?.visible ? 0.44 : 0.12), 0));
   }
   // (from the front: a label that would cover one nearer the bottom moves up above it; a name not shown takes no room).
   // A name that comes up springs in from its foot.
@@ -973,6 +1198,12 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       if (on) shown.push({ el, x: ((at.x + 1) / 2) * w, y: ((1 - at.y) / 2) * h });
     }
     const taken: { x: number; y: number; w: number; h: number }[] = [];   // x: the middle, y: the bottom
+    for (const x of live.values()) {                     // a name never covers a "!" or a bubble
+      if (!x.mark?.visible) continue;
+      const foot = v.copy(x.mark.position).project(camera), fy = ((1 - foot.y) / 2) * h, fx = ((foot.x + 1) / 2) * w;
+      const top = ((1 - v.copy(x.mark.position).setY(x.mark.position.y + x.mark.scale.y).project(camera).y) / 2) * h;
+      taken.push({ x: fx, y: fy, w: fy - top, h: fy - top });
+    }
     for (const l of shown.sort((a, b) => b.y - a.y)) {
       const lw = l.el.offsetWidth, lh = l.el.offsetHeight;
       l.x = Math.min(Math.max(l.x, lw / 2 + 6), w - lw / 2 - 6);   // inside the room's frame
@@ -996,6 +1227,8 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     set,
     zoomBy: (f) => zoomAt(f, host.clientWidth / 2, host.clientHeight / 2, true),
     fit,
+    answered,
+    gave,
     select(k) {
       if (k === sel) return;
       sel = k;

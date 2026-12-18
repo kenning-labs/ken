@@ -13,8 +13,9 @@ const omit = <T,>(o: Record<string, T>, k: string) => Object.fromEntries(Object.
 export const undoWindow = { ms: 5000 };
 type Held = { card: Card; yes: boolean };
 
-/** `also`: more queries to read again after an answer or a tick (the Office's room: the tokens and the tasks). */
-export function useAnswers(also: QueryKey[] = []) {
+/** `also`: more queries to read again after an answer or a tick (the Office's room: the tokens and the tasks).
+ *  `heard`: told of each answer as you give it (the Office plays it in the room). */
+export function useAnswers(also: QueryKey[] = [], heard?: (card: Card, yes: boolean) => void) {
   const qc = useQueryClient();
   const cards = useQuery({ queryKey: ["pending"], queryFn: api.pending });
   const [session, setSession] = useState<Session>({ answers: {}, ticks: {}, gone: {} });
@@ -47,6 +48,7 @@ export function useAnswers(also: QueryKey[] = []) {
   // page closes, it goes at once.
   const answer = (card: Card, yes: boolean) => {
     flush();
+    heard?.(card, yes);
     setSession((s) => ({ ...s, answers: { ...s.answers, [card.card_id]: { card, yes, at: Date.now() } } }));
     hold.current = { answer: { card, yes }, timer: window.setTimeout(flush, undoWindow.ms) };
     setHeld({ card, yes });

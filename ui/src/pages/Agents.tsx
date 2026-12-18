@@ -178,7 +178,7 @@ function Status({ said }: { said: Said }) {
 /** An agent's page. With `name` it is bare, for a panel (the Office): its status line, what waits for you from it
  *  (answered through `answers`), its commitments with the Give form, and Pause or Resume; no Back link and no h1
  *  (the panel's title names it). */
-export function AgentPage({ name: given, answers }: { name?: string; answers?: Answers }) {
+export function AgentPage({ name: given, answers, onGave }: { name?: string; answers?: Answers; onGave?: () => void }) {
   const param = useParams().name ?? "";
   const name = given ?? param;
   const bare = given !== undefined;
@@ -230,7 +230,7 @@ export function AgentPage({ name: given, answers }: { name?: string; answers?: A
       <div className="agx bare">
         <p className="agmeta">{meta}</p>
         {asks && asks.cards.length > 0 && <NeedsYou {...asks} now={now} />}
-        <Commitments name={name} live={!p.revoked} now={now} />
+        <Commitments name={name} live={!p.revoked} now={now} onGave={onGave} />
         <Actions p={p} waits={waits} />
       </div>
     );
@@ -329,7 +329,7 @@ export function AgentPage({ name: given, answers }: { name?: string; answers?: A
 
 /** What you gave this agent to do: its open commitments, each with its deadline and its last report, and a form
  *  that gives it one more. Ken runs nothing: the agent reads them with tasks(mine=true) at its next call. */
-function Commitments({ name, live, now }: { name: string; live: boolean; now: number }) {
+function Commitments({ name, live, now, onGave }: { name: string; live: boolean; now: number; onGave?: () => void }) {
   const owner = `principal:${name}`;
   const q = useQuery({ queryKey: ["tasks", "agent", name], queryFn: () => api.tasks("", owner) });
   const rows = q.data?.tasks ?? [];
@@ -339,7 +339,7 @@ function Commitments({ name, live, now }: { name: string; live: boolean; now: nu
         <h2 id="h-cm">Commitments</h2>
         {rows.length > 0 && <span>{rows.length} open</span>}
       </div>
-      {live && <Give name={name} owner={owner} />}
+      {live && <Give name={name} owner={owner} onGave={onGave} />}
       {q.isPending ? <State>Loading the commitments…</State>
         : q.isError ? <State retry={() => void q.refetch()}>Could not load the commitments: {q.error.message}</State>
         : !rows.length ? <p className="none">No open commitments. An agent sees the ones you give it at its next call.</p>
@@ -366,7 +366,7 @@ function Commitments({ name, live, now }: { name: string; live: boolean; now: nu
 
 /** Give the agent a commitment: your own write (provenance user), so the judge alone checks it. The answer is the
  *  engine's own outcome: a card waits on Home, a queued write lands when the engine runs, any other says why. */
-function Give({ name, owner }: { name: string; owner: string }) {
+function Give({ name, owner, onGave }: { name: string; owner: string; onGave?: () => void }) {
   const qc = useQueryClient();
   const [text, setText] = useState("");
   const [deadline, setDeadline] = useState("");
@@ -383,6 +383,7 @@ function Give({ name, owner }: { name: string; owner: string }) {
         setText("");
         setDeadline("");
         setSaid({ text: `Given to ${name}. It sees it at its next call.` });
+        onGave?.();
       } else if (r.outcome === "pending") setSaid({ text: "Ken asks you first: see Home." });
       else if (r.outcome === "queued") setSaid({ text: "Ken adds it when its engine runs." });
       else setSaid({ text: `Not given: ${r.text || r.outcome}.` });

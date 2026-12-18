@@ -35,7 +35,7 @@ export function Office() {
   const state = useMemo(() => {
     if (!layout.data) return null;
     const d = isDemo ? demo(Math.floor(now / 2000), now) : { principals: list.data ?? [], cards: cards.data ?? [] };
-    return office(d.principals, d.cards, layout.data.seats, now);
+    return office(d.principals, d.cards, [...layout.data.spots].sort((x, y) => x.id.localeCompare(y.id)), now);   // desk1 first
   }, [layout.data, isDemo, now, list.data, cards.data]);
 
   const host = useRef<HTMLDivElement>(null), labels = useRef<HTMLDivElement>(null);
@@ -67,7 +67,7 @@ export function Office() {
       <div className="ofc" ref={host} aria-hidden="true" />
       <div className="ofl" ref={labels}>
         {state?.agents.map((a) => (
-          <Link key={a.name} data-k={a.name} className="ag" to={`/agents/${encodeURIComponent(a.name)}`} aria-label={`${a.name}: ${WORD[a.doing]}`}
+          <Link key={a.name} data-k={a.name} className={a.doing === "waiting" ? "ag w" : "ag"} to={`/agents/${encodeURIComponent(a.name)}`} aria-label={`${a.name}: ${WORD[a.doing]}`}
             title={WORD[a.doing]} style={{ "--c": `#${TONES.dark[a.slot % TONES.dark.length]![0]}` } as CSSProperties}>
             <i />{a.name}
           </Link>

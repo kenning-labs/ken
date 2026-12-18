@@ -1,9 +1,9 @@
-// The Office in 3D (three.js): the room, Ken at his ledger counter, and each agent where model.ts puts it. Its body
-// shows what it does: busy at its desk (working), still (idle), asleep (dozing), standing at the counter (waiting for
-// you), or gone with its chair turned out (away). The art comes from Blender as files in public/office/; a file that is
-// not there gets a plain stand-in, so the page works before the art arrives.
+// The Office in 3D (three.js): a diorama of the office, drawn in Blender once (backplate.webp, behind the canvas), and on
+// it, live: a corner for each agent in the office, Ken at his archive, and each agent's body where model.ts puts it. The
+// body shows what it does: busy in its corner (working), still (idle), asleep (dozing), standing at the counter with a
+// card (waiting for you), or gone with its chair turned out (away). The camera is Blender's, fixed; the view crops to
+// where the agents are. A file that is not there gets a plain stand-in, so the page still works.
 import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { DecalGeometry } from "three/addons/geometries/DecalGeometry.js";
 import { type GLTF, GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -13,24 +13,34 @@ import { SMILE } from "../kenart";
 import type { Agent, Office, Seat } from "./model";
 
 type V3 = [number, number, number];
-/** public/office/layout.json, written with the Blender scene: glTF space (y up, metres, the room's front is +z). A
- *  `pos` is where a body's base stands; `rot_y` turns its face (+z) to where it looks; `exit` is the floor point on
- *  the way between a seat and the counter (the straight walks seat - exit - counter are clear). camera.fov: the
- *  horizontal angle, in degrees, kept on every screen. waiting: the counter's spots, the middle one first. */
+/** A spot for one agent: `pos` and `rot_y` place its corner (rot_y 0 faces +z); `seat` is where its body's base is
+ *  in the corner, `seat_rot_y` its yaw there; `exit` the floor point on the walk between the corner and the counter. */
+export interface Spot extends Seat {
+  pos: V3; rot_y: number; pose: "sit" | "stand" | "armchair"; seat: V3; seat_rot_y: number; exit: V3; sign: V3; rug: { pos: V3; r: number };
+}
+/** public/office/layout.json, written with the Blender scene: glTF space (y up, metres). The camera's frustum edges
+ *  are the edges of the backplate image. waiting: the spots at the counter, the first one first. */
 export interface Layout {
+  image: { w: number; h: number; file: string };
+  camera: { pos: V3; quat: [number, number, number, number]; left: number; right: number; top: number; bottom: number; near: number; far: number };
+  key: { dir: V3; strength: number; color_linear: V3 };
+  tone: { exposure: number };
   scale: number;
-  camera: { pos: V3; target: V3; fov: number };
   ken: { pos: V3; rot_y: number };
-  seats: (Seat & { pos: V3; rot_y: number; pose: "sit" | "stand" | "armchair"; sign: V3; exit: V3 })[];
+  spots: Spot[];
   waiting: V3[];
+  waiting_rot_y: number[];
   tray: V3;
+  counter: { center: V3; dais_r: number; dais_h: number };
   remote_screen: { pos: V3; w: number; h: number };
 }
 export const ART = `${import.meta.env.BASE_URL}office/`;
 
 const V = THREE.Vector3;
 const KEN = "#2751B8";
+const KEN_ENV = 0.55;   // Ken stands in the archive's alcove, which keeps some of the room's light off him
 const INK = "14161a";
+const KINDS = ["creator", "coder", "notes", "desk"] as const;
 const tone = (slot: number) => TONES.dark[slot % TONES.dark.length]!;   // the pastel bodies of the approved render
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const inside = (o: THREE.Object3D, name: string) => {
@@ -43,105 +53,93 @@ const kenFace = (pupils: boolean) => `<svg xmlns="http://www.w3.org/2000/svg" vi
 }<g transform="translate(5.5 23.3) scale(1.1)"><path d="${SMILE}" fill="#${INK}"/></g></g></svg>`;
 
 type Face = "base" | "read" | "glad" | "shut";
-interface Body { root: THREE.Object3D; face: THREE.BufferGeometry; top: number; width: number; hand: THREE.Object3D | null }
-interface Mascot { g: THREE.Group; inner: THREE.Group; hands: THREE.Object3D[]; faces: Record<Face, THREE.Texture>; fmat: THREE.MeshStandardMaterial }
-interface Live { a: Agent; m: Mascot; route: THREE.Vector3[]; from: THREE.Vector3; place: string; yaw: number; blink: number; phase: number }
+type Rect = { x: number; y: number; w: number; h: number };
+interface Body { root: THREE.Object3D; face: THREE.BufferGeometry; top: number; width: number }
+interface Mascot {
+  g: THREE.Group; inner: THREE.Group; held: THREE.Object3D | null; shadow: THREE.Object3D;
+  faces: Record<Face, THREE.Texture>; fmat: THREE.MeshStandardMaterial;
+}
+interface Live { a: Agent; m: Mascot; route: THREE.Vector3[]; from: THREE.Vector3; place: string; yaw: number; floor: number; blink: number; phase: number }
 
 export interface Scene { set(o: Office): void; dispose(): void }
 
 /** Draws the office into `host` and places each link in `labels` (by its data-k: an agent's name, ":tray" or ":remote")
  *  over what it names. `pick` gets the key of what a click hit. Rejects when the browser cannot draw WebGL. */
 export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layout, pick: (key: string) => void): Promise<Scene> {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });   // clear: the backplate shows through
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  renderer.toneMapping = THREE.AgXToneMapping;   // the lit things, as Blender drew them; the baked room is not tone mapped
+  renderer.setClearColor(0x000000, 0);
+  renderer.toneMapping = THREE.AgXToneMapping;   // the bodies, as Blender drew them; the baked corners are not tone mapped
+  renderer.toneMappingExposure = layout.tone.exposure;
   const gltf = new GLTFLoader();
   const load = (file: string) => gltf.loadAsync(ART + file).catch((): GLTF | null => null);
-  const [room, body, props, env] = await Promise.all([load("room.glb"), load("mascot.glb"), load("props.glb"), environment(renderer)]);
+  const [plate, depth, body, props, env, ...corners] = await Promise.all([
+    image(ART + layout.image.file), load("depth.glb"), load("mascot.glb"), load("props.glb"), environment(renderer),
+    ...KINDS.map((k) => load(`corner_${k}.glb`)),
+  ]);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#efe7da");
   scene.environment = env;
-  // the sun of the Blender scene (strength 7.5, low over the street): it falls in through the windows onto the lit things.
-  // Only the baked room casts, so the shadow map is drawn once.
-  const sun = new THREE.DirectionalLight("#fff0da", 7.5 * Math.PI);
-  sun.position.set(0.6, 0.85, -0.75).normalize().multiplyScalar(30).add(new V(0, 1, -0.5));
-  sun.target.position.set(0, 1, -0.5);
-  sun.castShadow = !!room;
-  Object.assign(sun.shadow.camera, { left: -11, right: 11, top: 11, bottom: -11, near: 1, far: 60 });
-  sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.bias = -0.0005;
-  sun.shadow.normalBias = 0.02;
-  scene.add(sun, sun.target);
-  // the side window by the notes nook (x = 8, z 0 to 2.4): its daylight on the armchair, as a lamp just inside it
-  const side = new THREE.PointLight("#fff1e0", 8);   // 8: the armchair close to ref.png
-  side.position.set(7.6, 2.0, 1.2);
-  if (room) scene.add(side);
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = true;
+  const key = new THREE.DirectionalLight(new THREE.Color().setRGB(...layout.key.color_linear, THREE.LinearSRGBColorSpace), layout.key.strength);
+  key.position.fromArray(layout.key.dir).multiplyScalar(20);   // its target: the origin
+  scene.add(key);
   const textures: THREE.Texture[] = [];
-  const S = layout.scale;
-  const seats = new Map(layout.seats.map((s) => [s.id, s]));
+  const S = layout.scale, W = layout.image.w, H = layout.image.h;
+  const spots = new Map(layout.spots.map((s) => [s.id, s]));
 
-  // ── the room: lighting baked in, so drawn unlit; a stand-in box room when room.glb is not there ──
-  const roomRoot = room ? unlit(room.scene) : standInRoom(layout);
-  scene.add(roomRoot);
-  const chairs = new Map(layout.seats.map((s) => [s.id, roomRoot.getObjectByName(`chair_${s.id}`)]));
-  for (const c of chairs.values()) if (c) {
-    c.userData.y0 = c.rotation.y;
-    c.traverse((x) => (x.receiveShadow = true));
+  // ── the room: the backplate behind the canvas, and its shapes drawn into the depth only, so they hide what is
+  //    behind them; a plain room when the backplate is not there ──
+  if (plate) host.style.backgroundImage = `url("${ART}${layout.image.file}")`;
+  const room = plate && depth ? depth.scene : !plate ? standInRoom(layout) : new THREE.Group();
+  if (plate && depth) {
+    const hidden = new THREE.MeshBasicMaterial({ colorWrite: false });
+    room.traverse((o) => {
+      if (!(o instanceof THREE.Mesh) || o.name === "remote_screen") return;
+      (o.material as THREE.Material).dispose();
+      o.material = hidden;
+      o.renderOrder = -1;
+    });
   }
+  scene.add(room);
 
-  // ── the bodies: one mascot, tinted for each agent, its face painted on ──
-  const tpl = template(body);
-  const blobTex = canvasTexture(128, 128, (x) => {
+  // ── the corners: one for each agent in the office, its light baked in (so not tone mapped), and its rug ──
+  const cornerTpl = new Map(KINDS.map((k, i) => {
+    const c = corners[i];
+    c?.scene.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const m = o.material as THREE.Material;
+      m.toneMapped = false;
+      if (!inside(o, "shadow")) return;
+      Object.assign(m, { transparent: true, depthWrite: false });
+      o.renderOrder = 2;
+    });
+    return [k, c?.scene ?? null];
+  }));
+  const rugTex = canvasTexture(128, 128, (x) => {   // a flat disc with a soft rim, as in the Blender render
     const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
-    g.addColorStop(0, "rgba(60,45,30,0.55)");
-    g.addColorStop(1, "rgba(60,45,30,0)");
+    g.addColorStop(0, "rgba(255,255,255,0.42)");
+    g.addColorStop(0.93, "rgba(255,255,255,0.42)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
     x.fillStyle = g;
     x.fillRect(0, 0, 128, 128);
   });
-  const faceSets = new Map<string, Record<Face, THREE.Texture>>();
-  const facesOf = (name: string, svg: (mood?: "read" | "glad" | "shut") => Promise<string>) => {
-    let set = faceSets.get(name);
-    if (!set) {
-      set = { base: faceTexture(svg()), read: faceTexture(svg("read")), glad: faceTexture(svg("glad")), shut: faceTexture(svg("shut")) };
-      faceSets.set(name, set);
-    }
-    return set;
-  };
-  function mascot(color: string, faces: Record<Face, THREE.Texture>, key: string, ken = false): Mascot {
-    const g = new THREE.Group(), inner = new THREE.Group(), clone = tpl.root.clone(true);
-    const hands = tpl.hand ? [tpl.hand.clone(true), tpl.hand.clone(true)] : [];
-    for (const o of [clone, ...hands]) o.traverse((o) => {
-      if (inside(o, "glasses")) o.visible = ken;
-      else if (o instanceof THREE.Mesh) {
-        o.material = (o.material as THREE.MeshStandardMaterial).clone();
-        (o.material as THREE.MeshStandardMaterial).color.set(color);
-      }
-      o.userData.key = key;
-      o.receiveShadow = true;
-    });
-    const fmat = new THREE.MeshStandardMaterial({ map: faces.base, transparent: true, depthWrite: false, polygonOffset: true,
-      polygonOffsetFactor: -4, roughness: 0.5 });
-    const face = new THREE.Mesh(tpl.face, fmat);
-    face.userData.key = key;
-    face.receiveShadow = true;
-    inner.add(clone, face, ...hands);
-    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(tpl.width * 1.25, tpl.width * 1.25),
-      new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, toneMapped: false }));
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.004;
-    g.add(inner, shadow);
-    g.scale.setScalar(S);
-    return { g, inner, hands, faces, fmat };
+  interface Placed { g: THREE.Group; chair: THREE.Object3D | null; rug: THREE.MeshBasicMaterial }
+  const placed = new Map<string, Placed>();
+  function corner(s: Spot): Placed {
+    const g = new THREE.Group(), tpl = cornerTpl.get(s.kind);
+    const c = tpl ? tpl.clone(true) : standInCorner(s);
+    c.position.fromArray(s.pos);
+    c.rotation.y = s.rot_y;
+    const rug = new THREE.MeshBasicMaterial({ map: rugTex, transparent: true, depthWrite: false, toneMapped: false });   // its colour: set()
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(s.rug.r, 48), rug);
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.fromArray(s.rug.pos);
+    disc.renderOrder = 1;
+    g.add(disc, c);
+    const chair = c.getObjectByName("chair") ?? null;
+    if (chair) chair.userData.y0 = chair.rotation.y;
+    return { g, chair, rug };
   }
-
-  const ken = mascot(KEN, facesOf(" ken", (mood) => Promise.resolve(kenFace(mood !== "shut"))), "", true);   // "": no link
-  ken.g.position.fromArray(layout.ken.pos);
-  ken.g.rotation.y = layout.ken.rot_y;
-  scene.add(ken.g);
 
   // ── the props: a stand-in for each one props.glb does not hold ──
   const prop = (name: string, standIn: () => THREE.Object3D) => {
@@ -161,7 +159,6 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     return g;
   });
   const awayTpl = prop("away_sign", () => tent("AWAY"));
-  const freeTpl = prop("free_sign", () => tent("FREE DESK"));
   const cardTpl = prop("card", () => new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.004, 0.18),
     new THREE.MeshStandardMaterial({ color: "#efe8d8", roughness: 0.8 })));
   const cardH = new THREE.Box3().setFromObject(cardTpl).getSize(new V()).y;
@@ -170,8 +167,68 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   tray.userData.key = ":tray";
   scene.add(signs, tray);
 
-  // ── the screen on the wall: the agents past the room's seats, on a call ──
-  const screenNode = roomRoot.getObjectByName("remote_screen");
+  // ── the bodies: one mascot, tinted for each agent, its face painted on ──
+  const tpl = template(body);
+  const blobTex = canvasTexture(128, 128, (x) => {
+    const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, "rgba(60,45,30,0.45)");
+    g.addColorStop(1, "rgba(60,45,30,0)");
+    x.fillStyle = g;
+    x.fillRect(0, 0, 128, 128);
+  });
+  const faceSets = new Map<string, Record<Face, THREE.Texture>>();
+  const facesOf = (name: string, svg: (mood?: "read" | "glad" | "shut") => Promise<string>) => {
+    let set = faceSets.get(name);
+    if (!set) {
+      set = { base: faceTexture(svg()), read: faceTexture(svg("read")), glad: faceTexture(svg("glad")), shut: faceTexture(svg("shut")) };
+      faceSets.set(name, set);
+    }
+    return set;
+  };
+  function mascot(color: string, faces: Record<Face, THREE.Texture>, key: string, ken = false): Mascot {
+    const g = new THREE.Group(), inner = new THREE.Group(), clone = tpl.root.clone(true);
+    clone.traverse((o) => {
+      if (inside(o, "glasses")) o.visible = ken;
+      else if (o instanceof THREE.Mesh) {
+        o.material = (o.material as THREE.MeshStandardMaterial).clone();
+        (o.material as THREE.MeshStandardMaterial).color.set(color);
+      }
+      o.userData.key = key;
+    });
+    const fmat = new THREE.MeshStandardMaterial({ map: faces.base, transparent: true, depthWrite: false, polygonOffset: true,
+      polygonOffsetFactor: -4, roughness: 0.5 });
+    const face = new THREE.Mesh(tpl.face, fmat);
+    face.userData.key = key;
+    // the card it brings to the counter, held up in front, its face to us
+    const held = ken ? null : cardTpl.clone(true);
+    if (held) {
+      held.scale.setScalar(2.2);
+      held.position.set(0, 0.42 * tpl.top, 0.58 * tpl.width);
+      held.visible = false;
+      held.rotation.x = Math.PI / 2 - 0.3;
+      held.traverse((o) => (o.userData.key = key));
+    }
+    inner.add(clone, face, ...(held ? [held] : []));
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(tpl.width * 1.25, tpl.width * 1.25),
+      new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, toneMapped: false }));
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.004;
+    shadow.renderOrder = 3;
+    g.add(inner, shadow);
+    g.scale.setScalar(S);
+    return { g, inner, held, shadow, faces, fmat };
+  }
+
+  const ken = mascot(KEN, facesOf(" ken", (mood) => Promise.resolve(kenFace(mood !== "shut"))), "", true);   // "": no link
+  ken.g.traverse((o) => {
+    if (o instanceof THREE.Mesh) Object.assign(o.material, { envMap: env, envMapIntensity: KEN_ENV });   // own envMap: its intensity counts
+  });
+  ken.g.position.fromArray(layout.ken.pos);
+  ken.g.rotation.y = layout.ken.rot_y;
+  scene.add(ken.g);
+
+  // ── the screen on the wall: the agents past the office's spots, on a call; off when there are none ──
+  const screenNode = room.getObjectByName("remote_screen");
   const screen = screenNode instanceof THREE.Mesh ? screenNode : screenNode?.getObjectByProperty("isMesh", true) as THREE.Mesh | undefined;
   const call = document.createElement("canvas");
   call.width = 1024;
@@ -181,8 +238,10 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   callTex.flipY = false;                                   // glTF's UVs: v runs down
   textures.push(callTex);
   if (screen) {
+    (screen.material as THREE.Material).dispose();
     screen.material = new THREE.MeshBasicMaterial({ map: callTex, toneMapped: false });
     screen.userData.key = ":remote";
+    screen.visible = false;
   }
   const callFaces = new Map<string, HTMLImageElement>();   // by name and mood
   const CALL_MOOD: Partial<Record<Agent["doing"], "glad" | "shut">> = { working: "glad", dozing: "shut" };
@@ -217,19 +276,88 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     callTex.needsUpdate = true;
   }
 
+  // ── the camera: Blender's, fixed; the view is a rectangle of the backplate, in its pixels ──
+  const C = layout.camera;
+  const camera = new THREE.OrthographicCamera(C.left, C.right, C.top, C.bottom, C.near, C.far);
+  camera.position.fromArray(C.pos);
+  camera.quaternion.fromArray(C.quat);
+  camera.updateMatrixWorld();
+  const whole = camera.clone();                            // the whole backplate, never cropped: where a point is in it
+  const cam = camera.position.clone();
+  const px = (p: THREE.Vector3): [number, number] => {
+    const q = p.clone().project(whole);
+    return [((q.x + 1) / 2) * W, ((1 - q.y) / 2) * H];
+  };
+  const kenAt = px(new V().fromArray(layout.ken.pos).add(new V(0, 0.5, 0)));
+  // what every view keeps: Ken's archive and counter, and the spots at the counter
+  const core = new THREE.Box3();
+  for (const n of ["shelves", "counter", "dais"]) {
+    const o = depth?.scene.getObjectByName(n);
+    if (o) core.expandByObject(o);
+  }
+  if (core.isEmpty()) {
+    const c = new V().fromArray(layout.counter.center), r = layout.counter.dais_r;
+    core.set(c.clone().add(new V(-r, 0, -r)), c.clone().add(new V(r, 2.4, r)));
+  }
+  for (const p of layout.waiting) core.expandByPoint(new V().fromArray(p)).expandByPoint(new V(p[0], p[1] + 1.2, p[2]));
+  let shown: Office | null = null, crop: Rect | null = null, goal: Rect | null = null;
+  /** The view for these agents: the box around what is used, padded, at the box's shape; never under 55 % of the
+   *  backplate's width; 5 agents or more, the whole diorama. A tall box (a phone) shows a slice around Ken. */
+  function aim(o: Office): Rect | null {
+    const bw = host.clientWidth, bh = host.clientHeight;
+    if (!bw || !bh) return null;
+    const A = bw / bh, b = new THREE.Box3().copy(core);
+    for (const a of o.agents) {
+      const p = placed.get(a.seat ?? "");
+      if (p) b.expandByObject(p.g);
+      const s = spots.get(a.seat ?? "");
+      if (s) b.expandByPoint(new V(s.seat[0], s.seat[1] + tpl.top * S + 0.3, s.seat[2]));
+    }
+    if (o.remote.length) {
+      const r = layout.remote_screen;
+      b.expandByPoint(new V(r.pos[0], r.pos[1] - r.h / 2, r.pos[2] - r.w / 2)).expandByPoint(new V(r.pos[0], r.pos[1] + r.h / 2, r.pos[2] + r.w / 2));
+    }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
+      const [u, v] = px(new V(x, y, z));
+      [x0, y0, x1, y1] = [Math.min(x0, u), Math.min(y0, v), Math.max(x1, u), Math.max(y1, v)];
+    }
+    const pad = 0.04 * W;
+    let r: Rect = o.agents.length >= 5 ? { x: 0, y: 0, w: W, h: H } : { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
+    const fit = (q: Rect, min: number): Rect => {
+      let w = Math.max(q.w, min), h = q.h;
+      if (w / h < A) w = h * A;
+      else h = w / A;
+      return { x: q.x + q.w / 2 - w / 2, y: q.y + q.h / 2 - h / 2, w, h };
+    };
+    const all = fit({ x: 0, y: 0, w: W, h: H }, 0);
+    r = fit(r, 0.55 * W);
+    if (r.w > all.w) r = all;
+    if (A < 1) {                                         // a phone: a slice around Ken, his archive whole, as tall as fits
+      const w = Math.min(0.3 * W, H * A);
+      r = { x: kenAt[0] - w / 2, y: kenAt[1] - w / A / 2, w, h: w / A };
+    }
+    r.x = r.w <= W ? Math.min(Math.max(r.x, 0), W - r.w) : (W - r.w) / 2;
+    r.y = r.h <= H ? Math.min(Math.max(r.y, 0), H - r.h) : (H - r.h) / 2;
+    return r;
+  }
+  function view(r: Rect) {
+    camera.setViewOffset(W, H, r.x, r.y, r.w, r.h);
+    camera.updateProjectionMatrix();
+    const s = host.clientWidth / r.w;
+    host.style.backgroundSize = `${W * s}px ${H * s}px`;
+    host.style.backgroundPosition = `${-r.x * s}px ${-r.y * s}px`;
+  }
+
   // ── the agents ──
   const live = new Map<string, Live>();
   const zzz = new Map<string, THREE.Object3D[]>();
-  const counter = (i: number): THREE.Vector3 => {
-    const w = layout.waiting, last = w.length - 1;
-    if (i <= last) return new V().fromArray(w[i]!);
+  const counter = (i: number): [THREE.Vector3, number] => {
+    const w = layout.waiting, last = w.length - 1, yaw = layout.waiting_rot_y;
+    const k = [1, 0, 2][i] ?? i;                         // the first one in the middle, in front of the counter
+    if (i <= last) return [new V().fromArray(w[k]!), yaw[k] ?? 0];
     const a = new V().fromArray(w[last]!), b = new V().fromArray(w[Math.max(0, last - 1)]!);   // a queue past the last spot
-    return a.clone().add(a.clone().sub(b).setY(0).normalize().multiplyScalar(0.75 * (i - last)));
-  };
-  const cam = new V().fromArray(layout.camera.pos), trayAt = new V().fromArray(layout.tray);
-  const towardUs = (p: THREE.Vector3) => {
-    const d = cam.clone().sub(p).setY(0).normalize().add(trayAt.clone().sub(p).setY(0).normalize().multiplyScalar(0.6));
-    return Math.atan2(d.x, d.z);
+    return [a.clone().add(a.clone().sub(b).setY(0).normalize().multiplyScalar(0.8 * (i - last))), yaw[last] ?? 0];
   };
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   /** Takes a body or a zzz out of the scene, with its own materials (the geometry and the textures are shared). */
@@ -246,44 +374,62 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       drop(l.m.g);
       live.delete(name);
     }
+    // the corners: one for each agent in the office, a rug of its colour; the others go
+    const used = new Map(o.agents.map((a) => [a.seat ?? "", a]));
+    for (const [id, p] of placed) {
+      if (used.has(id)) continue;
+      scene.remove(p.g);
+      p.rug.dispose();
+      placed.delete(id);
+    }
+    for (const [id, a] of used) {
+      const s = spots.get(id);
+      if (!s) continue;
+      let p = placed.get(id);
+      if (!p) {
+        p = corner(s);
+        placed.set(id, p);
+        scene.add(p.g);
+      }
+      p.rug.color.set(`#${tone(a.slot)[0]}`).multiplyScalar(0.4);   // linear: about 0.66 of the body in sRGB, as in Blender
+      if (p.chair) p.chair.rotation.y = (p.chair.userData.y0 as number) + (a.doing === "away" ? 0.9 : 0);
+    }
     const waiters = o.agents.filter((a) => a.doing === "waiting");
     for (const a of o.agents) {
-      const seat = seats.get(a.seat ?? "");
-      if (!seat) continue;
-      const i = waiters.indexOf(a), place = i >= 0 ? `counter${i}` : `seat:${seat.id}`;
-      const goal = i >= 0 ? counter(i) : new V().fromArray(seat.pos), yaw = i >= 0 ? towardUs(goal) : seat.rot_y;
+      const s = spots.get(a.seat ?? "");
+      if (!s) continue;
+      const i = waiters.indexOf(a), place = i >= 0 ? `counter${i}` : `seat:${s.id}`;
+      const [goal, yaw] = i >= 0 ? counter(i) : [new V().fromArray(s.seat), s.seat_rot_y];
       let l = live.get(a.name);
       if (!l) {
         const [shape] = tone(a.slot);
         const m = mascot(`#${shape}`, facesOf(a.name, (mood) => features(a.name, INK, mood)), a.name);
-        l = { a, m, route: [], from: goal.clone(), place: "", yaw, blink: 2 + Math.random() * 3, phase: Math.random() * 10 };
+        l = { a, m, route: [], from: goal.clone(), place: "", yaw, floor: 0, blink: 2 + Math.random() * 3, phase: Math.random() * 10 };
         live.set(a.name, l);
         scene.add(m.g);
       }
       const atSeat = l.place.startsWith("seat:");
-      if (!l.place || motion.matches || (atSeat && l.place !== `seat:${seat.id}` && i < 0) || l.a.doing === "away" || a.doing === "away") {
+      if (!l.place || motion.matches || (atSeat && l.place !== `seat:${s.id}` && i < 0) || l.a.doing === "away" || a.doing === "away") {
         l.route = [];
         l.m.g.position.copy(goal);
         l.m.g.rotation.y = yaw;
       } else if (l.place !== place) {
-        l.route = atSeat || i < 0 ? [new V().fromArray(seat.exit), goal] : [goal];
+        l.route = atSeat || i < 0 ? [new V().fromArray(s.exit), goal] : [goal];
         l.from = l.m.g.position.clone();
       }
       l.a = a;
       l.place = place;
       l.yaw = yaw;
+      l.floor = i >= 0 ? goal.y : s.pos[1];
       l.m.g.visible = a.doing !== "away";
       const dozing = a.doing === "dozing";
       if (dozing && !zzz.has(a.name)) {
-        const zs = [0].map(() => {
-          const z = zzzTpl.clone(true);
-          z.traverse((x) => {
-            if (x instanceof THREE.Mesh || x instanceof THREE.Sprite) x.material = (x.material as THREE.Material).clone();
-          });
-          scene.add(z);
-          return z;
+        const z = zzzTpl.clone(true);
+        z.traverse((x) => {
+          if (x instanceof THREE.Mesh || x instanceof THREE.Sprite) x.material = (x.material as THREE.Material).clone();
         });
-        zzz.set(a.name, zs);
+        scene.add(z);
+        zzz.set(a.name, [z]);
       } else if (!dozing && zzz.has(a.name)) {
         zzz.get(a.name)!.forEach(drop);
         zzz.delete(a.name);
@@ -294,14 +440,12 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       zs.forEach(drop);
       zzz.delete(name);
     }
-    // chairs, signs and the tray
-    const away = new Set(o.agents.filter((a) => a.doing === "away").map((a) => a.seat));
-    for (const [id, c] of chairs) if (c) c.rotation.y = (c.userData.y0 as number) + (away.has(id) ? 0.9 : 0);
+    // the away signs and the tray
     signs.clear();
-    for (const s of layout.seats) {
-      const t = away.has(s.id) ? awayTpl : o.free.includes(s.id) ? freeTpl : null;
-      if (!t) continue;
-      const sign = t.clone(true);
+    for (const a of o.agents) {
+      const s = spots.get(a.seat ?? "");
+      if (!s || a.doing !== "away") continue;
+      const sign = awayTpl.clone(true);
       sign.position.fromArray(s.sign);
       sign.rotation.y = s.rot_y;
       signs.add(sign);
@@ -315,6 +459,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       tray.add(c);
     }
     remote = o.remote;
+    if (screen) screen.visible = remote.length > 0;
     for (const a of remote) {
       if (callFaces.has(callKey(a))) continue;
       const img = new Image();
@@ -323,60 +468,44 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       void features(a.name, INK, CALL_MOOD[a.doing]).then((svg) => (img.src = svgUri(svg)), () => {});
     }
     drawCall();
+    // the view: it moves to the new framing (at once the first time, or with reduced motion)
+    shown = o;
+    goal = aim(o);
+    if (goal && (!crop || motion.matches)) view((crop = goal));
   }
 
-  // ── the camera: fixed, a small turn with a mouse, like a diorama ──
-  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
-  camera.position.copy(cam);
-  camera.lookAt(new V().fromArray(layout.camera.target));
-  let controls: OrbitControls | null = null;
-  if (matchMedia("(pointer: fine)").matches) {
-    controls = new OrbitControls(camera, renderer.domElement);
-    const aim = new V().fromArray(layout.camera.target).sub(cam);   // turn about where the view meets the floor
-    controls.target.copy(aim.y < 0 ? cam.clone().addScaledVector(aim, -cam.y / aim.y) : cam.clone().add(aim));
-    Object.assign(controls, { enablePan: false, enableZoom: false, enableDamping: true, rotateSpeed: 0.35 });
-    const s = new THREE.Spherical().setFromVector3(cam.clone().sub(controls.target));
-    Object.assign(controls, { minAzimuthAngle: s.theta - 0.25, maxAzimuthAngle: s.theta + 0.25, minPolarAngle: s.phi - 0.12,
-      maxPolarAngle: s.phi + 0.06 });
-    controls.update();
-  }
   function resize() {
     const w = host.clientWidth, h = host.clientHeight;
     if (!w || !h) return;
     renderer.setSize(w, h);
-    camera.aspect = w / h;
-    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(layout.camera.fov / 2)) / camera.aspect));
-    camera.updateProjectionMatrix();
+    if (shown && (goal = aim(shown))) view((crop = goal));
   }
   const sizes = new ResizeObserver(resize);
   sizes.observe(host);
   host.append(renderer.domElement);
   resize();
 
-  // ── a click on a body, the tray or the screen ──
+  // ── a click on a body, the tray or the screen; a hover shows that agent's name ──
   const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
   const hit = (e: PointerEvent | MouseEvent): string | null => {
     const r = renderer.domElement.getBoundingClientRect();
     ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ptr, camera);
-    const targets = [...[...live.values()].filter((l) => l.m.g.visible).map((l) => l.m.g), tray, ...(screen && remote.length ? [screen] : [])];
+    const targets = [...[...live.values()].filter((l) => l.m.g.visible).map((l) => l.m.g), tray, ...(screen?.visible ? [screen] : [])];
     for (const x of ray.intersectObjects(targets, true)) {
       for (let o: THREE.Object3D | null = x.object; o; o = o.parent) if (typeof o.userData.key === "string") return o.userData.key;
     }
     return null;
   };
-  let down = { x: 0, y: 0 };
-  const onDown = (e: PointerEvent) => (down = { x: e.clientX, y: e.clientY });
   const onClick = (e: MouseEvent) => {
-    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;   // the end of a turn, not a click
     const k = hit(e);
     if (k) pick(k);
   };
   const onMove = (e: PointerEvent) => {
     const k = hit(e);
     renderer.domElement.style.cursor = k ? "pointer" : "";
+    for (const el of labels.children) el.classList.toggle("hv", !!k && (el as HTMLElement).dataset.k === k);
   };
-  renderer.domElement.addEventListener("pointerdown", onDown);
   renderer.domElement.addEventListener("click", onClick);
   renderer.domElement.addEventListener("pointermove", onMove);
 
@@ -384,23 +513,9 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   const timer = new THREE.Timer();
   let t = 0;
   const v = new V();
-  /** The two mittens: at the sides (swinging when it walks), typing in front, or held together at the front. */
-  function hands(m: Mascot, pose: "side" | "type" | "front", swing: number) {
-    const R = tpl.width / 2, H = tpl.top;
-    m.hands.forEach((h, i) => {
-      const s = i ? 1 : -1;
-      if (pose === "type") {                             // on the desk, below the face: palms down, one hand up then the other
-        h.position.set(s * 0.32 * R, 0.27 * H + Math.max(0, s * swing) * 0.03, 1.02 * R);
-        h.rotation.set(Math.PI / 2, 0, 0);
-      } else {                                           // fingers down, palms in
-        h.position.set(pose === "front" ? s * 0.07 * R : s * 1.04 * R, (pose === "front" ? 0.36 : 0.34) * H,
-          pose === "front" ? 1.12 * R : swing * s * 0.12 * R);
-        h.rotation.set(Math.PI, (s * Math.PI) / 2, pose === "front" ? 0 : s * 0.25, "YXZ");
-      }
-    });
-  }
   function step(l: Live, dt: number, still: boolean) {
-    const { g, inner, faces, fmat } = l.m;
+    const { g, inner, faces, fmat, shadow, held } = l.m;
+    if (held) held.visible = l.a.doing === "waiting" && !l.route.length;
     let face: Face = "base";
     inner.position.set(0, 0, 0);
     inner.rotation.set(0, 0, 0);
@@ -424,10 +539,11 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       const ph = t * 9 + l.phase;
       inner.position.y = Math.abs(Math.sin(ph)) * 0.06;
       inner.rotation.z = Math.sin(ph) * 0.09;
-      hands(l.m, "side", Math.sin(ph));
       fmat.map = faces.base;
+      shadow.position.y = 0.004;
       return;
     }
+    shadow.position.y = (l.floor - g.position.y) / S + 0.004;   // on the floor, under a body in a chair too
     g.rotation.y += wrap(l.yaw - g.rotation.y) * Math.min(1, dt * 6);
     const w = still ? 0 : 1, p = t + l.phase;
     switch (l.a.doing) {
@@ -436,22 +552,18 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
         inner.position.y = w * Math.abs(Math.sin(p * 11)) * 0.012;
         inner.rotation.z = w * Math.sin(p * 2.3) * 0.035;
         face = still || p % 4 < 2.8 ? (still ? "glad" : "read") : "glad";
-        hands(l.m, "type", w * Math.sin(p * 14));
         break;
-      case "waiting":                                    // standing at the counter, a gentle bob
+      case "waiting":                                    // standing at the counter with its card, a gentle bob
         inner.position.y = w * (0.5 + 0.5 * Math.sin(p * 2.2)) * 0.025;
         inner.rotation.z = w * Math.sin(p * 1.1) * 0.02;
-        hands(l.m, "front", 0);
         break;
       case "dozing":                                     // slumped, slow breath, eyes shut
         inner.rotation.set(0.2, 0, 0.12);
         inner.scale.y = 1 + w * Math.sin(p * 0.9) * 0.02;
         face = "shut";
-        hands(l.m, "side", 0);
         break;
       default:                                           // idle: still, a slow breath
         inner.scale.y = 1 + w * Math.sin(p * 1.6) * 0.012;
-        hands(l.m, "side", 0);
     }
     if (!still && face !== "shut") {
       l.blink -= dt;
@@ -461,12 +573,16 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     fmat.map = faces[face];
   }
   const kenLife: Live = { a: { name: "ken", slot: 0, doing: "idle", seat: null, cards: 0 }, m: ken, route: [], from: new V(), place: "ken",
-    yaw: layout.ken.rot_y, blink: 3, phase: 0 };
+    yaw: layout.ken.rot_y, floor: layout.ken.pos[1], blink: 3, phase: 0 };
   function frame() {
     timer.update();
     const dt = Math.min(timer.getDelta(), 0.05), still = motion.matches;
     t += dt;
-    controls?.update();
+    if (crop && goal && crop !== goal) {                 // the view eases to its new framing
+      const k = 1 - Math.exp(-dt * 3.5), d = Math.abs(goal.x - crop.x) + Math.abs(goal.y - crop.y) + Math.abs(goal.w - crop.w);
+      crop = d < 1 ? goal : { x: crop.x + (goal.x - crop.x) * k, y: crop.y + (goal.y - crop.y) * k, w: crop.w + (goal.w - crop.w) * k, h: crop.h + (goal.h - crop.h) * k };
+      view(crop);
+    }
     for (const l of live.values()) step(l, dt, still);
     step(kenLife, dt, still);
     for (const [name, zs] of zzz) {
@@ -491,10 +607,10 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     if (k === ":remote") return v.fromArray(layout.remote_screen.pos).add(new V(0, layout.remote_screen.h / 2 + 0.14, 0));
     const l = live.get(k);
     if (!l) return null;
-    if (l.a.doing === "away") return v.fromArray(seats.get(l.a.seat ?? "")?.sign ?? [0, -99, 0]).add(new V(0, 0.32, 0));
+    if (l.a.doing === "away") return v.fromArray(spots.get(l.a.seat ?? "")?.sign ?? [0, -99, 0]).add(new V(0, 0.32, 0));
     return v.copy(l.m.g.position).add(new V(0, tpl.top * S + 0.12, 0));
   }
-  // (from the front: a label that would cover one nearer the bottom moves up above it)
+  // (from the front: a label that would cover one nearer the bottom moves up above it; a name not shown takes no room)
   function place() {
     const w = host.clientWidth, h = host.clientHeight, shown: { el: HTMLElement; x: number; y: number }[] = [];
     for (const el of labels.children) {
@@ -510,12 +626,13 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       const lw = l.el.offsetWidth, lh = l.el.offsetHeight;
       l.x = Math.min(Math.max(l.x, lw / 2 + 6), w - lw / 2 - 6);   // inside the room's frame
       l.y = Math.max(l.y, lh + 6);
-      for (let k = 0; k < 8; k++) {
+      const quiet = l.el.classList.contains("ag") && !l.el.matches(".w, .hv, :focus-visible");
+      for (let k = 0; k < 8 && !quiet; k++) {
         const over = taken.find((r) => Math.abs(r.x - l.x) < (r.w + lw) / 2 + 2 && l.y > r.y - r.h - 2 && l.y - lh < r.y + 2);
         if (!over) break;
         l.y = over.y - over.h - 3;
       }
-      taken.push({ x: l.x, y: l.y, w: lw, h: lh });
+      if (!quiet) taken.push({ x: l.x, y: l.y, w: lw, h: lh });
       l.el.style.transform = `translate(${l.x}px, ${l.y}px) translate(-50%, -100%)`;
     }
   }
@@ -526,11 +643,9 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     dispose() {
       renderer.setAnimationLoop(null);
       sizes.disconnect();
-      controls?.dispose();
-      renderer.domElement.removeEventListener("pointerdown", onDown);
       renderer.domElement.removeEventListener("click", onClick);
       renderer.domElement.removeEventListener("pointermove", onMove);
-      scene.traverse((o) => {
+      const gone = (o: THREE.Object3D) => o.traverse((o) => {
         if (!(o instanceof THREE.Mesh || o instanceof THREE.Sprite)) return;
         o.geometry.dispose();
         for (const m of [o.material].flat() as THREE.Material[]) {
@@ -538,12 +653,15 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
           m.dispose();
         }
       });
+      gone(scene);
+      for (const c of cornerTpl.values()) if (c) gone(c);
       for (const f of faceSets.values()) for (const x of Object.values(f)) x.dispose();
       for (const x of textures) x.dispose();
       env.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();
+      host.style.backgroundImage = "";
     },
   };
 
@@ -589,6 +707,14 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   }
 }
 
+/** Resolves true when the image loads, false when it does not. */
+const image = (src: string) => new Promise<boolean>((ok) => {
+  const i = new Image();
+  i.onload = () => ok(true);
+  i.onerror = () => ok(false);
+  i.src = src;
+});
+
 /** A face's texture: the middle of the SVG, where Thumbs draws the eyes and mouth, on a square canvas. */
 function faceTexture(svg: Promise<string>): THREE.CanvasTexture {
   const c = document.createElement("canvas");
@@ -608,27 +734,14 @@ function faceTexture(svg: Promise<string>): THREE.CanvasTexture {
 }
 const svgUri = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.replace("<svg ", '<svg width="400" height="400" '))}`;
 
-/** env.hdr (or env.jpg), the light on the bodies; a plain studio light when neither is there. */
+/** env.hdr, the light on the bodies; a plain studio light when it is not there. */
 async function environment(renderer: THREE.WebGLRenderer): Promise<THREE.Texture> {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const pano = await new HDRLoader().loadAsync(`${ART}env.hdr`)
-    .catch(() => new THREE.TextureLoader().loadAsync(`${ART}env.jpg`).then((x) => ((x.colorSpace = THREE.SRGBColorSpace), x)))
-    .catch(() => null);
+  const pano = await new HDRLoader().loadAsync(`${ART}env.hdr`).catch(() => null);
   const env = pano ? pmrem.fromEquirectangular(pano).texture : pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   pano?.dispose();
   pmrem.dispose();
   return env;
-}
-
-/** The room as Blender baked it: its unlit meshes (KHR_materials_unlit) hold their light already, so they skip the tone
- *  mapping. The chairs stay PBR, lit by env.hdr like the bodies. */
-function unlit(root: THREE.Object3D): THREE.Object3D {
-  root.traverse((o) => {
-    if (!(o instanceof THREE.Mesh) || !(o.material instanceof THREE.MeshBasicMaterial)) return;
-    o.material.toneMapped = false;
-    o.castShadow = !inside(o, "static_outside");   // the street does not shade the room
-  });
-  return root;
 }
 
 /** The body to clone: mascot.glb (its biggest mesh outside `hand` and `glasses` is the body), else a stand-in: the
@@ -642,7 +755,7 @@ function template(gltf: GLTF | null): Body {
   });
   if (!main) {
     root = new THREE.Group();
-    const R = 0.34, H = 0.6, f = 0.06, p = [new THREE.Vector2(0, 0)];
+    const R = 0.5, H = 0.78, f = 0.08, p = [new THREE.Vector2(0, 0)];
     for (let i = 0; i <= 6; i++) {
       const a = -Math.PI / 2 + (i / 6) * (Math.PI / 2);
       p.push(new THREE.Vector2(R - f + Math.cos(a) * f, f + Math.sin(a) * f));
@@ -654,56 +767,57 @@ function template(gltf: GLTF | null): Body {
     main = new THREE.Mesh(new THREE.LatheGeometry(p, 64), new THREE.MeshStandardMaterial({ roughness: 0.45 }));
     const glasses = new THREE.Group(), rim = new THREE.MeshStandardMaterial({ color: `#${INK}`, roughness: 0.3, metalness: 0.4 });
     glasses.name = "glasses";
-    for (const x of [-0.095, 0.095]) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.062, 0.01, 8, 32), rim);
-      ring.position.set(x, 0.648, 0.33);
+    for (const x of [-0.14, 0.14]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.015, 8, 32), rim);
+      ring.position.set(x, 0.92, 0.47);
       glasses.add(ring);
     }
     root.add(main, glasses);
   }
-  const hand = root.getObjectByName("hand") ?? null;   // one mitten at the origin: each body gets two, posed
-  hand?.removeFromParent();
+  root.getObjectByName("hand")?.removeFromParent();   // the Blender render shows no mittens
   root.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(main), size = box.getSize(new V()), s = size.x * 0.56;
   const face = new DecalGeometry(main, new V(0, box.min.y + size.y * 0.62, box.max.z), new THREE.Euler(), new V(s, s, size.z * 0.6));
-  return { root, face, top: box.max.y, width: size.x, hand };
+  return { root, face, top: box.max.y, width: size.x };
 }
 
-/** A box room for while room.glb is not there: the floor, two walls, a desk and a chair at each seat (chair_<id>), the
- *  counter and its dais, and the screen (remote_screen). */
+const plain = (color: string) => new THREE.MeshStandardMaterial({ color, roughness: 0.9 });
+/** A room for when the backplate is not there: the floor, the two back walls, Ken's dais and counter, and the screen. */
 function standInRoom(layout: Layout): THREE.Object3D {
   const g = new THREE.Group();
-  const mat = (color: string) => new THREE.MeshStandardMaterial({ color, roughness: 0.9 });
-  const box = (w: number, h: number, d: number, color: string, at: THREE.Vector3, yaw = 0, name = "") => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color));
+  const box = (w: number, h: number, d: number, color: string, at: THREE.Vector3) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), plain(color));
     m.position.copy(at);
-    m.rotation.y = yaw;
-    m.name = name;
     g.add(m);
-    return m;
   };
-  box(16, 0.02, 11, "#e4d3bd", new V(0, -0.01, 0.5));
-  box(16, 4, 0.1, "#f3efe8", new V(0, 2, -5.05));
-  box(0.1, 4, 11, "#e8d9c8", new V(-8.05, 2, 0.5));
-  for (const s of layout.seats) {
-    const at = new V().fromArray(s.pos), fwd = new V(Math.sin(s.rot_y), 0, Math.cos(s.rot_y));
-    // a sitter has its desk in front; one who stands has it behind
-    const top = s.pose === "stand" ? 1.05 : 0.75, desk = at.clone().addScaledVector(fwd, s.pose === "stand" ? -0.6 : 0.66).setY(top / 2);
-    box(1.3, top, 0.7, "#b98a5e", desk, s.rot_y);
-    if (s.pose !== "stand") box(0.52, at.y, 0.5, s.pose === "armchair" ? "#d0694a" : "#55555a", at.clone().setY(at.y / 2), s.rot_y, `chair_${s.id}`);
-  }
-  const ken = new V().fromArray(layout.ken.pos), tray = new V().fromArray(layout.tray);
-  const dais = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, ken.y, 64), mat("#1b2444"));
-  dais.position.copy(ken.clone().add(tray).multiplyScalar(0.5).setY(ken.y / 2));
+  box(12.3, 0.1, 9.3, "#e9e1d6", new V(-0.15, -0.05, -0.15));
+  box(12.3, 3, 0.2, "#f1eee9", new V(-0.15, 1.5, -4.7));
+  box(0.2, 3, 9.3, "#ece6de", new V(-6.2, 1.5, -0.15));
+  const c = layout.counter;
+  const dais = new THREE.Mesh(new THREE.CylinderGeometry(c.dais_r, c.dais_r, c.dais_h, 64), plain("#cfd6e2"));
+  dais.position.set(c.center[0], c.dais_h / 2, c.center[2]);
   g.add(dais);
-  const toTray = tray.clone().sub(ken).setY(0);
-  box(1.9, tray.y - ken.y, 0.32, "#222c50", tray.clone().setY((tray.y + ken.y) / 2), Math.atan2(toTray.x, toTray.z));
+  box(1.4, 0.62, 0.4, "#6f86b8", new V(layout.tray[0], (layout.tray[1] + c.dais_h) / 2, layout.tray[2]));
   const r = layout.remote_screen, plane = new THREE.PlaneGeometry(r.w, r.h), uv = plane.attributes.uv!;
-  for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));   // glTF's UVs, as in room.glb
-  const screen = new THREE.Mesh(plane, mat("#151820"));
+  for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i));   // glTF's UVs: v runs down
+  const screen = new THREE.Mesh(plane, plain("#151820"));
   screen.name = "remote_screen";
   screen.position.fromArray(r.pos);
-  screen.lookAt(new V().fromArray(layout.camera.pos).setY(r.pos[1]));
+  screen.rotation.y = Math.PI / 2;                       // on the brick wall, facing +x
   g.add(screen);
+  return g;
+}
+/** A corner for when its file is not there: a desk top in front of the spot and a chair (`chair`) on it. */
+function standInCorner(s: Spot): THREE.Object3D {
+  const g = new THREE.Group(), top = s.pose === "stand" ? 1.05 : 0.75;
+  const desk = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.05, 0.7), plain("#c9a77f"));
+  desk.position.set(0, top, 0.75);
+  g.add(desk);
+  if (s.pose !== "stand") {
+    const chair = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.5, 0.5), plain(s.pose === "armchair" ? "#c9cfc4" : "#55555a"));
+    chair.position.y = 0.25;
+    chair.name = "chair";
+    g.add(chair);
+  }
   return g;
 }

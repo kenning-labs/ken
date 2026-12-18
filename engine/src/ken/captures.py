@@ -44,6 +44,8 @@ OUTCOME = {"task": "added to your tasks", "task_exists": "already on your list",
                      "or a state). Send it again with only what stays true: what the thing is, why it matters, "
                      "where to look. Or send the facts with tell() and Ken writes the record."}
 BATCH = 10                       # ponytail: a guess; the first real sweep sets it
+AGENT_FIRST = 5                  # propose_agent: the most first commitments
+AGENT_TEXT = 200                 # propose_agent: the longest `why` and first commitment
 _DAY = 86_400_000
 
 
@@ -673,6 +675,58 @@ class Captures:
             return CaptureResult(f"refused: {details.get('error')}; nothing changed", out)
         return CaptureResult({"pending": f"not defined yet — a card asks the owner to approve the kind '{one}'",
                               "collapsed": f"the kind '{one}' is already defined like this — nothing to change"}
+                             .get(out, OUTCOME.get(out, "couldn't propose that")), out)
+
+    async def propose_agent(self, name: str, rights=None, why: str = "", platform: str = "", commitments=None) -> CaptureResult:
+        """Propose a new agent: a principal with its own name, `rights` and `platform`, and up to AGENT_FIRST first
+        commitments. Always a card, whoever asks: a trust setting never applies it. Each right must be one the caller
+        holds (principals.lacking). On the owner's yes the gate makes it with no token; the caller takes the token
+        once with claim_agent. A refusal says why, and no card is made."""
+        from . import principals as _p
+        p = getattr(self.ctx, "principal", None)
+        name = str(name or "").strip()
+        why = " ".join(str(why or "").split())
+        platform = " ".join(str(platform or "").split())
+        rights = rights if isinstance(rights, list) and all(isinstance(r, str) for r in rights) else None
+        commitments = [] if commitments is None else commitments
+        texts = ([" ".join(t.split()) for t in commitments]
+                 if isinstance(commitments, list) and all(isinstance(t, str) for t in commitments) else None)
+
+        def no(what: str, outcome: str = "invalid") -> CaptureResult:
+            return CaptureResult(f"refused: {what}; no card was made", outcome)
+        if not _p._NAME.match(name):
+            return no("a name is 1-40 characters: a-z, 0-9 and '-', starting with a letter or digit")
+        if not rights:
+            return no("rights: a list of at least one right")
+        if unknown := [r for r in rights if not _p.valid_right(r)]:
+            return no(f"unknown right(s): {', '.join(unknown)}")
+        if not why or len(why) > AGENT_TEXT:
+            return no(f"why: one short sentence, 1-{AGENT_TEXT} characters")
+        if len(platform) > 40:
+            return no("platform: up to 40 characters")
+        if texts is None or len(texts) > AGENT_FIRST or not all(0 < len(t) <= AGENT_TEXT for t in texts):
+            return no(f"commitments: a list of up to {AGENT_FIRST} short texts, each 1-{AGENT_TEXT} characters")
+        if p is None or p.id == _p.NOBODY.id:
+            return no("only a caller with a token proposes an agent", "forbidden")
+        if lack := _p.lacking(p, rights):
+            return no(f"you may not give rights you do not hold: {', '.join(lack)}", "forbidden")
+        if await _p.is_paused(p.id):
+            return no("the owner paused you", "forbidden")
+        if await _p.taken(name):
+            return no(f"the name '{name}' is in use; choose another")
+        details: dict = {}
+        out = await self.ctx.propose.capture(
+            Proposal(intent=f"agent:{name}", content=f"Add the agent {name}?", evidence=self.evidence,
+                     meta={"name": name, "rights": sorted(set(rights)), "platform": platform, "why": why,
+                           "commitments": texts},
+                     provenance=Provenance.WORLD if self.provenance is Provenance.WORLD else Provenance.AGENT_INFERRED),
+            judge=None, message=self.message, details=details)
+        if out == "invalid":
+            return no(str(details.get("error")))
+        then = ("make its token in the Ken app: Agents, the agent, Make its token" if p.id == _p.OWNER_ID
+                else "call claim_agent(card_id) once to take its token")
+        return CaptureResult({"pending": f"not made yet: a card asks the owner to add the agent '{name}'. After a yes, "
+                                         + then}
                              .get(out, OUTCOME.get(out, "couldn't propose that")), out)
 
     async def save_kind(self, plural: str, name: str, fields=None, description: str = "") -> CaptureResult:

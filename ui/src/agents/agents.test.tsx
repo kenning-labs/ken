@@ -173,6 +173,34 @@ describe("An agent's page", () => {
     await waitFor(() => expect(mtok.setRights).toHaveBeenCalledTimes(2));
   });
 
+  it("says who proposed an agent from a card, and when you said yes; no token yet", async () => {
+    mtok.list.mockResolvedValue([agent("researcher", { proposed_by: "writer", rights: ["read:tasks"], tokens: [] }), agent("writer")]);
+    show("/agents/researcher");
+    const head = (await screen.findByRole("heading", { level: 1, name: "researcher" })).parentElement!;
+    expect(within(head).getByText(/^Proposed by writer · approved /)).toBeTruthy();
+    expect(within(head).getByText(/no live token/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Replace the token" })).toBeNull();
+    cleanup();
+    show("/agents/writer");                                                  // plugged in by hand: no such line
+    await screen.findByRole("heading", { level: 1, name: "writer" });
+    expect(screen.queryByText(/^Proposed by/)).toBeNull();
+  });
+
+  it("makes the first token of an agent from a card at once, and shows it one time", async () => {
+    mtok.list.mockResolvedValueOnce([agent("researcher", { proposed_by: "owner", tokens: [] })])
+      .mockResolvedValue([agent("researcher", { proposed_by: "owner", tokens: [{ id: "new22222", revoked: false, last_used_at: null }] })]);
+    mtok.add.mockResolvedValue({ name: "researcher", id: "new22222", token: TOKEN });
+    show("/agents/researcher");
+    expect(await screen.findByText(/^Proposed by you · approved /)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Make its token" }));   // nothing to stop: no confirm
+    await waitFor(() => expect(mtok.add).toHaveBeenCalledWith({ name: "researcher" }));
+    const peek = within(await screen.findByRole("dialog", { name: "New token for researcher" }));
+    expect(peek.getByText(/Put it where researcher runs\.$/)).toBeTruthy();
+    expect(mtok.revoke).not.toHaveBeenCalled();
+    fireEvent.click(peek.getByRole("button", { name: "Done" }));
+    expect(await screen.findByText(/^Made the token of researcher\./)).toBeTruthy();
+  });
+
   it("says so for a name with no token", async () => {
     mtok.list.mockResolvedValue([]);
     show("/agents/ghost");

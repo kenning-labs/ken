@@ -60,6 +60,9 @@ export function rightsLine(rights: string[]): string {
   return [head, ...EXTRA.filter(([k]) => rights.includes(k)).map(([, w]) => w)].join(" · ");
 }
 
+/** "Reads all · proposes all · asks first": trust only for an agent that may propose. */
+export const rightsTrust = (rights: string[]) => (canPropose(rights) ? `${rightsLine(rights)} · ${trustWord(rights)}` : rightsLine(rights));
+
 /** One flip of the table: a kind, or every kind (kind null), on or off. */
 export type Flip = { verb: Verb; kind: string | null; on: boolean };
 /** "people", or "any kind" for a whole column. */

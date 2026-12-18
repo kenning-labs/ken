@@ -338,6 +338,7 @@ a.chip:hover { text-decoration: underline; }
 .kfs dt { flex: none; min-width: 64px; font-size: inherit; color: var(--soft); }
 .kfs > li > span { min-width: 0; color: var(--soft); overflow-wrap: anywhere; }
 .kfs dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.kfs dd > .kl { display: block; }
 .kfs .chip { height: auto; padding-block: 2px; white-space: normal; }
 .pkl { list-style: none; margin: 0; padding: 0; }
 .pkl > li {

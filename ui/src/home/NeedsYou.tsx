@@ -12,9 +12,10 @@ import { type Card, api } from "../api";
 import { useHints } from "../ask/hints";
 import { Face, Icon, KenCharacter, Peek, State } from "../parts";
 import { dayKey, hm, parseLocal, shortDate } from "../time";
+import { rightsTrust } from "../agents/rights";
 import { type Field, fieldLabel } from "../ledger/data";
 import { FieldValue, Readers, useAgents, useWorld } from "../ledger/shared";
-import { type Answer, actorOf, askerOf, cardLabel, iconOf } from "./model";
+import { type Answer, YOU, actorOf, askerOf, cardLabel, iconOf } from "./model";
 
 interface Props {
   cards: Card[]; // every card of this visit, in a fixed order: the cell holds them all
@@ -264,12 +265,12 @@ function CardView(p: {
 
 /** Who asks, and why: the asker's face and name, then the card's note or where it came from. */
 export function AskedBy({ card, children }: { card: Card; children?: ReactNode }) {
-  const asker = askerOf(card);
+  const asker = card.agent?.proposed_by === "owner" ? YOU : askerOf(card);   // an agent you proposed yourself: you
   const via = readable(card).find((e) => !isUrl(e.ref))?.source || (card.who === "owner" ? "your own write" : "");   // a link has its chip
   return (
     <p className="by">
       <Face actor={asker} size={20} />
-      <span><b>{asker.name}</b>{(card.note || via) && ` · ${card.note || via}`}{children && <>{" "}{children}</>}</span>
+      <span>{card.agent && "Proposed by "}<b>{asker.name}</b>{(card.note || via) && ` · ${card.note || via}`}{children && <>{" "}{children}</>}</span>
     </p>
   );
 }
@@ -282,6 +283,9 @@ export function NowProposed({ card }: { card: Card }) {
   const person = card.kind.startsWith("people.") && card.subject;
   const proposed = person ? (
     <div className="bx"><Face actor={{ key: card.subject!, kind: "person", name: card.subject! }} size={28} /><span><b>{card.subject}</b><small>{card.question}</small></span></div>
+  ) : card.agent ? (
+    <div className="bx"><Face actor={{ key: `agent:${card.agent.name}`, kind: "agent", name: card.agent.name }} size={28} platform={card.agent.platform || null} />
+      <span><b>{card.agent.name}</b><AgentValue a={card.agent} /></span></div>
   ) : card.items ? (
     card.items.map((i) => (
       <div className="bx" key={`${i.kind}:${i.name}`}>
@@ -300,6 +304,18 @@ export function NowProposed({ card }: { card: Card }) {
       <span className="vs" aria-hidden="true"><Icon name="arrow" /></span>
       {proposed}
     </div>
+  );
+}
+
+/** A card that adds an agent: where it runs, its rights in the words of the Agents page, and its first commitments.
+ *  Why and who proposed it are under the card (AskedBy). */
+function AgentValue({ a }: { a: NonNullable<Card["agent"]> }) {
+  return (
+    <dl className="kfs" aria-label="The agent">
+      <div><dt>Platform</dt><dd>{a.platform || "Not set"}</dd></div>
+      <div><dt>Rights</dt><dd>{rightsTrust(a.rights)}</dd></div>
+      {a.commitments.length > 0 && <div><dt>Commitments</dt><dd>{a.commitments.map((t) => <span key={t} className="kl">{t}</span>)}</dd></div>}
+    </dl>
   );
 }
 
@@ -392,7 +408,8 @@ export function Context({ card, now, bare }: { card: Card; now: number; bare?: b
         </>
       ) : <dl className="pkf">
         {held(card) != null && <div className="w"><dt>Now</dt><dd>{card.json?.current ? <KindValue card={card} v={card.json.current} /> : held(card)}</dd></div>}
-        <div className="w"><dt>Proposed</dt><dd>{card.json?.proposed ? <KindValue card={card} v={card.json.proposed} /> : card.question}</dd></div>
+        <div className="w"><dt>Proposed</dt><dd>{card.agent ? <>{card.question}<AgentValue a={card.agent} /></>
+          : card.json?.proposed ? <KindValue card={card} v={card.json.proposed} /> : card.question}</dd></div>
         {card.note && <div className="w"><dt>Why</dt><dd>{card.note}</dd></div>}
         <div><dt>Asked by</dt><dd><Face actor={asker} size={20} />{asker.name}</dd></div>
         {card.at && <div><dt>When</dt><dd>{when(card.at, now)}</dd></div>}

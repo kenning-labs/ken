@@ -221,7 +221,7 @@ CREATE TABLE IF NOT EXISTS pending (
 -- at most one open ask per (conversation, target): the dedup / supersede lookup
 CREATE INDEX IF NOT EXISTS idx_pending_target ON pending(conversation_id, kind);
 
--- the callers made with `ken token add` (principals.py) and their tokens, as sha256 only. The
+-- the callers made with `ken token add` or an agent card (principals.py) and their tokens, as sha256 only. The
 -- owner and the agent tokens in config are never stored here.
 CREATE TABLE IF NOT EXISTS principals (
   id          TEXT PRIMARY KEY,
@@ -229,7 +229,10 @@ CREATE TABLE IF NOT EXISTS principals (
   created_at  INTEGER NOT NULL,
   revoked_at  INTEGER,
   platform    TEXT,                            -- where it runs ("Claude Code"), set when it is made
-  paused_at   INTEGER                          -- when the owner paused it: its tokens are refused until Resume
+  paused_at   INTEGER,                         -- when the owner paused it: its tokens are refused until Resume
+  proposed_by TEXT,                            -- an agent from a card (propose_agent): the principal that proposed it
+  card        TEXT,                            -- the card the owner said yes to
+  claimed_at  INTEGER                          -- when its proposer took its one token (claim_agent); NULL = not yet
 );
 CREATE TABLE IF NOT EXISTS tokens (
   hash        TEXT PRIMARY KEY,                -- sha256 of the token
@@ -518,6 +521,9 @@ async def init_db() -> None:
         await _add_column(conn, "tokens", "last_used_at", "INTEGER")  # when the token last authenticated
         await _add_column(conn, "principals", "platform", "TEXT")     # where a caller runs, set when it is made
         await _add_column(conn, "principals", "paused_at", "INTEGER")  # when the owner paused it; NULL = live
+        await _add_column(conn, "principals", "proposed_by", "TEXT")  # an agent from a card: who proposed it
+        await _add_column(conn, "principals", "card", "TEXT")         # the card the owner said yes to
+        await _add_column(conn, "principals", "claimed_at", "INTEGER")  # when its proposer took its token
         await _add_column(conn, "changes", "valid_from", "INTEGER")   # NULL on older rows: their `at`
         await _add_column(conn, "chat_turns", "unsearched", "INTEGER")  # NULL = in the search index
         # the connector layer is gone (agents fetch through their own tools), and so are the

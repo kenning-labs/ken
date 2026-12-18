@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 from .. import db as _db
 from .. import kinds as _kinds
+from .. import principals
 from ..contracts import (
     NOUN,
     VOLATILE,
@@ -53,6 +54,7 @@ from . import judge as _judge
 # else -> ask. Deny-by-default: an agent cannot invent a fast-track namespace, so
 # it cannot lower its own toll. (ARCHITECTURE.md rule 1)
 _FAST_TRACK_NAMESPACES = frozenset({"preferences"})
+AGENT_OPEN = 3                    # the most open agent cards (propose_agent) one caller may have
 
 
 def consent_level(kind: str) -> str:
@@ -137,6 +139,8 @@ def _card_label(target: str, existing: str | None) -> tuple[str, str | None]:
                 "link tasks": "Link tasks?"}.get(verb, verb.capitalize()), None
     if target.startswith("retire:"):
         return "Forget " + _NOUN.get(target.split(":", 1)[1].split(".", 1)[0], "note"), None
+    if target.startswith("agent:"):                                # agent:<name>: a new caller of Ken
+        return "New agent", target.split(":", 1)[1]
     ns = target.split(".", 1)[0]
     verb = "Update" if existing is not None else "Save"        # an existing value → a change, not a new save
     subject = display_name(target) if ns in ("people", "projects") else None   # named entities get a heading; topics don't
@@ -231,6 +235,24 @@ async def _apply_routed(proposal, *, conversation_id: str, author: str, judge, m
         await _raise_ask(proposal, kind=f"{proposal.intent}:{stable_id(json.dumps(items, sort_keys=True))}",
                          ask_type="batch", conversation_id=conversation_id, author=author,
                          note=_batch_note(items))
+        return "pending"
+    # A new agent (propose_agent): ALWAYS a card, whoever proposes it and whatever its trust; never judged. One open
+    # card per name, and at most AGENT_OPEN open agent cards per caller: a refusal says why in `details["error"]`.
+    if proposal.intent.startswith("agent:"):
+        raiser = await _channel_of(_ACTION.get())
+        async with _db.get_db() as c:
+            rows = await (await c.execute("SELECT kind, raised_by FROM pending WHERE ask_type='agent'")).fetchall()
+        name = proposal.intent.split(":", 1)[1]
+        err = (f"the name '{name}' already waits for the owner's answer" if any(r["kind"] == proposal.intent for r in rows)
+               else f"{AGENT_OPEN} agent cards of yours wait for the owner's answer; wait for one"
+               if sum(r["raised_by"] == raiser for r in rows) >= AGENT_OPEN else None)
+        if err:
+            await _db.audit("agent_refused", proposal.intent, f"by {author}: {err}")
+            if details is not None:
+                details["error"] = err
+            return "invalid"
+        await _raise_ask(proposal, kind=proposal.intent, ask_type="agent", conversation_id=conversation_id,
+                         author=author, note=(proposal.meta or {}).get("why"), subject=name)
         return "pending"
     # A definition (kinds.<plural>) or a record of a defined kind: the fields are checked against the
     # definition, and the check stands in for the judge — the key is exact, nothing fuzzy to collapse.
@@ -865,12 +887,16 @@ async def _apply(proposal, *, conversation_id: str, author: str) -> str:
 
 
 async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = None,
-                  author: str = "you", edited: str | None = None) -> str:
+                  author: str = "you", edited: str | None = None, app: bool = False) -> str:
     """Close a pending ask by its stable id, on the user's decision. The applier
     is deterministic: 'approve' applies the stored write, 'reject' drops it. A
     stale, superseded, or replayed tap finds no pending row and is a safe no-op.
-    Returns: 'applied' | 'rejected' | 'no_pending' | 'restaled' | 'act' (an approved
+    Returns: 'applied' | 'rejected' | 'no_pending' | 'restaled' | 'app_only' | 'act' (an approved
     action: a task verb the gate performed, or a verb nothing can perform, closed undone).
+
+    A card that adds an agent is answered only from the Ken app (`app`: the tap came from it); from anywhere
+    else it stays open and the answer is 'app_only'. An OAuth app acts as the owner: it must never approve
+    the agent it proposed and then take its token.
 
     `edited` (approve only) is the user's own text, replacing the proposed value — a
     confirm-AND-correct. Because the user just authored it, the write becomes USER_STATED
@@ -894,9 +920,14 @@ async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = 
         return "no_pending"                    # silent: the real outcome was already posted
     if conversation_id is not None and p["conversation_id"] != conversation_id:
         return "no_pending"                    # a token resolves only its own conversation's ask
+    if p["ask_type"] == "agent" and not app:
+        await _db.audit("agent_app_only", ask_id, _DECIDER.get() or "")
+        return "app_only"                      # the card stays open for the owner's tap in the app
     # what the card applies belongs to the principal that raised it, through this card (changes()); a
     # value the decider rewrote is theirs (a batch: per item, below)
     decider = _DECIDER.get() or _db.WHO.get()
+    if p["ask_type"] == "agent":
+        edited = None                          # an agent card is Yes or No: an edit is ignored
     mine = bool((edited or "").strip()) and p["ask_type"] != "batch"
     who = _db.WHO.set(decider if mine else id_of_channel(p["raised_by"]) or "")
     card = _db.CARD.set(ask_id)
@@ -919,7 +950,8 @@ async def _resolved(ask_id: str, p, *, approved: bool, author: str, edited: str 
         await _delete_pending(ask_id)
         await _db.audit("consent_reject", p["kind"], f"rejected by {author}")
         # a rejected forget KEEPS the belief; a rejected act is not done; a save isn't saved.
-        await _confirm(p["conversation_id"], {"retire": "Kept.", "act": "Not sent.", "event": "Not logged.", "links": "Not linked."}
+        await _confirm(p["conversation_id"], {"retire": "Kept.", "act": "Not sent.", "event": "Not logged.", "links": "Not linked.",
+                                              "agent": "Not added."}
                        .get(p["ask_type"], "Not saved."))
         return "rejected"
 
@@ -981,6 +1013,38 @@ async def _resolved(ask_id: str, p, *, approved: bool, author: str, edited: str 
             await _db.audit("consent_restale", p["kind"], f"belief changed under ask; {author}")
             await _reraise_conflict(p, current, stale_ask_id=ask_id)
             return "restaled"
+
+    # a new agent: the principal (its rights and platform, NO token: its proposer claims it once), its first
+    # commitments (owned by principal:<name>, the owner's instruction through this card) and the card's end, in ONE
+    # transaction. A name that went live while the card waited fails the yes: nothing is made, and the card closes.
+    if p["ask_type"] == "agent":
+        meta = json.loads(p["meta"]) if p["meta"] else {}
+        name, raiser = p["kind"].split(":", 1)[1], id_of_channel(p["raised_by"]) or ""
+        try:
+            async with _db.get_db() as c:
+                await principals.approve(name, meta.get("rights") or [], meta.get("platform") or "",
+                                         proposed_by=raiser, card=ask_id, conn=c)
+                made = []
+                for text in meta.get("commitments") or []:
+                    tid, created = await store.add_task(text, Provenance.USER_INSTRUCTED,
+                                                        evidence=store.evidence_load(p["evidence"]),
+                                                        owner=f"principal:{name}", conn=c)
+                    made += [tid] if created else []
+                await c.execute("DELETE FROM pending WHERE ask_id=?", (ask_id,))
+                await c.commit()
+        except ValueError as exc:                     # NameInUse too: the name went live meanwhile
+            await _outcome_row(ask_id, p, approved=False, outcome="failed")
+            await _delete_pending(ask_id)
+            await _db.audit("agent_failed", p["kind"], f"on approval by {author}: {exc}")
+            await _error(p["conversation_id"], f"Ken could not add the agent: {exc}. Nothing was made.")
+            return "failed"
+        await _outcome_row(ask_id, p, approved=True)
+        await _db.audit("agent_added", name, json.dumps({"rights": meta.get("rights"), "platform": meta.get("platform"),
+                                                         "proposed_by": raiser, "card": ask_id}, sort_keys=True))
+        for tid in made:
+            await store.log_action(author, "task_added", tid, "added via agent card")
+        await _confirm(p["conversation_id"], f"Added the agent {name}. {raiser or 'Its proposer'} takes its token once.")
+        return "applied"
 
     # a hydrate batch: keep, edit or drop PER ITEM (`edited` = JSON), every kept record written
     # and the ask cleared in ONE transaction — a crash can never leave half a batch saved.
@@ -1322,7 +1386,7 @@ def _ask_card(ask_id: str, *, conversation_id: str, author: str, question: str,
     body["title"] = title                                     # the action, e.g. "New task" / "Save person"
     if subject:
         body["subject"] = subject                             # the named entity, e.g. "Omar Haddad"
-    if not target.startswith("retire:"):
+    if not target.startswith(("retire:", "agent:")):
         body["editable"] = True                               # a value the user can correct in place (not a delete)
     if note:
         body["note"] = note

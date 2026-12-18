@@ -53,6 +53,7 @@ model calls a local day: over it, Ken works as with no model until midnight. Mor
 | `assign_task`, `link_tasks` | who does a commitment (a person, or an agent by its token name); which commitment waits on which |
 | `log_event`, `remember`, `forget` | events, people, projects, preferences, facts, decisions (a decision or a preference can name what it `affects`); a record of a kind an agent defined takes `fields`, which the gate checks against the kind |
 | `define_kind` | propose a new kind of record with typed fields (text, url, date, enum, ref); always a card, and the kind exists only after your yes |
+| `propose_agent`, `claim_agent` | propose a new agent (a name, rights, a platform, why, up to 5 first commitments); always a card, and the agent may get only rights that the proposer holds. You answer that card in the Ken app only (`decide` elsewhere gives `app_only`). After your yes, the agent that proposed it takes the new token once, within 7 days. An agent that you proposed gets its token in the app (Agents, the agent, Make its token) |
 | `tell`, `chat_history` | a free-text report, which Ken turns into the right writes; one client's earlier `tell` messages and Ken's replies |
 | `hydrate` | day zero: build your world in batches you confirm |
 | `pending`, `decide` | the open cards, and your answer to one |

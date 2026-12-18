@@ -47,6 +47,8 @@ export interface Card {
   links?: { rel: string; name: string }[];
   evidence?: Evidence[];
   items?: { kind: string; name: string; note: string }[];
+  // a card that adds an agent (propose_agent): the agent as proposed. Yes or No only, no edit
+  agent?: { name: string; rights: string[]; platform: string; why: string; commitments: string[]; proposed_by: string };
   // a card about a kind (kinds.<plural>) or a record of a defined kind: the JSON as stored, parsed
   json?: { proposed: Record<string, unknown> | null; current: Record<string, unknown> | null };
   // done: the receipt after each answer (past tense); effect: what each answer does (present tense)
@@ -232,6 +234,7 @@ export interface Principal {
   revoked_at: number | null;
   paused?: boolean;   // the owner paused it: each of its tokens is refused until Resume
   paused_at?: number | null;
+  proposed_by?: string | null; // an agent from a card: the agent that proposed it (created_at is then your yes)
   tokens: { id: string; revoked: boolean; last_used_at: number | null }[];
 }
 

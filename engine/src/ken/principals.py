@@ -31,6 +31,7 @@ KINDS = ("tasks", "events", "people", "projects", "assets", "preferences", "fact
 OWNER_ID = "owner"
 AGENT_RIGHTS = frozenset({"read", "propose"})     # an agent token from config: read all, propose (as `world`)
 READ_LOG_DAYS = 90
+CLAIM_DAYS = 7                                    # an approved agent's token can be claimed this long after the yes
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
 
@@ -72,6 +73,12 @@ def readable(p: Principal | None) -> frozenset | None:
     if allowed(p, "read"):
         return None
     return frozenset(r.split(":", 1)[1] for r in (p.rights if p else ()) if r.startswith("read:"))
+
+
+def lacking(p: Principal | None, rights) -> list[str]:
+    """The known rights in `rights` that `p` may not give to an agent it proposes: each one it does not hold
+    (allowed(); `decide`, `inbox` and `as-owner` only when held as they are). The owner holds every right."""
+    return sorted({r for r in rights if valid_right(r) and not allowed(p, r)})
 
 
 def id_of_channel(channel: str | None) -> str | None:
@@ -188,6 +195,19 @@ def _check_rights(rights) -> None:
                          f"or read:<kind> / propose:<kind> for a kind in {', '.join(KINDS)}")
 
 
+async def _make(c, name: str, rights: list[str], platform: str, now: int, *, proposed_by: str | None = None,
+                card: str | None = None) -> None:
+    """Make `name` live as a new principal, on `c` (the caller commits). A revoked name starts a new life: these
+    rights and platform, a new `created_at`, and nothing of its earlier life (no proposal, no claim, no token)."""
+    await c.execute("INSERT INTO principals (id, rights, created_at, platform, proposed_by, card) VALUES (?,?,?,?,?,?) "
+                    "ON CONFLICT(id) DO UPDATE SET rights=excluded.rights, created_at=excluded.created_at, "
+                    "platform=excluded.platform, proposed_by=excluded.proposed_by, card=excluded.card, "
+                    "revoked_at=NULL, paused_at=NULL, claimed_at=NULL",
+                    (name, json.dumps(sorted(set(rights))), now, platform or None, proposed_by, card))
+    # a token of the name's earlier life never works again (revoke() stamped each one; this makes sure)
+    await c.execute("UPDATE tokens SET revoked_at=? WHERE principal=? AND revoked_at IS NULL", (now, name))
+
+
 async def add(name: str, rights: list[str] | None, platform: str = "", *, new: bool = False) -> tuple[str, str]:
     """A new token for principal `name` (created with `rights` and `platform` when new; a live
     principal keeps them unless `rights` is given). With `new`, a live name is refused (NameInUse).
@@ -211,12 +231,7 @@ async def add(name: str, rights: list[str] | None, platform: str = "", *, new: b
             if not rights:
                 raise ValueError("a new principal needs --rights" if row is None
                                  else f"'{name}' is revoked; give --rights to make it live again")
-            await c.execute("INSERT INTO principals (id, rights, created_at, platform) VALUES (?,?,?,?) "
-                            "ON CONFLICT(id) DO UPDATE SET rights=excluded.rights, created_at=excluded.created_at, "
-                            "platform=excluded.platform, revoked_at=NULL, paused_at=NULL",
-                            (name, json.dumps(sorted(set(rights))), now, platform or None))
-            # a token of the name's earlier life never works again (revoke() stamped each one; this makes sure)
-            await c.execute("UPDATE tokens SET revoked_at=? WHERE principal=? AND revoked_at IS NULL", (now, name))
+            await _make(c, name, rights, platform, now)
         elif rights:
             await c.execute("UPDATE principals SET rights=? WHERE id=?", (json.dumps(sorted(set(rights))), name))
         await c.execute("INSERT INTO tokens (hash, principal, created_at) VALUES (?,?,?)", (_hash(token), name, now))
@@ -225,6 +240,60 @@ async def add(name: str, rights: list[str] | None, platform: str = "", *, new: b
                  to=sorted(set(rights)) if rights else was, **({"from": was} if was is not None else {}),
                  **({"revived": True} if revived else {}))
     return token, _hash(token)[:8]
+
+
+async def taken(name: str) -> bool:
+    """True when `name` is live now: the owner, an agent token in config, or a principal that is not revoked."""
+    if name == OWNER_ID or name in config_agents():
+        return True
+    async with _db.get_db() as c:
+        row = await (await c.execute("SELECT 1 FROM principals WHERE id=? AND revoked_at IS NULL", (name,))).fetchone()
+    return row is not None
+
+
+async def is_paused(pid: str) -> bool:
+    """True when the owner paused the principal `pid`."""
+    async with _db.get_db() as c:
+        row = await (await c.execute("SELECT paused_at FROM principals WHERE id=?", (pid,))).fetchone()
+    return bool(row and row["paused_at"])
+
+
+async def approve(name: str, rights: list[str], platform: str, *, proposed_by: str, card: str, conn) -> None:
+    """The agent the owner said yes to on card `card`: live with `rights` and `platform`, and NO token (claim()
+    mints it for `proposed_by`). Written on `conn`, in the gate's transaction: the gate commits. A name that is
+    live now raises NameInUse before anything is written."""
+    if not _NAME.match(name or "") or name == OWNER_ID or name in config_agents():
+        raise NameInUse(f"the name '{name}' is taken")
+    _check_rights(rights)
+    if not conn.in_transaction:
+        await conn.execute("BEGIN IMMEDIATE")            # the name check and the insert see the same table
+    row = await (await conn.execute("SELECT revoked_at FROM principals WHERE id=?", (name,))).fetchone()
+    if row is not None and not row["revoked_at"]:
+        raise NameInUse(f"the name '{name}' is in use now")
+    await _make(conn, name, rights, platform, now_ms(), proposed_by=proposed_by, card=card)
+
+
+async def claim(card: str, by: str) -> tuple[str, str] | None:
+    """(the agent's name, its new token) for the agent approved on card `card`, when `by` proposed it, nobody
+    claimed it yet, it is not revoked and the yes is at most CLAIM_DAYS old. The token is minted now: Ken keeps
+    its sha256 only. The claim and the token are one transaction: a failure leaves neither, so the claim stays
+    open. Never for the owner: every owner client (an OAuth app too) is the one principal `owner`, so the owner
+    makes the token in the Ken app. None in every other case, with no reason: a refusal tells nothing."""
+    if by == OWNER_ID:
+        return None
+    now, token = now_ms(), secrets.token_urlsafe(32)
+    async with _db.get_db() as c:
+        await c.execute("BEGIN IMMEDIATE")               # two claims at once: the second sees the first one's claim
+        row = await (await c.execute(
+            "SELECT id FROM principals WHERE card=? AND proposed_by=? AND claimed_at IS NULL AND revoked_at IS NULL "
+            "AND created_at >= ?", (card, by, now - CLAIM_DAYS * 86_400_000))).fetchone()
+        if row is None or row["id"] in config_agents():  # the name went to config meanwhile: no token, no claim
+            return None                                  # (the connection closes: the transaction rolls back)
+        await c.execute("UPDATE principals SET claimed_at=? WHERE id=?", (now, row["id"]))
+        await c.execute("INSERT INTO tokens (hash, principal, created_at) VALUES (?,?,?)", (_hash(token), row["id"], now))
+        await c.commit()
+    await _audit("agent_claimed", row["id"], card=card, by=by, token=_hash(token)[:8])
+    return row["id"], token
 
 
 async def set_rights(name: str, rights: list[str]) -> bool:
@@ -259,8 +328,8 @@ async def set_paused(name: str, paused: bool) -> bool:
 
 
 async def listing() -> list[dict]:
-    """Every principal made with `ken token add`, with its rights, platform, when it was made, revoked and paused (ms
-    epoch) and its tokens (short ids only), each with last_used_at (ms epoch, None = never): when it last authenticated."""
+    """Every principal made with `ken token add` or an agent card, with its rights, platform, when it was made (for an
+    agent from a card: the yes), revoked and paused (ms epoch), who proposed it (an agent card; else None) and its tokens (short ids only), each with last_used_at (ms epoch, None = never): when it last authenticated."""
     async with _db.get_db() as c:
         ps = await (await c.execute("SELECT * FROM principals ORDER BY created_at")).fetchall()
         ts = await (await c.execute("SELECT hash, principal, created_at, revoked_at, last_used_at FROM tokens "
@@ -268,6 +337,7 @@ async def listing() -> list[dict]:
     return [{"id": p["id"], "rights": json.loads(p["rights"]), "revoked": bool(p["revoked_at"]),
              "platform": p["platform"], "created_at": p["created_at"],
              "revoked_at": p["revoked_at"], "paused": bool(p["paused_at"]), "paused_at": p["paused_at"],
+             "proposed_by": p["proposed_by"],
              "tokens": [{"id": t["hash"][:8], "revoked": bool(t["revoked_at"]), "last_used_at": t["last_used_at"]}
                         for t in ts if t["principal"] == p["id"]]}
             for p in ps]

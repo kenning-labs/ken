@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+- New agents from a card: an agent proposes a new agent, you answer one card, and the agent that proposed it
+  gets the new token one time. You fill in no form. Ken runs no agent: an agent is a caller with its own
+  rights and token, as Plug in makes one.
+  - `propose_agent(name, rights, why, platform, commitments)`: always a card, and no trust setting applies
+    it. Each right must be one that the proposer holds (`decide`, `inbox` and `as-owner` only when it holds
+    them as they are). A wider ask is refused at once, with the rights it lacks, and no card is made. Ken
+    also refuses a name that is live or that has an open card, a paused or revoked proposer, and a 4th open
+    agent card from one caller.
+  - The card: "Add the agent <name>?", with the platform, the rights in the words of the Agents page, why,
+    the first commitments (up to 5) and who proposed it. Yes or No only: an edit is ignored.
+  - You answer this card in the Ken app only. `decide` from any other client (an MCP client, an OAuth app,
+    stdio, `ken decide`, the Ask loop) gets `app_only`, and the card stays open. An OAuth app acts as you, so
+    it cannot approve the agent that it proposed and then take its token.
+  - On Yes: Ken makes the agent with its rights and platform and no token, and adds its first commitments
+    (owner `principal:<name>`, your instruction through the card). The agent records who proposed it and the
+    card. A name that went live while the card waited fails the yes, and nothing is made.
+  - `claim_agent(card_id)`: the one handover of the token. Only the proposer can call it, only after the
+    yes, only one time, and only within 7 days. Ken mints the token at that time and keeps only its sha256.
+    The claim and the token are one transaction: a failure leaves the claim open. The token is in that
+    answer only, never in an event, a change, a card or a read. A lost token: Replace the token on the
+    agent's page.
+  - An agent that you proposed yourself (from any of your own clients, an OAuth app too) is never claimed
+    over MCP: all your clients are the one principal `owner`. Make its token in the app: Agents, the
+    agent, Make its token (shown once).
+  - Agents: the page of such an agent says "Proposed by <name> · approved <date>". The server's
+    instructions tell an agent the flow in one sentence.
+  - Database: three new columns on `principals` (`proposed_by`, `card`, `claimed_at`), added at the start.
+
 - Commitments for agents: you give an agent a commitment in the web UI, the agent pulls its own, and its
   reports show where you gave it.
   - `tasks(mine=true)`: only the caller's own commitments, by the principal of its token (`principal:<id>`;

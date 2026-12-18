@@ -110,7 +110,7 @@ class Engine:
     # the typed writes an interface may post without a model turn: one capture each
     _TOOLS = frozenset({"add_task", "complete_task", "discard_task", "reschedule_task", "log_event",
                         "remember", "forget", "hydrate", "schedule_task", "assign_task", "link_tasks", "define_kind",
-                        "save_kind"})                   # save_kind: the owner's route only (PUT /kinds), no MCP tool
+                        "save_kind", "propose_agent"})  # save_kind: the owner's route only (PUT /kinds), no MCP tool
 
     async def _dispatch_tool(self, action) -> None:
         """A typed write from an interface (the MCP tools): `{"tool": name, "args": {…}}` in
@@ -239,7 +239,8 @@ class Engine:
             by = gate._DECIDER.set(p.id)              # the answer records who decided
             try:
                 out = await gate.resolve(ask_id, approved=token.startswith("approve:"),
-                                         conversation_id=action.conversation_id, edited=action.text)
+                                         conversation_id=action.conversation_id, edited=action.text,
+                                         app=(getattr(action, "meta", None) or {}).get("app") is True)
             finally:
                 gate._DECIDER.reset(by)
                 gate._ACTION.reset(stamp)

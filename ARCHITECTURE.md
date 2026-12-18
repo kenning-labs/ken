@@ -62,7 +62,9 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
    4th open agent card from one caller. A yes makes the principal with no token (`principals.approve`) and its
    first commitments (owner `principal:<name>`) in one transaction. A name that went live while the card
    waited fails the yes, and nothing is made. The proposer then calls `claim_agent(card_id)` once, within 7
-   days: Ken mints the token at that time, keeps only its sha256, and puts the token in that answer only.
+   days: Ken mints the token at that time, in the claim's transaction, keeps only its sha256, and puts the
+   token in that answer only. The owner never claims: every owner client is the one principal `owner`, so an
+   agent the owner proposed gets its token in the app (`POST /tokens`, Make its token).
 
    **Durable text.** A typed write stores the caller's text as sent. So for the note of a person, a
    project or an asset (`contracts.DESCRIBED`; `remember`, and each such item of a `hydrate` batch) the

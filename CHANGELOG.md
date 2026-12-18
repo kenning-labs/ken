@@ -20,8 +20,12 @@
     card. A name that went live while the card waited fails the yes, and nothing is made.
   - `claim_agent(card_id)`: the one handover of the token. Only the proposer can call it, only after the
     yes, only one time, and only within 7 days. Ken mints the token at that time and keeps only its sha256.
-    The token is in that answer only, never in an event, a change, a card or a read. A lost token: Replace
-    the token on the agent's page.
+    The claim and the token are one transaction: a failure leaves the claim open. The token is in that
+    answer only, never in an event, a change, a card or a read. A lost token: Replace the token on the
+    agent's page.
+  - An agent that you proposed yourself (from any of your own clients, an OAuth app too) is never claimed
+    over MCP: all your clients are the one principal `owner`. Make its token in the app: Agents, the
+    agent, Make its token (shown once).
   - Agents: the page of such an agent says "Proposed by <name> · approved <date>". The server's
     instructions tell an agent the flow in one sentence.
   - Database: three new columns on `principals` (`proposed_by`, `card`, `claimed_at`), added at the start.

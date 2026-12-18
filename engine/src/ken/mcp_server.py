@@ -599,14 +599,18 @@ def _dated(read):
 
 @_dated
 async def tasks(filter: str = "", now: int | None = None, status: str = "open", since: str = "",
-                owner: str = "") -> str:
-    """Open tasks with id, due, age, project, evidence and their deadline lane; plus how many
-    questions wait for the user. `filter`: a lane name, or a substring of the text or the project.
+                owner: str = "", mine: bool = False) -> str:
+    """Open tasks with id, due, age, project, evidence, their deadline lane and their last report; plus how
+    many questions wait for the user. `filter`: a lane name, or a substring of the text or the project.
     `status`: open (default) | done | dropped | all — closed rows carry status, completed, drop_reason.
     `since`: a local ISO date; closed rows only when closed (else created) at or after it.
     `owner`: only one owner's tasks — a principal id, a person's name, or 'me' (the user's own).
+    `mine`: only the caller's own tasks, by its principal (the owner's: the user's own); it wins over `owner`.
     With status=all, each row also has who changed it last (`who`, `by`, as in changes())."""
     now = now or now_ms()
+    if mine:                                                 # by the token, never by a name the caller sends
+        p = await _principal()
+        owner = "me" if p and p.id == principals.OWNER_ID else f"principal:{p.id if p else ''}"   # no principal: none
     want = " ".join(str(owner or "").split()).lower()
 
     def owned(t) -> bool:
@@ -677,6 +681,11 @@ async def tasks(filter: str = "", now: int | None = None, status: str = "open", 
     # a filter that misses the open tasks may name a CLOSED one ("is the draft still to do?"): say so
     closed = [_task_row(t, now, deps, status=t.status, completed=_iso(t.completed_at))
               for t in await store.tasks_by_status(("done", "dropped")) if hit(t)][:10] if missed else []
+    every = [*rows, *done_slots, *closed]
+    reports = await store.last_reports([r["id"] for r in every]) if _can("events") else {}
+    for r in every:
+        ev = reports.get(r["id"])
+        r["last_report"] = {"what": ev.summary, "when": _iso(ev.at)} if ev else None
     return json.dumps({"tasks": rows, "today_slots": [r["id"] for r in slotted], "done_slots": done_slots,
                        **({"closed_matches": closed} if closed else {}),
                        "open_questions": await pending_count(),
@@ -1727,7 +1736,8 @@ def build_server():
                       "times: `deadline` = by when (only a deadline can be overdue) and `slot` = when the "
                       "user works on it (schedule_task, start + minutes). A task is a commitment the user "
                       "made or accepted; advice or how-to steps from a chat are not tasks unless the user "
-                      "says they will do them."))
+                      "says they will do them. If the user gives you commitments, call tasks(mine=true) at the "
+                      "start of each run, work them, and report each with tell(text, source, task_id)."))
 
     def tool(name: str, description: str):
         title, does = TOOL_LABELS[name]                     # KeyError = a new tool with no label: add it above
@@ -1768,9 +1778,12 @@ def build_server():
         "`since`: a local ISO date; closed rows only from then on "
         "(status=done since=<two weeks ago> = what got done lately). `owner`: only one owner's commitments: an "
         "agent's principal id, a person's name, or 'me' (the user's own). Each row's `owner_type` says who the "
-        "owner is: person | agent (null with owner null: the user)." + _AS_OF))
-    async def tasks_tool(filter: str = "", status: str = "open", since: str = "", owner: str = "", as_of: str = "") -> str:
-        return await tasks(filter, status=status, since=since, owner=owner, as_of=as_of)
+        "owner is: person | agent (null with owner null: the user). `mine`: true = only the commitments the user "
+        "gave to you (your token's name; the user's own for the user's token): your queue. Each row's "
+        "`last_report` is {what, when} of the newest report on it (tell with task_id), or null." + _AS_OF))
+    async def tasks_tool(filter: str = "", status: str = "open", since: str = "", owner: str = "", mine: bool = False,
+                         as_of: str = "") -> str:
+        return await tasks(filter, status=status, since=since, owner=owner, mine=mine, as_of=as_of)
 
     @tool(name="changes", description=(
         "What changed in Ken since `since` and up to `until` (local ISO dates or datetimes; default: the start of "

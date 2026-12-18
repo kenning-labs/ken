@@ -4,16 +4,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Principal, api, tokens } from "../api";
+import { type Commitment, type Principal, api, tokens } from "../api";
 import { AgentPage, Agents } from "../pages/Agents";
 import { PlugIn } from "../pages/PlugIn";
 import { Toasts } from "../parts";
-import { isoLocal } from "../time";
+import { dayLabel, isoLocal, parseLocal } from "../time";
 import { rightsLine, toggle, toggleAll } from "./rights";
 
 vi.mock("../api", async (real) => ({
   ...(await real<typeof import("../api")>()),
-  api: { pending: vi.fn(), changes: vi.fn(), reads: vi.fn() },
+  api: { pending: vi.fn(), changes: vi.fn(), reads: vi.fn(), tasks: vi.fn(), addTask: vi.fn() },
   tokens: { list: vi.fn(), add: vi.fn(), setRights: vi.fn(), setPaused: vi.fn(), revoke: vi.fn() },
 }));
 const mapi = vi.mocked(api);
@@ -42,8 +42,13 @@ function show(path: string) {
   );
 }
 
+const task = (id: string, text: string, more: Partial<Commitment> = {}): Commitment => ({
+  id, text, lane: "someday", deadline: null, project: null, owner: "writer", owner_type: "agent", last_report: null, ...more,
+});
+
 beforeEach(() => {
   vi.resetAllMocks();
+  mapi.tasks.mockResolvedValue({ tasks: [], open_questions: 0 });
   mapi.pending.mockResolvedValue([]);
   mapi.reads.mockResolvedValue({ since: isoLocal(NOW), agents: [{ who: "writer", reads: 14 }] });
   mapi.changes.mockResolvedValue({
@@ -99,6 +104,16 @@ describe("Agents", () => {
     const row = (await screen.findByRole("link", { name: "coder" })).closest("tr")!;
     expect(within(row).getByText("Paperclip · paused")).toBeTruthy();
     expect(screen.getByText("1 active · 1 paused")).toBeTruthy();
+  });
+
+  it("says how many open commitments each agent owns, and nothing when it owns none", async () => {
+    mtok.list.mockResolvedValue([agent("writer", { platform: "Paperclip" }), agent("coder", { platform: "Paperclip" })]);
+    mapi.tasks.mockResolvedValue({ open_questions: 0, tasks: [task("t1", "Draft the launch post"), task("t2", "Reply to the thread"),
+      task("t3", "Call the printer", { owner: "writer", owner_type: "person" }), task("t4", "Pay the invoice", { owner: null, owner_type: null })] });
+    show("/agents");
+    const row = (await screen.findByRole("link", { name: "writer" })).closest("tr")!;
+    expect(await within(row).findByText("Paperclip · active · 2 open commitments")).toBeTruthy();   // a person called writer: not its
+    expect(within(screen.getByRole("link", { name: "coder" }).closest("tr")!).getByText("Paperclip · active")).toBeTruthy();
   });
 
   it("says what to do when there is no agent yet", async () => {
@@ -293,6 +308,74 @@ describe("An agent's page", () => {
     fireEvent.keyDown(await screen.findByRole("button", { name: "Keep" }), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("group", { name: "Revoke writer?" })).toBeNull());
     expect(mtok.revoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("An agent's commitments", () => {
+  it("lists what you gave it, each with its deadline and its last report", async () => {
+    mtok.list.mockResolvedValue([agent("writer")]);
+    const due = isoLocal(NOW + 3 * 86_400_000).slice(0, 10);
+    mapi.tasks.mockResolvedValue({ open_questions: 0, tasks: [
+      task("t1", "Draft the launch post", { deadline: due, lane: "this week",
+        last_report: { what: "First draft is in the doc", when: isoLocal(NOW - 3_600_000) } }),
+      task("t2", "Reply to the thread"),
+    ] });
+    show("/agents/writer");
+    const sec = (await screen.findByRole("heading", { name: "Commitments" })).closest("section")!;
+    const one = (await within(sec).findByRole("link", { name: "Draft the launch post" })).closest("li")!;
+    expect(mapi.tasks).toHaveBeenCalledWith("", "principal:writer");               // that agent exactly, never a person
+    expect(within(sec).getByRole("link", { name: "Draft the launch post" }).getAttribute("href")).toBe("/ledger/commitments/t1");
+    expect(within(one).getByText(/^First draft is in the doc · Today, \d\d:\d\d$/)).toBeTruthy();
+    expect(within(one).getByText(`by ${dayLabel(parseLocal(due), NOW)}`)).toBeTruthy();   // a date alone: no time
+    const two = within(sec).getByRole("link", { name: "Reply to the thread" }).closest("li")!;
+    expect(within(two).getByText("No report yet")).toBeTruthy();
+    expect(within(sec).getByText("2 open")).toBeTruthy();
+  });
+
+  it("says when it has none, and that the agent sees new ones at its next call", async () => {
+    mtok.list.mockResolvedValue([agent("writer")]);
+    show("/agents/writer");
+    expect(await screen.findByText("No open commitments. An agent sees the ones you give it at its next call.")).toBeTruthy();
+  });
+
+  it("gives it one with a deadline, as your own write, then reads the list again", async () => {
+    mtok.list.mockResolvedValue([agent("writer")]);
+    mapi.addTask.mockResolvedValue({ outcome: "task", text: "added to your tasks", cards: [] });
+    show("/agents/writer");
+    const form = await screen.findByRole("form", { name: "Give writer a commitment" });
+    await waitFor(() => expect(mapi.tasks).toHaveBeenCalledTimes(1));
+    fireEvent.click(within(form).getByRole("button", { name: "Assign" }));
+    expect(await within(form).findByText("Write what it should do.")).toBeTruthy();
+    expect(mapi.addTask).not.toHaveBeenCalled();
+    const due = isoLocal(NOW + 86_400_000).slice(0, 10);
+    fireEvent.change(within(form).getByLabelText("Give writer a commitment"), { target: { value: "  Draft the launch post " } });
+    fireEvent.change(within(form).getByLabelText("Deadline, if any"), { target: { value: due } });
+    fireEvent.click(within(form).getByRole("button", { name: "Assign" }));
+    await waitFor(() => expect(mapi.addTask).toHaveBeenCalledWith("Draft the launch post", due, "principal:writer"));
+    expect(await within(form).findByText("Given to writer. It sees it at its next call.")).toBeTruthy();
+    expect((within(form).getByLabelText("Give writer a commitment") as HTMLInputElement).value).toBe("");
+    await waitFor(() => expect(mapi.tasks).toHaveBeenCalledTimes(2));             // the list, read again
+  });
+
+  it("shows the engine's own reason when it did not take it, and keeps the text", async () => {
+    mtok.list.mockResolvedValue([agent("writer")]);
+    mapi.addTask.mockResolvedValueOnce({ outcome: "secret_blocked", text: "blocked: this holds a secret (api_key)" })
+      .mockRejectedValueOnce(new Error("add_task: the engine answered 500"));
+    show("/agents/writer");
+    const form = await screen.findByRole("form", { name: "Give writer a commitment" });
+    fireEvent.change(within(form).getByLabelText("Give writer a commitment"), { target: { value: "Rotate the key" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Assign" }));
+    expect(await within(form).findByText("Not given: blocked: this holds a secret (api_key).")).toBeTruthy();
+    expect((within(form).getByLabelText("Give writer a commitment") as HTMLInputElement).value).toBe("Rotate the key");
+    fireEvent.click(within(form).getByRole("button", { name: "Assign" }));
+    expect(await within(form).findByText("Not given: add_task: the engine answered 500.")).toBeTruthy();
+  });
+
+  it("has no form for a revoked agent: it cannot call", async () => {
+    mtok.list.mockResolvedValue([agent("writer", { revoked: true, revoked_at: NOW })]);
+    show("/agents/writer");
+    expect(await screen.findByRole("heading", { name: "Commitments" })).toBeTruthy();
+    expect(screen.queryByRole("form", { name: "Give writer a commitment" })).toBeNull();
   });
 });
 

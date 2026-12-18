@@ -81,5 +81,7 @@ contract. In short:
   with only what stays true, or send the facts with `tell`.
 - **Cards belong to the owner.** Only the owner's token can answer a card with `decide`.
   An agent with its own token (`http.agent_tokens`) gets a card for each write.
+- **Work your queue.** If the owner gives you commitments, call `tasks(mine=true)` at the start of each
+  run, work them, and report each with `tell(text, source, task_id)`.
 - **Learn the answers.** At the start of a run, call `events(since=<your last run>, answers=true)`
   to see how the owner answered your cards.

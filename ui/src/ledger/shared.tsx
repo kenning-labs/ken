@@ -1,11 +1,13 @@
 // The parts every Ledger page shares: the reads (one query each, cached between pages), the Done tick, a link to
 // an entry (it opens the peek), what a decision or a rule affects, who read an entry, the empty state of a kind,
 // and a field of a defined kind.
+import * as Menu from "@radix-ui/react-dropdown-menu";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, createContext, useContext, useState } from "react";
 import { Link } from "react-router";
-import { api, tokens } from "../api";
-import { Face, toast } from "../parts";
+import { type Commitment, api, tokens } from "../api";
+import { YOU } from "../home/model";
+import { type Actor, Face, toast } from "../parts";
 import { DAY, isoLocal, parseLocal, shortDate, startOfDay } from "../time";
 import { type Field, type Kind, type Ruling, type Task, type World, entryPath, keyOf, kindOfNoun, ledger, readersOf } from "./data";
 
@@ -117,4 +119,44 @@ export function FieldValue({ f, v, world }: { f: Field; v?: string; world?: Worl
   const k = kindOfNoun(v.slice(0, dot), world);
   const name = v.slice(dot + 1).replaceAll("_", " ");
   return k ? <EntryLink k={k} name={name} /> : <>{name}</>;
+}
+
+/** Who does a commitment, as a menu on its row: you or a live agent. The trigger is the owner's name. A pick is your
+ *  own edit (assign_task, provenance user); the rows show it at once, in every list, with no refetch: a tick's row
+ *  stays where it is. The agent reads its commitments with tasks(mine=true) at its next call. */
+export function AssignMenu({ t, owner }: { t: Pick<Commitment, "id" | "text" | "owner" | "owner_type">; owner: Actor }) {
+  const qc = useQueryClient();
+  const agents = (useAgents().data ?? []).filter((a) => !a.revoked);
+  const now = !t.owner ? "me" : t.owner_type === "agent" ? `principal:${t.owner}` : "";
+  const give = (to: string) => {
+    const id = to === "me" ? null : to.slice("principal:".length);
+    ledger.assign(t.id, to).then((r) => {
+      if (r.outcome === "queued") return toast("Ken saves it when its engine runs.");
+      if (r.outcome === "pending") return toast("Ken asks you first: see Home.");
+      if (r.outcome !== "assigned") throw new Error(r.text || r.outcome);
+      qc.setQueriesData<{ tasks: Pick<Commitment, "id" | "owner" | "owner_type">[] }>({ queryKey: ["tasks"] }, (old) => old && {
+        ...old, tasks: old.tasks.map((x) => (x.id === t.id ? { ...x, owner: id, owner_type: id ? "agent" : null } : x)),
+      });
+      void qc.invalidateQueries({ queryKey: ["tasks", "agent"] });   // an agent's own list gains or loses the row
+      toast(id ? `Given to ${id}: ${t.text}` : `It is yours now: ${t.text}`);
+    }).catch((e: Error) => toast(`Could not assign it: ${e.message}`));
+  };
+  return (
+    <Menu.Root>
+      <Menu.Trigger className="asg" aria-label={`Owner: ${owner.name}. Assign to…`}>{owner.name}</Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Content className="menu" side="bottom" align="start" sideOffset={4}>
+          <Menu.Label className="menu-label">Assign to…</Menu.Label>
+          <Menu.RadioGroup value={now} onValueChange={(v) => v !== now && give(v)}>
+            <Menu.RadioItem className="menu-item" value="me"><Face actor={YOU} size={20} />You</Menu.RadioItem>
+            {agents.map((a) => (
+              <Menu.RadioItem key={a.id} className="menu-item" value={`principal:${a.id}`}>
+                <Face actor={{ key: `agent:${a.id}`, kind: "agent", name: a.id }} size={20} />{a.id}
+              </Menu.RadioItem>
+            ))}
+          </Menu.RadioGroup>
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
+  );
 }

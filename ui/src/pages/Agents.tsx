@@ -2,15 +2,17 @@
 // Plug in makes one (PlugIn.tsx), Replace the token makes a new one for a lost one, Pause stops it until Resume,
 // Revoke stops the agent.
 // The data: GET /tokens (owner only), changes(since Monday) for the week's rows, reads(since Monday), and pending
-// for what waits. The list and an agent's page count from the same rows, so they agree.
+// for what waits. The list and an agent's page count from the same rows, so they agree. The commitments you give an
+// agent: tasks(owner="principal:<id>"); the agent reads them with tasks(mine=true) at its next call.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { type Card, type Change, type Principal, api, tokens } from "../api";
 import { type Flip, RightsTable, WEB_READ, canPropose, canRead, rightsLine, trustWord, where } from "../agents/rights";
 import "../agents/agents.css";
 import { Face, Icon, Peek, State } from "../parts";
-import { kindOfNoun } from "../ledger/data";
+import { KINDS, dueLabel, kindOfNoun } from "../ledger/data";
+import { EntryLink } from "../ledger/shared";
 import { ago, dayLabel, dayKey, hm, isoLocal, parseLocal, shortDate, weekStart } from "../time";
 import { Setup, TokenRow, platOf } from "./PlugIn";
 
@@ -110,6 +112,8 @@ export function Agents() {
   const list = useQuery({ queryKey: ["tokens"], queryFn: tokens.list });
   const week = useWeek(now);
   const cards = useQuery({ queryKey: ["pending"], queryFn: api.pending });
+  const tasks = useQuery({ queryKey: ["tasks"], queryFn: () => api.tasks() });   // Home's read: the open commitments
+  const owns = (id: string) => (tasks.data?.tasks ?? []).filter((t) => t.owner_type === "agent" && t.owner === id).length;
   const all = [...(list.data ?? [])].sort((a, b) => Number(a.revoked) - Number(b.revoked) || (lastUsed(b) ?? 0) - (lastUsed(a) ?? 0));
   const counts = Object.entries(all.reduce<Record<string, number>>((o, p) => ({ ...o, [status(p)]: (o[status(p)] ?? 0) + 1 }), {}));
   return (
@@ -139,7 +143,7 @@ export function Agents() {
                         <Face actor={agent(p.id)} size={32} platform={p.platform} off={off(p)} />
                         <span>
                           <Link className="nm" to={`/agents/${encodeURIComponent(p.id)}`}>{p.id}</Link>
-                          <span className="mt">{p.platform || "Platform not set"} · {status(p)}</span>
+                          <span className="mt">{p.platform || "Platform not set"} · {status(p)}{owns(p.id) > 0 && ` · ${plural(owns(p.id), "open commitment")}`}</span>
                         </span>
                       </span>
                     </td>
@@ -224,6 +228,8 @@ export function AgentPage() {
             </div>
           </div>
 
+          <Commitments name={name} live={!p.revoked} now={now} />
+
           <section className="sec" aria-labelledby="h-week">
             <div className="sh">
               <h2 id="h-week">This week</h2>
@@ -298,6 +304,85 @@ export function AgentPage() {
         </aside>
       </div>
     </div>
+  );
+}
+
+/** What you gave this agent to do: its open commitments, each with its deadline and its last report, and a form
+ *  that gives it one more. Ken runs nothing: the agent reads them with tasks(mine=true) at its next call. */
+function Commitments({ name, live, now }: { name: string; live: boolean; now: number }) {
+  const owner = `principal:${name}`;
+  const q = useQuery({ queryKey: ["tasks", "agent", name], queryFn: () => api.tasks("", owner) });
+  const rows = q.data?.tasks ?? [];
+  return (
+    <section className="sec" aria-labelledby="h-cm">
+      <div className="sh">
+        <h2 id="h-cm">Commitments</h2>
+        {rows.length > 0 && <span>{rows.length} open</span>}
+      </div>
+      {live && <Give name={name} owner={owner} />}
+      {q.isPending ? <State>Loading the commitments…</State>
+        : q.isError ? <State retry={() => void q.refetch()}>Could not load the commitments: {q.error.message}</State>
+        : !rows.length ? <p className="none">No open commitments. An agent sees the ones you give it at its next call.</p>
+        : (
+          <ul className="wk cm">
+            {rows.map((t) => {
+              const due = dueLabel(t, now);
+              const r = t.last_report;
+              return (
+                <li key={t.id}>
+                  <span>
+                    <b><EntryLink k={KINDS[0]!} name={t.id}>{t.text}</EntryLink></b>
+                    <small>{r ? <>{r.what} · {dayLabel(parseLocal(r.when), now)}, {hm(parseLocal(r.when))}</> : "No report yet"}</small>
+                  </span>
+                  <span className={t.lane === "overdue" ? "r late" : "r"}>{due && `by ${due.replace(/^Today/, "today")}`}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+    </section>
+  );
+}
+
+/** Give the agent a commitment: your own write (provenance user), so the judge alone checks it. The answer is the
+ *  engine's own outcome: a card waits on Home, a queued write lands when the engine runs, any other says why. */
+function Give({ name, owner }: { name: string; owner: string }) {
+  const qc = useQueryClient();
+  const [text, setText] = useState("");
+  const [deadline, setDeadline] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<Said>(null);
+  const [today] = useState(() => dayKey(Date.now()));
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!text.trim()) return setSaid({ text: "Write what it should do." });
+    setBusy(true);
+    setSaid(null);
+    api.addTask(text.trim(), deadline, owner).then((r) => {
+      if (r.outcome === "task") {
+        setText("");
+        setDeadline("");
+        setSaid({ text: `Given to ${name}. It sees it at its next call.` });
+      } else if (r.outcome === "pending") setSaid({ text: "Ken asks you first: see Home." });
+      else if (r.outcome === "queued") setSaid({ text: "Ken adds it when its engine runs." });
+      else setSaid({ text: `Not given: ${r.text || r.outcome}.` });
+    }, (e: Error) => setSaid({ text: `Not given: ${e.message}.` })).finally(() => {
+      setBusy(false);
+      void qc.invalidateQueries({ queryKey: ["tasks"] });
+    });
+  };
+  return (
+    <form className="give" aria-label={`Give ${name} a commitment`} noValidate onSubmit={submit}>
+      <label className="gt">Give {name} a commitment
+        <input className="field" type="text" value={text} maxLength={500} placeholder="What it should do"
+          onChange={(e) => setText(e.target.value)} />
+      </label>
+      <label>Deadline, if any
+        <input className="field" type="date" value={deadline} min={today} onChange={(e) => setDeadline(e.target.value)} />
+      </label>
+      <button type="submit" className="btn pri" disabled={busy}>Assign</button>
+      <Status said={said} />
+    </form>
   );
 }
 

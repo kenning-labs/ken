@@ -55,6 +55,12 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
    (`define_kind`, `kinds.py`) is a record `kinds.<plural>` that only a card makes; the owner's own kind
    (the Ledger's form, `PUT /kinds/<plural>`) lands at once after the same check. A write to such a
    kind skips the judge: the gate checks its fields against the kind and refuses a bad one as `invalid`.
+   A new agent (`propose_agent`) is also always a card, and no trust setting applies it. The agent may get
+   only rights that its proposer holds. The gate refuses a name that is live or that has an open card, and a
+   4th open agent card from one caller. A yes makes the principal with no token (`principals.approve`) and its
+   first commitments (owner `principal:<name>`) in one transaction. A name that went live while the card
+   waited fails the yes, and nothing is made. The proposer then calls `claim_agent(card_id)` once, within 7
+   days: Ken mints the token at that time, keeps only its sha256, and puts the token in that answer only.
 
    **Durable text.** A typed write stores the caller's text as sent. So for the note of a person, a
    project or an asset (`contracts.DESCRIBED`; `remember`, and each such item of a `hydrate` batch) the
@@ -237,7 +243,8 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
   each of its tokens answers 403 "paused by the owner" until `{"paused": false}`; rights, tokens and data stay),
   `DELETE /tokens/<name>` (the callers and their tokens, as `ken token`, with each token's `last_used_at`,
   platform; each change to them leaves an audit row), `POST /secret-check` (the secret filter, for a chat outside the engine) and
-  `/turns` (Ask, below). They are not MCP tools: every OAuth app acts as the owner.
+  `/turns` (Ask, below). They are not MCP tools: every OAuth app acts as the owner. An agent can ask for a new
+  agent over MCP only through a card (`propose_agent`), and only with rights that it holds itself.
 - **The web UI** (`ui/`, React, built into `ken/web/` and shipped in the wheel): `ken-mcp --http`
   serves its files at `/` and at every GET path that no route has (the router's default), to anyone,
   as they hold no data. The UI calls the MCP tools over `POST /mcp`. With a token set, the owner

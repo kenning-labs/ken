@@ -1,22 +1,39 @@
-// Office: the agents in a 3D room, each one's body showing its real state (office/model.ts has the rules). The data:
-// the tokens list and the open cards, read again each 30 s. `?demo` shows invented agents that change state every few
-// seconds. This page and three.js load only when it opens (main.tsx).
+// Office: the agents in a 3D room, each one's body showing its real state (office/model.ts has the rules), and a
+// panel to work with them: a click on a body or a name opens that agent (its cards, its commitments, Give, Pause);
+// Ken or "N wait for you" opens what needs you and what is due; the wall screen lists the agents on it. The open
+// panel is in the URL (?p=<agent>, ?p=:ken, ?p=:remote), so a reload and Back keep it. The data: the tokens list and
+// the open cards, read again each 30 s and after each action. `?demo` shows invented agents that change state every
+// few seconds. This page and three.js load only when it opens (main.tsx).
 import { useQuery } from "@tanstack/react-query";
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { api, tokens } from "../api";
 import { TONES } from "../faces";
-import { type Doing, demo, office } from "../office/model";
+import { type Answers, useAnswers } from "../home/answers";
+import { DueRail } from "../home/DueRail";
+import "../home/home.css";
+import { NeedsYou } from "../home/NeedsYou";
+import { type Agent, type Doing, type Office as Room, demo, office } from "../office/model";
 import "../office/office.css";
 import { ART, type Layout, type Scene, mount } from "../office/scene";
-import { State } from "../parts";
+import { Icon, Peek, State } from "../parts";
+import { AgentPage } from "./Agents";
 
 const WORD: Record<Doing, string> = { away: "paused", waiting: "waits for you", working: "working", dozing: "asleep", idle: "idle" };
 const READ = 30_000;
+const AFTER = [["tokens"], ["tasks"]];   // read again after an answer or a tick: the room's bodies change at once
 
 export function Office() {
-  const isDemo = new URLSearchParams(useLocation().search).has("demo");
-  const navigate = useNavigate();
+  const [sp, setSp] = useSearchParams();
+  const isDemo = sp.has("demo"), open = sp.get("p");
+  const show = (k: string | null) => setSp((s) => {
+    const n = new URLSearchParams(s);
+    if (k) n.set("p", k);
+    else n.delete("p");
+    return n;
+  });
+  const showRef = useRef(show);
+  useEffect(() => { showRef.current = show; });
   const layout = useQuery({
     queryKey: ["office", "layout"], staleTime: Infinity,
     queryFn: () => fetch(`${ART}layout.json`).then((r) => {
@@ -44,8 +61,7 @@ export function Office() {
   useEffect(() => {
     if (!layout.data || !host.current || !labels.current) return;
     let gone = false, made: Scene | null = null;
-    const go = (key: string) => navigate(key === ":tray" ? "/" : key === ":remote" ? "/agents" : `/agents/${encodeURIComponent(key)}`);
-    mount(host.current, labels.current, layout.data, go).then((s) => {
+    mount(host.current, labels.current, layout.data, (k) => showRef.current(k === ":tray" ? ":ken" : k)).then((s) => {
       if (gone) return s.dispose();
       made = s;
       setScene(s);
@@ -55,27 +71,81 @@ export function Office() {
       made?.dispose();
       setScene(null);
     };
-  }, [layout.data, navigate]);
+  }, [layout.data]);
   useEffect(() => {
     if (scene && state) scene.set(state);
   }, [scene, state]);
 
   if (layout.isError) return <State retry={() => void layout.refetch()}>Could not load the office: {layout.error.message}</State>;
   if (failed) return <State>This browser could not draw the office.</State>;
+  const panel = open && state && { k: open, room: state, onClose: () => show(null), onOpen: show };
   return (
     <div className="office">
       <div className="ofc" ref={host} aria-hidden="true" />
       <div className="ofl" ref={labels}>
         {state?.agents.map((a) => (
-          <Link key={a.name} data-k={a.name} className={a.doing === "waiting" ? "ag w" : "ag"} to={`/agents/${encodeURIComponent(a.name)}`} aria-label={`${a.name}: ${WORD[a.doing]}`}
-            title={WORD[a.doing]} style={{ "--c": `#${TONES.dark[a.slot % TONES.dark.length]![0]}` } as CSSProperties}>
+          <button key={a.name} type="button" data-k={a.name} aria-label={`${a.name}: ${WORD[a.doing]}`} title={WORD[a.doing]}
+            className={`ag${a.doing === "waiting" ? " w" : ""}${open === a.name ? " on" : ""}`} onClick={() => show(a.name)}
+            style={{ "--c": `#${TONES.dark[a.slot % TONES.dark.length]![0]}` } as CSSProperties}>
             <i />{a.name}
-          </Link>
+          </button>
         ))}
-        {!!state?.cards && <Link data-k=":tray" className="wt" to="/">{state.cards} {state.cards === 1 ? "waits" : "wait"} for you</Link>}
-        {!!state?.remote.length && <Link data-k=":remote" to="/agents">{state.remote.length} more on the screen</Link>}
+        {!!state?.cards && <button type="button" data-k=":tray" className="wt" onClick={() => show(":ken")}>{state.cards} {state.cards === 1 ? "waits" : "wait"} for you</button>}
+        {!!state?.remote.length && <button type="button" data-k=":remote" onClick={() => show(":remote")}>{state.remote.length} more on the screen</button>}
       </div>
+      {scene && (
+        <div className="ofz">
+          <button type="button" className="ib" aria-label="Zoom in" onClick={() => scene.zoomBy(1.25)}><Icon name="plus" /></button>
+          <button type="button" className="ib" aria-label="Zoom out" onClick={() => scene.zoomBy(0.8)}><span aria-hidden="true">−</span></button>
+          <button type="button" className="ib" aria-label="Fit the whole room" onClick={() => scene.fit()}><span aria-hidden="true">Fit</span></button>
+        </div>
+      )}
       {!scene && <p className="ofw">Opening the office…</p>}
+      {panel && (isDemo ? <Panel {...panel} /> : <LivePanel {...panel} />)}
+    </div>
+  );
+}
+
+type PanelProps = { k: string; room: Room; onClose: () => void; onOpen: (k: string) => void; answers?: Answers };
+
+/** The panel with your real data: one useAnswers for every panel of this visit, so an answer's Undo outlives a switch
+ *  to another agent; closing the panel sends it. */
+function LivePanel(p: PanelProps) {
+  const answers = useAnswers(AFTER);
+  return <Panel {...p} answers={answers} />;
+}
+
+function Panel({ k, room, onClose, onOpen, answers }: PanelProps) {
+  const agent: Agent | undefined = [...room.agents, ...room.remote].find((a) => a.name === k);
+  const demo = !answers && <p className="note">This is a demo: {k === ":ken" ? "the agents and their cards are" : `${k} is`} invented. Open the Office without ?demo to work with yours.</p>;
+  const [kicker, title] = k === ":ken" ? ["At the counter", "Ken"] : k === ":remote" ? ["On the wall screen", `${room.remote.length} more agents`]
+    : [agent ? WORD[agent.doing].replace(/^./, (c) => c.toUpperCase()) : "Agent", k];
+  return (
+    <Peek open onOpenChange={(o) => !o && onClose()} kicker={kicker} title={title}
+      footer={k === ":ken" ? <><Link to="/">Open Home</Link><Link to="/ask">Ask Ken</Link></>
+        : k !== ":remote" && answers ? <Link className="pfull" to={`/agents/${encodeURIComponent(k)}`}>Open the full page</Link> : undefined}>
+      {k === ":remote" ? (
+        <ul className="pkl">
+          {room.remote.map((a) => (
+            <li key={a.name}>
+              <span className="x"><button type="button" className="lnk in pk" onClick={() => onOpen(a.name)}>{a.name}</button><small>{WORD[a.doing]}</small></span>
+            </li>
+          ))}
+        </ul>
+      ) : demo || (k === ":ken" ? <KenPanel answers={answers!} /> : <AgentPage name={k} answers={answers} />)}
+    </Peek>
+  );
+}
+
+/** Ken's panel: what needs you, as on Home, and what is due this week, with Assign to…. */
+function KenPanel({ answers }: { answers: Answers }) {
+  const [now] = useState(Date.now);
+  const tasks = useQuery({ queryKey: ["tasks"], queryFn: () => api.tasks() });
+  return (
+    <div className="home okp">
+      <NeedsYou {...answers.needs()} now={now} />
+      <DueRail tasks={tasks.data?.tasks ?? []} ticks={answers.session.ticks} loading={tasks.isPending} failed={tasks.isError}
+        retry={() => void tasks.refetch()} now={now} onTick={answers.tick} />
     </div>
   );
 }

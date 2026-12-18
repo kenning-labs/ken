@@ -1,23 +1,41 @@
-/* The Office: the diorama fills the page's width and its height to the foot of the screen; the names over it. Only an
-   agent that waits for you shows its name; the others show it on hover or focus. The diorama is a bright day in both
+/* The Office: the whole diorama, contained and centred in a box that fills the page's width and its height to the
+   foot of the screen; the page's ground around it. The names over it: only an agent that waits for you, or the one
+   whose panel is open, shows its name; the others show it on hover or focus. The diorama is a bright day in both
    themes, so its names keep light colours of their own. */
-.page:has(> .office) { display: flex; flex-direction: column; padding-bottom: 16px; }
+.page:has(> .office) { display: flex; flex-direction: column; max-width: none; padding-bottom: 16px; }   /* a big screen: a big room */
 .page > .office { max-width: none; }
 .office { position: relative; flex: 1 1 0; width: 100%; min-height: 320px; overflow: hidden; }
-.ofc { position: absolute; inset: 0; background-repeat: no-repeat; }   /* the backplate, cropped by scene.ts */
+.ofc { position: absolute; inset: 0; background-repeat: no-repeat; }   /* the backplate, framed by scene.ts */
 .ofc canvas { display: block; }
 .ofl { position: absolute; inset: 0; pointer-events: none; }
-.ofl a {
-  position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: auto; will-change: transform;
-  display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 7px; border-radius: var(--r-pill);
+.ofl > button {
+  position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: auto; will-change: transform; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 7px; border: 0; border-radius: var(--r-pill);
   background: rgb(255 255 255 / 0.92); color: #1F1F1C; box-shadow: 0 1px 3px rgb(31 31 28 / 0.18);
-  font-size: var(--t12); line-height: calc(16px * var(--k)); font-weight: 500; white-space: nowrap; text-decoration: none;
+  font: 500 var(--t12)/calc(16px * var(--k)) var(--font); white-space: nowrap;
 }
-.ofl a:hover { background: #fff; }
-.ofl a.ag:not(.w, .hv, :focus-visible) { opacity: 0; pointer-events: none; }   /* a name on hover, or for the keyboard */
-.ofl a i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
-.ofl a.wt { padding-left: 9px; background: #2751B8; color: #fff; }   /* the tray: what waits for you is blue */
+.ofl > button:hover, .ofl > button.on { background: #fff; box-shadow: 0 0 0 2px var(--c, #2751B8), 0 1px 3px rgb(31 31 28 / 0.18); }
+.ofl > button:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
+.ofl > .ag:not(.w, .hv, .on, :focus-visible) { opacity: 0; pointer-events: none; }   /* a name on hover, or for the keyboard */
+.ofl i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.ofl > .wt { padding-left: 9px; background: #2751B8; color: #fff; }   /* the tray: what waits for you is blue */
+.ofl > .wt:hover { background: #2751B8; }
+/* zoom: in, out and the whole room, at the box's bottom right */
+.ofz {
+  position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 2px; padding: 2px;
+  border-radius: var(--r-md); background: rgb(255 255 255 / 0.92); box-shadow: 0 1px 3px rgb(31 31 28 / 0.18);
+}
+.ofz .ib { color: #1F1F1C; font: 500 var(--t13)/1 var(--font); }
+.ofz .ib:hover { background: rgb(31 31 28 / 0.07); }
 .ofw { position: absolute; left: 16px; bottom: 12px; margin: 0; color: var(--soft); font-size: var(--t12); }
+/* Ken's panel holds Home's Needs you and Due this week, one under the other */
+.peek .okp section { padding: 0 0 16px; border-top: 0; }
+.peek .okp section + section { padding-top: 16px; border-top: 1px solid var(--hair); }
+/* a desktop where the panel does not push the page aside (app.css does it from 1280 px with a mouse): the room makes
+   room for it, so it stays whole beside the panel */
+@media (min-width: 900px) and (max-width: 1279px), (min-width: 1280px) and (not (pointer: fine)) {
+  body:has(.peek) .page:has(> .office) { padding-right: 420px; }
+}
 @media (max-width: 899px) {
   .page:has(> .office) { padding-bottom: calc(64px + 12px + env(safe-area-inset-bottom, 0px)); }
 }

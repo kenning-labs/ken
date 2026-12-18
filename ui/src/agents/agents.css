@@ -4,6 +4,9 @@
 .page > .agx { max-width: 1120px; }
 .agx h1, .agx h2, .agx p { margin: 0; }
 .agx .dim { color: var(--soft); }
+.agx.bare { display: flex; flex-direction: column; gap: 4px; }   /* in a panel: the panel gives the room */
+.agx.bare .agmeta { color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); }
+.agx.bare .agmeta b { color: var(--ink); font-weight: 500; }
 
 /* the line under the page head: the counts and Plug in, or the way back */
 .agbar {

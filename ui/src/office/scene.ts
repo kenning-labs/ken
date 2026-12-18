@@ -1,8 +1,9 @@
 // The Office in 3D (three.js): a diorama of the office, drawn in Blender once (backplate.webp, behind the canvas), and on
 // it, live: a corner for each agent in the office, Ken at his archive, and each agent's body where model.ts puts it. The
 // body shows what it does: busy in its corner (working), still (idle), asleep (dozing), standing at the counter with a
-// card (waiting for you), or gone with its chair turned out (away). The camera is Blender's, fixed; the view crops to
-// where the agents are. A file that is not there gets a plain stand-in, so the page still works.
+// card (waiting for you), or gone with its chair turned out (away). The camera is Blender's, fixed; the view shows the
+// whole room, and zooms in up to 2x (the wheel, a pinch, the buttons) and pans by a drag. A file that is not there gets
+// a plain stand-in, so the page still works.
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { DecalGeometry } from "three/addons/geometries/DecalGeometry.js";
@@ -10,7 +11,7 @@ import { type GLTF, GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { TONES, features } from "../faces";
 import { SMILE } from "../kenart";
-import type { Agent, Office, Seat } from "./model";
+import { type Agent, type Office, type Seat, type View, ZOOM, frame as framing } from "./model";
 
 type V3 = [number, number, number];
 /** A spot for one agent: `pos` and `rot_y` place its corner (rot_y 0 faces +z); `seat` is where its body's base is
@@ -53,7 +54,6 @@ const kenFace = (pupils: boolean) => `<svg xmlns="http://www.w3.org/2000/svg" vi
 }<g transform="translate(5.5 23.3) scale(1.1)"><path d="${SMILE}" fill="#${INK}"/></g></g></svg>`;
 
 type Face = "base" | "read" | "glad" | "shut";
-type Rect = { x: number; y: number; w: number; h: number };
 interface Body { root: THREE.Object3D; face: THREE.BufferGeometry; top: number; width: number }
 interface Mascot {
   g: THREE.Group; inner: THREE.Group; held: THREE.Object3D | null; shadow: THREE.Object3D;
@@ -61,10 +61,11 @@ interface Mascot {
 }
 interface Live { a: Agent; m: Mascot; route: THREE.Vector3[]; from: THREE.Vector3; place: string; yaw: number; floor: number; blink: number; phase: number }
 
-export interface Scene { set(o: Office): void; dispose(): void }
+/** zoomBy: zoom in (> 1) or out (< 1) about the middle; fit: the whole room again. */
+export interface Scene { set(o: Office): void; zoomBy(f: number): void; fit(): void; dispose(): void }
 
-/** Draws the office into `host` and places each link in `labels` (by its data-k: an agent's name, ":tray" or ":remote")
- *  over what it names. `pick` gets the key of what a click hit. Rejects when the browser cannot draw WebGL. */
+/** Draws the office into `host` and places each name in `labels` (by its data-k: an agent's name, ":tray" or ":remote")
+ *  over what it names. `pick` gets the key of what a click hit (also ":ken"). Rejects when the browser cannot draw WebGL. */
 export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layout, pick: (key: string) => void): Promise<Scene> {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });   // clear: the backplate shows through
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -219,7 +220,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     return { g, inner, held, shadow, faces, fmat };
   }
 
-  const ken = mascot(KEN, facesOf(" ken", (mood) => Promise.resolve(kenFace(mood !== "shut"))), "", true);   // "": no link
+  const ken = mascot(KEN, facesOf(" ken", (mood) => Promise.resolve(kenFace(mood !== "shut"))), ":ken", true);
   ken.g.traverse((o) => {
     if (o instanceof THREE.Mesh) Object.assign(o.material, { envMap: env, envMapIntensity: KEN_ENV });   // own envMap: its intensity counts
   });
@@ -282,66 +283,46 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
   camera.position.fromArray(C.pos);
   camera.quaternion.fromArray(C.quat);
   camera.updateMatrixWorld();
-  const whole = camera.clone();                            // the whole backplate, never cropped: where a point is in it
   const cam = camera.position.clone();
-  const px = (p: THREE.Vector3): [number, number] => {
-    const q = p.clone().project(whole);
-    return [((q.x + 1) / 2) * W, ((1 - q.y) / 2) * H];
-  };
-  const kenAt = px(new V().fromArray(layout.ken.pos).add(new V(0, 0.5, 0)));
-  // what every view keeps: Ken's archive and counter, and the spots at the counter
-  const core = new THREE.Box3();
-  for (const n of ["shelves", "counter", "dais"]) {
-    const o = depth?.scene.getObjectByName(n);
-    if (o) core.expandByObject(o);
-  }
-  if (core.isEmpty()) {
-    const c = new V().fromArray(layout.counter.center), r = layout.counter.dais_r;
-    core.set(c.clone().add(new V(-r, 0, -r)), c.clone().add(new V(r, 2.4, r)));
-  }
-  for (const p of layout.waiting) core.expandByPoint(new V().fromArray(p)).expandByPoint(new V(p[0], p[1] + 1.2, p[2]));
-  let shown: Office | null = null, crop: Rect | null = null, goal: Rect | null = null;
-  /** The view for these agents: the box around what is used, padded, at the box's shape; never under 55 % of the
-   *  backplate's width; 5 agents or more, the whole diorama. A tall box (a phone) shows a slice around Ken. */
-  function aim(o: Office): Rect | null {
+  // the view: a zoom and the backplate point in the middle, kept for the next visit
+  const KEY = "ken-office-view";
+  const saved = (() => {
+    try {
+      return JSON.parse(localStorage.getItem(KEY) ?? "null") as { z: number; cx: number; cy: number } | null;
+    } catch {
+      return null;
+    }
+  })();
+  let zoom = saved?.z ?? 1, cx = saved?.cx ?? W / 2, cy = saved?.cy ?? H / 2;
+  let crop: View | null = null, goal: View | null = null;
+  /** Frames the view for the box now; `ease`: it moves there over a few frames (not with reduced motion). */
+  function apply(ease: boolean) {
     const bw = host.clientWidth, bh = host.clientHeight;
-    if (!bw || !bh) return null;
-    const A = bw / bh, b = new THREE.Box3().copy(core);
-    for (const a of o.agents) {
-      const p = placed.get(a.seat ?? "");
-      if (p) b.expandByObject(p.g);
-      const s = spots.get(a.seat ?? "");
-      if (s) b.expandByPoint(new V(s.seat[0], s.seat[1] + tpl.top * S + 0.3, s.seat[2]));
-    }
-    if (o.remote.length) {
-      const r = layout.remote_screen;
-      b.expandByPoint(new V(r.pos[0], r.pos[1] - r.h / 2, r.pos[2] - r.w / 2)).expandByPoint(new V(r.pos[0], r.pos[1] + r.h / 2, r.pos[2] + r.w / 2));
-    }
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
-      const [u, v] = px(new V(x, y, z));
-      [x0, y0, x1, y1] = [Math.min(x0, u), Math.min(y0, v), Math.max(x1, u), Math.max(y1, v)];
-    }
-    const pad = 0.04 * W;
-    let r: Rect = o.agents.length >= 5 ? { x: 0, y: 0, w: W, h: H } : { x: x0 - pad, y: y0 - pad, w: x1 - x0 + 2 * pad, h: y1 - y0 + 2 * pad };
-    const fit = (q: Rect, min: number): Rect => {
-      let w = Math.max(q.w, min), h = q.h;
-      if (w / h < A) w = h * A;
-      else h = w / A;
-      return { x: q.x + q.w / 2 - w / 2, y: q.y + q.h / 2 - h / 2, w, h };
-    };
-    const all = fit({ x: 0, y: 0, w: W, h: H }, 0);
-    r = fit(r, 0.55 * W);
-    if (r.w > all.w) r = all;
-    if (A < 1) {                                         // a phone: a slice around Ken, his archive whole, as tall as fits
-      const w = Math.min(0.3 * W, H * A);
-      r = { x: kenAt[0] - w / 2, y: kenAt[1] - w / A / 2, w, h: w / A };
-    }
-    r.x = r.w <= W ? Math.min(Math.max(r.x, 0), W - r.w) : (W - r.w) / 2;
-    r.y = r.h <= H ? Math.min(Math.max(r.y, 0), H - r.h) : (H - r.h) / 2;
-    return r;
+    if (!bw || !bh) return;
+    goal = framing(bw, bh, W, H, zoom, cx, cy);
+    [zoom, cx, cy] = [goal.z, goal.x + goal.w / 2, goal.y + goal.h / 2];
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ z: zoom, cx, cy }));
+    } catch { /* private mode: the view is not kept */ }
+    if (!ease || !crop || motion.matches) view((crop = goal));
   }
-  function view(r: Rect) {
+  /** Zooms by `f` about a point of the box (css px), so that point stays where it is. */
+  function zoomAt(f: number, px: number, py: number, ease = false) {
+    const r = goal ?? crop, bw = host.clientWidth, bh = host.clientHeight;
+    if (!r || !bw || !bh) return;
+    const ix = r.x + (px / bw) * r.w, iy = r.y + (py / bh) * r.h;
+    const z = Math.min(ZOOM.max, Math.max(ZOOM.min, zoom * f)), k = zoom / z;
+    [zoom, cx, cy] = [z, ix + (0.5 - px / bw) * r.w * k, iy + (0.5 - py / bh) * r.h * k];
+    apply(ease);
+  }
+  function pan(dx: number, dy: number) {
+    const r = goal ?? crop;
+    if (!r) return;
+    cx -= (dx / host.clientWidth) * r.w;
+    cy -= (dy / host.clientHeight) * r.h;
+    apply(false);
+  }
+  function view(r: View) {
     camera.setViewOffset(W, H, r.x, r.y, r.w, r.h);
     camera.updateProjectionMatrix();
     const s = host.clientWidth / r.w;
@@ -468,46 +449,87 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       void features(a.name, INK, CALL_MOOD[a.doing]).then((svg) => (img.src = svgUri(svg)), () => {});
     }
     drawCall();
-    // the view: it moves to the new framing (at once the first time, or with reduced motion)
-    shown = o;
-    goal = aim(o);
-    if (goal && (!crop || motion.matches)) view((crop = goal));
   }
 
   function resize() {
     const w = host.clientWidth, h = host.clientHeight;
     if (!w || !h) return;
     renderer.setSize(w, h);
-    if (shown && (goal = aim(shown))) view((crop = goal));
+    apply(false);   // the same zoom and middle, for the box's new size
   }
   const sizes = new ResizeObserver(resize);
   sizes.observe(host);
   host.append(renderer.domElement);
   resize();
 
-  // ── a click on a body, the tray or the screen; a hover shows that agent's name ──
+  // ── a click on a body, Ken, the tray or the screen; a hover shows that agent's name; the wheel or a pinch zooms,
+  //    a drag pans. A press that moved under 6 px is still a click. ──
+  const canvas = renderer.domElement;
   const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
   const hit = (e: PointerEvent | MouseEvent): string | null => {
-    const r = renderer.domElement.getBoundingClientRect();
+    const r = canvas.getBoundingClientRect();
     ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ptr, camera);
-    const targets = [...[...live.values()].filter((l) => l.m.g.visible).map((l) => l.m.g), tray, ...(screen?.visible ? [screen] : [])];
+    const targets = [ken.g, ...[...live.values()].filter((l) => l.m.g.visible).map((l) => l.m.g), tray, ...(screen?.visible ? [screen] : [])];
     for (const x of ray.intersectObjects(targets, true)) {
       for (let o: THREE.Object3D | null = x.object; o; o = o.parent) if (typeof o.userData.key === "string") return o.userData.key;
     }
     return null;
   };
+  const down = new Map<number, { x: number; y: number }>();
+  let moved = 0;
+  const local = (e: MouseEvent) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const onDown = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    canvas.setPointerCapture(e.pointerId);
+    if (!down.size) moved = 0;
+    down.set(e.pointerId, local(e));
+  };
+  const onMove = (e: PointerEvent) => {
+    const was = down.get(e.pointerId);
+    if (!was) {                                          // a hover
+      const k = hit(e);
+      canvas.style.cursor = k ? "pointer" : zoom > ZOOM.min ? "grab" : "";
+      for (const el of labels.children) el.classList.toggle("hv", !!k && (el as HTMLElement).dataset.k === k);
+      return;
+    }
+    const at = local(e), other = [...down].find(([id]) => id !== e.pointerId)?.[1];
+    down.set(e.pointerId, at);
+    if (other) {                                         // two fingers: pinch about their middle, and pan with it
+      moved = Infinity;
+      const d0 = Math.hypot(was.x - other.x, was.y - other.y), d1 = Math.hypot(at.x - other.x, at.y - other.y);
+      pan((at.x - was.x) / 2, (at.y - was.y) / 2);
+      if (d0 > 0) zoomAt(d1 / d0, (at.x + other.x) / 2, (at.y + other.y) / 2);
+      return;
+    }
+    moved += Math.abs(at.x - was.x) + Math.abs(at.y - was.y);
+    if (moved > 5) {
+      canvas.style.cursor = zoom > ZOOM.min ? "grabbing" : "";
+      pan(at.x - was.x, at.y - was.y);
+    }
+  };
+  const onUp = (e: PointerEvent) => void down.delete(e.pointerId);
   const onClick = (e: MouseEvent) => {
+    if (moved > 5) return;                               // the end of a drag, not a click
     const k = hit(e);
     if (k) pick(k);
   };
-  const onMove = (e: PointerEvent) => {
-    const k = hit(e);
-    renderer.domElement.style.cursor = k ? "pointer" : "";
-    for (const el of labels.children) el.classList.toggle("hv", !!k && (el as HTMLElement).dataset.k === k);
+  const onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    const dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1);   // lines, in Firefox
+    const at = local(e);
+    zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), at.x, at.y);   // ctrl: a trackpad pinch
   };
-  renderer.domElement.addEventListener("click", onClick);
-  renderer.domElement.addEventListener("pointermove", onMove);
+  canvas.style.touchAction = "none";
+  canvas.addEventListener("pointerdown", onDown);
+  canvas.addEventListener("pointermove", onMove);
+  canvas.addEventListener("pointerup", onUp);
+  canvas.addEventListener("pointercancel", onUp);
+  canvas.addEventListener("click", onClick);
+  canvas.addEventListener("wheel", onWheel, { passive: false });
 
   // ── each frame ──
   const timer = new THREE.Timer();
@@ -578,9 +600,10 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
     timer.update();
     const dt = Math.min(timer.getDelta(), 0.05), still = motion.matches;
     t += dt;
-    if (crop && goal && crop !== goal) {                 // the view eases to its new framing
-      const k = 1 - Math.exp(-dt * 3.5), d = Math.abs(goal.x - crop.x) + Math.abs(goal.y - crop.y) + Math.abs(goal.w - crop.w);
-      crop = d < 1 ? goal : { x: crop.x + (goal.x - crop.x) * k, y: crop.y + (goal.y - crop.y) * k, w: crop.w + (goal.w - crop.w) * k, h: crop.h + (goal.h - crop.h) * k };
+    if (crop && goal && crop !== goal) {                 // the view eases to its new framing (the buttons)
+      const k = 1 - Math.exp(-dt * 8), d = Math.abs(goal.x - crop.x) + Math.abs(goal.y - crop.y) + Math.abs(goal.w - crop.w);
+      crop = d < 1 ? goal : { x: crop.x + (goal.x - crop.x) * k, y: crop.y + (goal.y - crop.y) * k, w: crop.w + (goal.w - crop.w) * k,
+        h: crop.h + (goal.h - crop.h) * k, z: goal.z };
       view(crop);
     }
     for (const l of live.values()) step(l, dt, still);
@@ -626,7 +649,7 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
       const lw = l.el.offsetWidth, lh = l.el.offsetHeight;
       l.x = Math.min(Math.max(l.x, lw / 2 + 6), w - lw / 2 - 6);   // inside the room's frame
       l.y = Math.max(l.y, lh + 6);
-      const quiet = l.el.classList.contains("ag") && !l.el.matches(".w, .hv, :focus-visible");
+      const quiet = l.el.classList.contains("ag") && !l.el.matches(".w, .hv, .on, :focus-visible");
       for (let k = 0; k < 8 && !quiet; k++) {
         const over = taken.find((r) => Math.abs(r.x - l.x) < (r.w + lw) / 2 + 2 && l.y > r.y - r.h - 2 && l.y - lh < r.y + 2);
         if (!over) break;
@@ -640,11 +663,20 @@ export async function mount(host: HTMLElement, labels: HTMLElement, layout: Layo
 
   return {
     set,
+    zoomBy: (f) => zoomAt(f, host.clientWidth / 2, host.clientHeight / 2, true),
+    fit() {
+      [zoom, cx, cy] = [ZOOM.min, W / 2, H / 2];
+      apply(true);
+    },
     dispose() {
       renderer.setAnimationLoop(null);
       sizes.disconnect();
-      renderer.domElement.removeEventListener("click", onClick);
-      renderer.domElement.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("pointerdown", onDown);
+      canvas.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("pointercancel", onUp);
+      canvas.removeEventListener("click", onClick);
+      canvas.removeEventListener("wheel", onWheel);
       const gone = (o: THREE.Object3D) => o.traverse((o) => {
         if (!(o instanceof THREE.Mesh || o instanceof THREE.Sprite)) return;
         o.geometry.dispose();

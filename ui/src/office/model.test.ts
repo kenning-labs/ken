@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { Principal } from "../api";
 import { MIN } from "../time";
-import { type Seat, cornerOf, demo, office } from "./model";
+import { type Seat, cornerOf, demo, frame, office } from "./model";
 
 const NOW = new Date(2026, 11, 17, 12, 0).getTime();
 const SEATS: Seat[] = [{ id: "creator", kind: "creator" }, { id: "coder", kind: "coder" }, { id: "notes", kind: "notes" },
@@ -57,5 +57,21 @@ describe("demo", () => {
     }
     expect(seen.size).toBe(10);
     for (const states of seen.values()) expect([...states].sort()).toEqual(["away", "dozing", "idle", "waiting", "working"]);
+  });
+});
+
+describe("frame", () => {
+  const near = (v: object) => Object.fromEntries(Object.entries(v).map(([k, n]) => [k, Math.round(n as number)]));
+  it("shows the whole backplate at zoom 1, centred in a box of any shape", () => {
+    expect(near(frame(1600, 1000, 3840, 2400, 1, 0, 0))).toEqual({ x: 0, y: 0, w: 3840, h: 2400, z: 1 });
+    expect(near(frame(1000, 1000, 3840, 2400, 1, 9999, 9999))).toEqual({ x: 0, y: -720, w: 3840, h: 3840, z: 1 });   // a square box: page above and below
+    expect(near(frame(390, 700, 3840, 2400, 1, 0, 0))).toMatchObject({ x: 0, w: 3840 });                        // a phone: the whole room too
+  });
+  it("zooms from 1 to 2 only, and never leaves the room", () => {
+    expect(frame(1600, 1000, 3840, 2400, 5, 1920, 1200)).toMatchObject({ z: 2, w: 1920, h: 1200, x: 960, y: 600 });
+    expect(frame(1600, 1000, 3840, 2400, 0.2, 0, 0).z).toBe(1);
+    expect(frame(1600, 1000, 3840, 2400, 2, 0, 0)).toMatchObject({ x: 0, y: 0 });               // the top left corner
+    expect(frame(1600, 1000, 3840, 2400, 2, 9e9, 9e9)).toMatchObject({ x: 1920, y: 1200 });    // the bottom right one
+    expect(frame(1000, 1000, 3840, 2400, 1.25, 1920, 0)).toMatchObject({ y: -336 });            // still taller than the room: centred
   });
 });

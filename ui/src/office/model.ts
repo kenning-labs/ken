@@ -77,3 +77,17 @@ export function demo(tick: number, now: number): { principals: Principal[]; card
   });
   return { principals, cards };
 }
+
+// ── the view: which rectangle of the backplate (in its pixels) the box shows ──
+export const ZOOM = { min: 1, max: 2 };
+export type View = { x: number; y: number; w: number; h: number; z: number };
+/** For a box of bw × bh css px and a backplate of W × H px: at zoom 1 the whole backplate, contained and centred
+ *  (the rest is the page around it); up to zoom 2 around (cx, cy), never past the backplate's edges. */
+export function frame(bw: number, bh: number, W: number, H: number, zoom: number, cx: number, cy: number): View {
+  const z = Math.min(ZOOM.max, Math.max(ZOOM.min, zoom));
+  const s = Math.max(W / bw, H / bh) / z;   // backplate px per css px
+  const w = bw * s, h = bh * s;
+  const x = w >= W ? (W - w) / 2 : Math.min(Math.max(cx - w / 2, 0), W - w);
+  const y = h >= H ? (H - h) / 2 : Math.min(Math.max(cy - h / 2, 0), H - h);
+  return { x, y, w, h, z };
+}

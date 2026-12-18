@@ -4,7 +4,7 @@
    themes, so its names keep light colours of their own. */
 .page:has(> .office) { display: flex; flex-direction: column; max-width: none; padding-bottom: 16px; }   /* a big screen: a big room */
 .page > .office { max-width: none; }
-.office { position: relative; flex: 1 1 0; width: 100%; min-height: 320px; overflow: hidden; }
+.office { position: relative; flex: 1 1 0; width: 100%; min-height: 320px; overflow: hidden; outline: none; }
 .ofc { position: absolute; inset: 0; background-repeat: no-repeat; }   /* the backplate, framed by scene.ts */
 .ofc canvas { display: block; }
 .ofl { position: absolute; inset: 0; pointer-events: none; }

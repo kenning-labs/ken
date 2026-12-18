@@ -26,12 +26,13 @@ const AFTER = [["tokens"], ["tasks"]];   // read again after an answer or a tick
 export function Office() {
   const [sp, setSp] = useSearchParams();
   const isDemo = sp.has("demo"), open = sp.get("p");
+  // the open panel lives in the URL, replaced in place: Back leaves the Office as one page, a reload keeps the panel
   const show = (k: string | null) => setSp((s) => {
     const n = new URLSearchParams(s);
     if (k) n.set("p", k);
     else n.delete("p");
     return n;
-  });
+  }, { replace: true });
   const showRef = useRef(show);
   useEffect(() => { showRef.current = show; });
   const layout = useQuery({
@@ -80,7 +81,9 @@ export function Office() {
   if (failed) return <State>This browser could not draw the office.</State>;
   const panel = open && state && { k: open, room: state, onClose: () => show(null), onOpen: show };
   return (
-    <div className="office">
+    // tabIndex -1: a click on the room focuses it by mouse first, so the panel title it opens takes the focus with
+    // no ring; a name reached by Tab and opened with Enter still shows it
+    <div className="office" tabIndex={-1}>
       <div className="ofc" ref={host} aria-hidden="true" />
       <div className="ofl" ref={labels}>
         {state?.agents.map((a) => (

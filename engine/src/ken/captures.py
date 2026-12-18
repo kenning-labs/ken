@@ -723,8 +723,10 @@ class Captures:
             judge=None, message=self.message, details=details)
         if out == "invalid":
             return no(str(details.get("error")))
+        then = ("make its token in the Ken app: Agents, the agent, Make its token" if p.id == _p.OWNER_ID
+                else "call claim_agent(card_id) once to take its token")
         return CaptureResult({"pending": f"not made yet: a card asks the owner to add the agent '{name}'. After a yes, "
-                                         "call claim_agent(card_id) once to take its token"}
+                                         + then}
                              .get(out, OUTCOME.get(out, "couldn't propose that")), out)
 
     async def save_kind(self, plural: str, name: str, fields=None, description: str = "") -> CaptureResult:

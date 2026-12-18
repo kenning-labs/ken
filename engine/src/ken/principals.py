@@ -275,28 +275,24 @@ async def approve(name: str, rights: list[str], platform: str, *, proposed_by: s
 
 async def claim(card: str, by: str) -> tuple[str, str] | None:
     """(the agent's name, its new token) for the agent approved on card `card`, when `by` proposed it, nobody
-    claimed it yet, it is not revoked and the yes is at most CLAIM_DAYS old. The token is minted now (add()):
-    Ken keeps its sha256 only. None in every other case, with no reason: a refusal tells nothing."""
-    now = now_ms()
+    claimed it yet, it is not revoked and the yes is at most CLAIM_DAYS old. The token is minted now: Ken keeps
+    its sha256 only. The claim and the token are one transaction: a failure leaves neither, so the claim stays
+    open. Never for the owner: every owner client (an OAuth app too) is the one principal `owner`, so the owner
+    makes the token in the Ken app. None in every other case, with no reason: a refusal tells nothing."""
+    if by == OWNER_ID:
+        return None
+    now, token = now_ms(), secrets.token_urlsafe(32)
     async with _db.get_db() as c:
+        await c.execute("BEGIN IMMEDIATE")               # two claims at once: the second sees the first one's claim
         row = await (await c.execute(
             "SELECT id FROM principals WHERE card=? AND proposed_by=? AND claimed_at IS NULL AND revoked_at IS NULL "
             "AND created_at >= ?", (card, by, now - CLAIM_DAYS * 86_400_000))).fetchone()
-        if row is None:
-            return None
-        won = (await c.execute("UPDATE principals SET claimed_at=? WHERE id=? AND claimed_at IS NULL",
-                               (now, row["id"]))).rowcount == 1      # two claims at once: one wins
+        if row is None or row["id"] in config_agents():  # the name went to config meanwhile: no token, no claim
+            return None                                  # (the connection closes: the transaction rolls back)
+        await c.execute("UPDATE principals SET claimed_at=? WHERE id=?", (now, row["id"]))
+        await c.execute("INSERT INTO tokens (hash, principal, created_at) VALUES (?,?,?)", (_hash(token), row["id"], now))
         await c.commit()
-    if not won:
-        return None
-    try:
-        token, tid = await add(row["id"], None)
-    except ValueError:                                   # the name went to config meanwhile: no token, no claim
-        async with _db.get_db() as c:
-            await c.execute("UPDATE principals SET claimed_at=NULL WHERE id=?", (row["id"],))
-            await c.commit()
-        return None
-    await _audit("agent_claimed", row["id"], card=card, by=by, token=tid)
+    await _audit("agent_claimed", row["id"], card=card, by=by, token=_hash(token)[:8])
     return row["id"], token
 
 

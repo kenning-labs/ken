@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import sqlite3
 
 import httpx
 
@@ -34,10 +35,14 @@ async def _fresh(tmp_path):
 
 async def _propose(who: str, name: str, rights: list, **more) -> dict:
     """propose_agent through the engine, as `who` (owner = the owner's own token)."""
-    args = {"name": name, "rights": rights, "why": WHY, **more}
+    return await _act(who, "propose_agent", {"name": name, "rights": rights, "why": WHY, **more})
+
+
+async def _act(who: str, tool: str, args: dict) -> dict:
+    """One typed write through the engine, as `who`: the engine's answer to it."""
     a = Action(id=new_id(), conversation_id=bus.MAIN, kind=ActionKind.TOOL,
                channel="mcp:user" if who == "owner" else f"mcp:agent:{who}", principal=who, at=now_ms(),
-               text=json.dumps({"tool": "propose_agent", "args": args}))
+               text=json.dumps({"tool": tool, "args": args}))
     await bus.append_action(a)
     await Engine().pump_inbox()
     return next(r.body for _, r in await bus.read_outbox(bus.MAIN, 0) if r.body.get("reply_to") == a.id)
@@ -150,7 +155,8 @@ async def test_a_claim_is_refused_to_others_before_the_answer_after_no_and_after
     assert await _mcp(WRITER, "claim_agent", card_id=open_card) == nothing                # before the answer
     assert await gate.resolve(open_card, approved=True, app=True) == "applied"
     assert await _mcp(SCOUT, "claim_agent", card_id=open_card) == nothing                 # another principal
-    assert await _mcp(principals.OWNER, "claim_agent", card_id=open_card) == nothing      # the owner did not propose it
+    assert await _mcp(principals.OWNER, "claim_agent", card_id=open_card) == {"outcome": "refused",
+                                                                              "text": mcp_server.OWNER_CLAIM}
     assert await _mcp(WRITER, "claim_agent", card_id="0" * 32) == nothing                 # no such card
     no = (await _propose("writer", "reviewer", ["read:tasks"]))["cards"][0]
     assert await gate.resolve(no, approved=False, app=True) == "rejected"
@@ -297,3 +303,96 @@ async def test_an_agent_card_is_answered_only_in_the_ken_app(tmp_path, monkeypat
     assert mcp_server.APP_ONLY in mcp_server.render_card((await mcp_server.pending_cards())[0])
     assert {p["id"] for p in await principals.listing()} >= {"researcher", "reviewer"}
     assert await principals.resolve("editor") is None and await principals.resolve("auditor") is None
+
+
+async def test_a_failed_mint_leaves_the_claim_open(tmp_path, monkeypatch):
+    await _fresh(tmp_path)
+    card = await _approved()
+
+    def broken(_):
+        raise sqlite3.OperationalError("disk I/O error")
+    real = principals._hash
+    monkeypatch.setattr(principals, "_hash", broken)                  # the token cannot be stored
+    try:
+        await principals.claim(card, "writer")
+        raise AssertionError("the claim went on with no token")
+    except sqlite3.OperationalError:
+        pass
+    monkeypatch.setattr(principals, "_hash", real)
+    async with db.get_db() as c:
+        row = await (await c.execute("SELECT claimed_at FROM principals WHERE id='researcher'")).fetchone()
+        assert row["claimed_at"] is None and not await (await c.execute("SELECT 1 FROM tokens WHERE principal='researcher'")).fetchall()
+    got = await _mcp(WRITER, "claim_agent", card_id=card)                # the claim is still open
+    assert got["outcome"] == "claimed" and (await principals.by_token(got["token"])).id == "researcher"
+
+
+async def test_an_agent_the_owner_proposed_gets_its_token_in_the_app(tmp_path):
+    await _fresh(tmp_path)
+    body = await _propose("owner", "auditor", ["read:tasks"])
+    assert "Make its token" in body["text"] and "claim_agent" not in body["text"]
+    assert await gate.resolve(body["cards"][0], approved=True, app=True) == "applied"
+    # every owner client is the one principal `owner` (an OAuth app too): none takes the token by MCP
+    assert await _mcp(principals.OWNER, "claim_agent", card_id=body["cards"][0]) == {
+        "outcome": "refused", "text": mcp_server.OWNER_CLAIM}
+    assert await principals.claim(body["cards"][0], principals.OWNER_ID) is None
+    (p,) = [x for x in await principals.listing() if x["id"] == "auditor"]
+    assert (p["proposed_by"], p["tokens"]) == ("owner", [])
+    token, _ = await principals.add("auditor", None)                    # the app's Make its token (POST /tokens)
+    assert (await principals.by_token(token)).rights == frozenset({"read:tasks"})
+
+
+async def test_first_commitments_are_kept_as_an_approved_task_card_keeps_a_task(tmp_path):
+    await _fresh(tmp_path)
+    card = await _approved()
+    agent_rows = await store.changes_between(0, now_ms(), card=card)
+    plain = await _act("writer", "add_task", {"text": "Send the draft to Mira"})
+    assert plain["outcome"] == "pending", plain                         # the same raiser, an ordinary task card
+    assert await gate.resolve(plain["cards"][0], approved=True) == "applied"
+    task_rows = await store.changes_between(0, now_ms(), card=plain["cards"][0])
+    # the write belongs to the principal that raised it, through the card; the card is the consent and the evidence
+    assert {(r["principal"], r["provenance"]) for r in agent_rows} == {(r["principal"], r["provenance"]) for r in task_rows}
+    assert {(r["principal"], r["provenance"]) for r in agent_rows} == {("writer", "user_instructed")}
+    stored = {t.text: t for t in await store.open_tasks()}
+    assert {stored[t].provenance.value for t in FIRST} == {stored["Send the draft to Mira"].provenance.value}
+
+
+async def test_only_the_raiser_and_a_caller_that_decides_see_an_agent_card(tmp_path):
+    await _fresh(tmp_path)
+    reader = principals.Principal("reader", frozenset({"read", "propose"}))
+    await principals.add("reader", ["read", "propose"])
+    card = (await _propose("writer", "researcher", ["read:tasks"]))["cards"][0]
+
+    async def seen(p) -> bool:
+        one = await _mcp(p, "card", card_id=card)
+        listed = [c["card_id"] for c in (await _mcp(p, "cards", status="all"))["cards"]]
+        assert ("status" in one) == (card in listed), (p.id, one, listed)
+        return card in listed
+    for answer in (None, True):
+        if answer:
+            assert await gate.resolve(card, approved=True, app=True) == "applied"
+        else:
+            assert [c["card_id"] for c in await _mcp(reader, "pending")] == []
+        assert [await seen(p) for p in (WRITER, principals.OWNER, reader, SCOUT)] == [True, True, False, False]
+    assert json.loads(await mcp_server.events(answers=True))["answers"]               # the owner reads the answer
+    assert (await _mcp(reader, "events", answers=True))["answers"] == []
+
+
+async def test_the_app_mark_is_per_http_call_in_any_order_and_at_once(tmp_path):
+    await _fresh(tmp_path)
+    one, two, three = [(await _propose("writer", n, ["read:tasks"]))["cards"][0] for n in ("researcher", "reviewer", "editor")]
+    four = (await _propose("owner", "auditor", ["read:tasks"]))["cards"][0]
+    owner, ui = {"authorization": "Bearer owner-secret"}, {"x-ken-ui": "1"}
+    app = mcp_server.http_app("owner-secret")
+    async with _running(app), _pumping(), httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                                            base_url="http://127.0.0.1") as c:
+        async def decide(headers, card_id):
+            call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": "decide", "arguments": {"card_id": card_id, "approved": True}}}
+            r = await c.post("/mcp", json=call, headers={"accept": "application/json, text/event-stream", **headers})
+            assert r.status_code == 200 and "mcp-session-id" not in r.headers, r.text    # stateless: no session
+            return json.loads(r.json()["result"]["content"][0]["text"])["outcome"]
+        assert await decide({**owner, **ui}, one) == "applied"          # the app first, then a client: refused
+        assert await decide(owner, two) == "app_only"
+        assert await decide({**owner, **ui}, two) == "applied"          # and the other way round
+        assert await asyncio.gather(decide(owner, three), decide({**owner, **ui}, four)) == ["app_only", "applied"]
+    assert [c["card_id"] for c in await mcp_server.pending_cards()] == [three]

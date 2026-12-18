@@ -91,6 +91,8 @@ _PRINCIPAL: ContextVar[principals.Principal | None] = ContextVar("ken_principal"
 # such a call answers a card that adds an agent: an OAuth app is the owner too, and could else approve its own.
 _APP: ContextVar[bool] = ContextVar("ken_app", default=False)
 APP_ONLY = "answer this card in the Ken app"
+OWNER_CLAIM = ("an agent you proposed as the owner gets its token in the Ken app: Agents, the agent, Make its token "
+               "(shown once)")
 
 
 def _caller() -> str:
@@ -2045,9 +2047,12 @@ def build_server():
         "Take the token of an agent you proposed with propose_agent, after the user said yes to its card: `card_id` = "
         "that card's id. It works once, only for the caller that proposed it, and only within 7 days of the yes. The "
         "token is in this answer only (Ken keeps its sha256): put it in the new agent's own config, and never log it "
-        "or tell it to Ken. A lost token: the user makes a new one on the agent's page (Replace the token)."))
+        "or tell it to Ken. A lost token: the user makes a new one on the agent's page (Replace the token). The "
+        "owner's own clients never claim: the user makes the token of an agent they proposed in the Ken app."))
     async def claim_agent_tool(card_id: str) -> str:
         p = await _principal()
+        if p is not None and p.id == principals.OWNER_ID:   # an OAuth app is the owner too: its token would outlive it
+            return json.dumps({"outcome": "refused", "text": OWNER_CLAIM})
         got = await principals.claim(str(card_id or ""), p.id) if p else None
         if got is None:
             return json.dumps({"outcome": "refused", "text": "nothing to claim for this card id"})

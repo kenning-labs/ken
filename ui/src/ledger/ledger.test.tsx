@@ -99,6 +99,22 @@ describe("commitments", () => {
     expect(await screen.findByText("Marked done: Draft the post")).toBeTruthy();
   });
 
+  it("gives a commitment to an agent from its owner's name on the board; a closed one has no menu", async () => {
+    mock.assign.mockResolvedValue({ outcome: "assigned" });
+    open("/ledger");
+    const row = (await screen.findByText("Draft the post")).closest("li")!;
+    fireEvent.keyDown(within(row).getByRole("button", { name: "Owner: You. Assign to…" }), { key: "Enter" });
+    await waitFor(() => expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent))
+      .toEqual(["You", "writer", "builder", "coder", "grok"]));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "builder" }));
+    await waitFor(() => expect(mock.assign).toHaveBeenCalledWith("t1", "principal:builder"));
+    expect(await within(row).findByRole("button", { name: "Owner: builder. Assign to…" })).toBeTruthy();
+    const late = screen.getByText("Send the deck").closest("li")!;                  // an agent's: it is checked
+    fireEvent.keyDown(within(late).getByRole("button", { name: "Owner: writer. Assign to…" }), { key: "Enter" });
+    expect((await screen.findByRole("menuitemradio", { name: "writer" })).getAttribute("aria-checked")).toBe("true");
+    expect(within(screen.getByText("Ship the page").closest("li")!).queryByRole("button", { name: /Assign to/ })).toBeNull();
+  });
+
   it("never shows a closed commitment as overdue: it sits in the lane of the day it closed, and lanes count open ones", async () => {
     mock.tasks.mockResolvedValue({ tasks: [...TASKS,
       task("t4", "Fix the footer", { status: "done", lane: undefined, completed: isoLocal(NOW), deadline: day(-3) })] });

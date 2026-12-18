@@ -204,6 +204,49 @@ async def test_an_agent_owns_a_commitment_by_its_name_and_tasks_filter_by_owner(
     assert len(await mine("")) == 6
 
 
+async def test_mine_is_the_callers_own_queue_by_its_token_and_each_row_has_its_last_report(tmp_path, monkeypatch):
+    from ken.consent import gate
+    from ken.contracts import Evidence, Proposal
+    await _setup(tmp_path)
+    await principals.add("coder", ["read", "propose"])
+    await principals.add("writer", ["read", "propose"])
+    ctx = Context(conversation_id=bus.MAIN, now=now_ms())
+    ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
+    cap = Captures(ctx, provenance=Provenance.USER_INSTRUCTED)
+    for text, owner in (("fix the build", "coder"), ("bump the lockfile", "principal:coder"),
+                        ("draft the post", "writer"), ("pay the invoice", "")):
+        await cap.add_task(text, owner=owner)
+    ids = {t.text: t.id for t in await store.open_tasks()}
+    now = now_ms()
+    for what, at in (("the build is red on main", now - 60_000), ("fixed the flaky test, the build is green", now)):
+        await gate.apply(Proposal(intent="event", content=what, at=at, evidence=[Evidence(ref=ids["fix the build"], source="coder")]),
+                         conversation_id=bus.MAIN, author="ken")
+    coder, writer = (principals.Principal(n, frozenset({"read", "propose"})) for n in ("coder", "writer"))
+
+    async def queue(p: principals.Principal, **args) -> set:
+        return {r["text"] for r in (await _as(p, "tasks", mine=True, **args))["tasks"]}
+    assert await queue(coder) == {"fix the build", "bump the lockfile"}
+    assert await queue(writer) == {"draft the post"}
+    assert await queue(coder, owner="writer") == {"fix the build", "bump the lockfile"}   # mine wins: never another's
+    assert await queue(principals.OWNER) == {"pay the invoice"}                            # the owner's own: no owner
+    assert await queue(principals.Principal("grok", frozenset({"read"}))) == set()         # nothing given to it
+
+    calls = []
+    real = store.last_reports
+
+    async def counted(task_ids):
+        calls.append(task_ids)
+        return await real(task_ids)
+    monkeypatch.setattr(store, "last_reports", counted)
+    rows = {r["text"]: r["last_report"] for r in json.loads(await mcp_server.tasks())["tasks"]}
+    assert len(calls) == 1 and set(calls[0]) == set(ids.values())                          # one read for every row
+    assert rows["fix the build"]["what"] == "fixed the flaky test, the build is green"     # the newest
+    assert rows["fix the build"]["when"] == mcp_server._iso(now)
+    assert rows["pay the invoice"] is None
+    scoped = principals.Principal("hr", frozenset({"read:tasks"}))                         # cannot read events
+    assert all(r["last_report"] is None for r in (await _as(scoped, "tasks"))["tasks"])
+
+
 async def test_a_token_says_when_it_was_last_used(tmp_path, monkeypatch):
     await _setup(tmp_path)
     token, _ = await principals.add("coder", ["read:tasks"])

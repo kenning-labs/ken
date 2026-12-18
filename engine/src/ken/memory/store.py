@@ -466,6 +466,22 @@ async def events_citing(ref: str, *, limit: int = 50) -> list[Event]:
     return [_event(r) for r in rows if _cites(r["evidence"], ref)]
 
 
+async def last_reports(ids: list[str]) -> dict[str, Event]:
+    """The newest event that cites each of `ids` (a task's last report, as events_citing orders them), in
+    one read: {id: event}. An id with no report is not in it."""
+    if not ids:
+        return {}
+    async with _db.get_db() as c:
+        rows = await (await c.execute(
+            "SELECT e.*, json_extract(j.value, '$.ref') AS cited FROM events e, json_each(e.evidence) j "
+            "WHERE json_extract(j.value, '$.ref') IN (SELECT value FROM json_each(?)) "
+            "ORDER BY e.at DESC, e.rowid DESC", (json.dumps(ids),))).fetchall()
+    out: dict[str, Event] = {}
+    for r in rows:
+        out.setdefault(r["cited"], _event(r))
+    return out
+
+
 def _cites(raw: str | None, ref: str) -> bool:
     return any(e.ref == ref for e in evidence_load(raw))
 

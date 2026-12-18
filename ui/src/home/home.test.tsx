@@ -308,4 +308,37 @@ describe("Due", () => {
     // your tick lands on the timeline, as yours
     expect(await screen.findByRole("button", { name: /^You marked done Send the draft/ })).toBeTruthy();
   });
+
+  it("gives a commitment to a live agent from its owner's name, and the row shows the agent", async () => {
+    mock.tasks.mockResolvedValue({ tasks: [task("t1", "Send the draft")], open_questions: 0 });
+    vi.mocked(tokens).list.mockResolvedValue([agent("writer"), { ...agent("old"), revoked: true }]);
+    vi.mocked(callTool).mockImplementation(async (name: string) => (name === "assign_task" ? { outcome: "assigned" } : {}));
+    renderHome();
+    const row = (await screen.findByRole("checkbox", { name: "Done: Send the draft" })).closest("li")!;
+    fireEvent.keyDown(within(row).getByRole("button", { name: "Owner: You. Assign to…" }), { key: "Enter" });
+    await waitFor(() => expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent))
+      .toEqual(["You", "writer"]));                                               // a revoked agent is not offered
+    const items = screen.getAllByRole("menuitemradio");
+    expect(items[0]!.getAttribute("aria-checked")).toBe("true");
+    const reads = mock.tasks.mock.calls.length;
+    fireEvent.click(items[1]!);
+    await waitFor(() => expect(callTool).toHaveBeenCalledWith("assign_task",
+      { task_id: "t1", owner: "principal:writer", source: "web UI", provenance: "user" }));
+    expect(await within(row).findByRole("button", { name: "Owner: writer. Assign to…" })).toBeTruthy();
+    expect(await screen.findByText("Given to writer: Send the draft")).toBeTruthy();
+    expect(mock.tasks).toHaveBeenCalledTimes(reads);                              // the rows change in place: no new read
+  });
+
+  it("says why when Ken did not take the new owner, and the row keeps its owner", async () => {
+    mock.tasks.mockResolvedValue({ tasks: [task("t1", "Send the draft")], open_questions: 0 });
+    vi.mocked(tokens).list.mockResolvedValue([agent("writer")]);
+    vi.mocked(callTool).mockImplementation(async (name: string) =>
+      (name === "assign_task" ? { outcome: "not_found", text: "no open task matches t1" } : {}));
+    renderHome();
+    const row = (await screen.findByRole("checkbox", { name: "Done: Send the draft" })).closest("li")!;
+    fireEvent.keyDown(within(row).getByRole("button", { name: "Owner: You. Assign to…" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /writer/ }));
+    expect(await screen.findByText("Could not assign it: no open task matches t1")).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Owner: You. Assign to…" })).toBeTruthy();
+  });
 });

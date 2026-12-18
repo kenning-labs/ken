@@ -69,6 +69,16 @@
 .agx .showall { margin-top: 4px; padding: 0; font-size: var(--t12); }
 .agx .none { padding-top: 10px; color: var(--soft); font-size: var(--t13); }
 
+/* an agent's commitments: the form that gives one, then a row each (what · its last report · by when) */
+.agx .give { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; margin-top: 8px; }
+.agx .give label { display: grid; gap: 4px; color: var(--soft); font-size: var(--t12); line-height: calc(16px * var(--k)); }
+.agx .give .gt { flex: 1 1 260px; }
+.agx .give .field { color: var(--ink); font-size: var(--t13); }
+.agx .give .agst { flex-basis: 100%; }
+.wk.cm { margin-top: 8px; }
+.wk.cm li { grid-template-columns: minmax(0, 1fr) auto; }
+.wk .r.late { color: var(--red); }
+
 /* rights: the kinds with two ink switches, their meaning beside them */
 .rg2 { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 32px; margin-top: 8px; }
 .rgt { min-width: 300px; border-collapse: collapse; font-size: var(--t13); line-height: calc(18px * var(--k)); }

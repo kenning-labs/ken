@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Commitments for agents: you give an agent a commitment in the web UI, the agent pulls its own, and its
+  reports show where you gave it.
+  - `tasks(mine=true)`: only the caller's own commitments, by the principal of its token (`principal:<id>`;
+    the owner's token: your own). It wins over `owner`, so an agent cannot read another agent's queue through
+    it. The server's instructions tell an agent that you give commitments to: call `tasks(mine=true)` at the
+    start of each run, work them, and report each with `tell(text, source, task_id)`. Ken runs no agent and
+    has no scheduler: the agent calls.
+  - Each row of `tasks` has `last_report` ({what, when} of the newest report on it, or null), from one read
+    for all rows. A caller that cannot read events gets null.
+  - Agents: an agent's page has Commitments (its open ones, each with its deadline and its last report, or
+    "No report yet") and a form "Give <name> a commitment" (text, an optional deadline). It sends `add_task`
+    with `owner: "principal:<name>"`, as your own write. The list shows how many open commitments each agent
+    has.
+  - Home (Due this week) and the Ledger board: the owner's name on a commitment's row opens "Assign to…": you
+    or a live agent. A pick sends `assign_task` as your own write; the row shows the new owner at once.
+
 - Install, for an agent (a test on a clean Ubuntu 24.04, 2026-12-11): the README prompt says that a web UI
   built after the install needs the install again (the wheel copies `ken/web`), that a new MCP server loads
   only in a new session (the agent calls `tasks` when it can, else it tells you to restart it), and that

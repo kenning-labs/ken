@@ -188,7 +188,9 @@ A commitment has two times: `deadline` (by when; only a deadline can be overdue)
 owner works on it; `schedule_task`). A slot the owner set by hand is held from agents. A commitment has
 an `owner` (empty = the owner of the world): a person (`people.<slug>`, or a name as given) or an agent
 (`principal:<id>`; `assign_task(owner="coder")` stores it when no person has that name). `tasks(owner=…)`
-filters by it, and each row says `owner_type` (person or agent). A commitment may wait on other
+filters by it, and each row says `owner_type` (person or agent) and its `last_report`. `tasks(mine=true)` is the
+caller's own queue, by the principal of its token: an agent that the owner gives commitments to reads it at the
+start of each run and reports each with `tell(text, source, task_id)`. Ken runs no agent: the agent calls. A commitment may wait on other
 commitments (`link_tasks`; cycles are refused). Every direct write takes an optional `at`; a write older than the record's last change
 returns `stale` and changes nothing.
 

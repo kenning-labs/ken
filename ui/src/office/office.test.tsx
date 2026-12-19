@@ -69,7 +69,7 @@ describe("Office", () => {
 
   it("gives the agent a commitment from its panel", async () => {
     show("/office?p=writer");
-    fireEvent.change(await screen.findByRole("textbox", { name: "Give writer a commitment" }), { target: { value: "Post the launch thread" } });
+    fireEvent.change(await screen.findByRole("combobox", { name: "Give writer a commitment" }), { target: { value: "Post the launch thread" } });
     fireEvent.click(screen.getByRole("button", { name: "Assign" }));
     await waitFor(() => expect(mapi.addTask).toHaveBeenCalledWith("Post the launch thread", "", "principal:writer"));
     expect(await screen.findByText("Given to writer. It sees it at its next call.")).toBeTruthy();

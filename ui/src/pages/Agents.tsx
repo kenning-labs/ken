@@ -6,7 +6,7 @@
 // for what waits. The list and an agent's page count from the same rows, so they agree. The commitments you give an
 // agent: tasks(owner="principal:<id>"); the agent reads them with tasks(mine=true) at its next call.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { type Card, type Change, type Principal, api, tokens } from "../api";
 import { type Flip, RightsTable, WEB_READ, canPropose, canRead, rightsTrust, trustWord, where } from "../agents/rights";
@@ -14,7 +14,7 @@ import "../agents/agents.css";
 import type { Answers } from "../home/answers";
 import { NeedsYou } from "../home/NeedsYou";
 import { Face, Icon, Peek, State } from "../parts";
-import { KINDS, dueLabel, kindOfNoun } from "../ledger/data";
+import { KINDS, dueLabel, kindOfNoun, ledger } from "../ledger/data";
 import { EntryLink } from "../ledger/shared";
 import { ago, dayLabel, dayKey, hm, isoLocal, parseLocal, shortDate, weekStart } from "../time";
 import { Setup, TokenRow, platOf } from "./PlugIn";
@@ -364,22 +364,27 @@ function Commitments({ name, live, now, onGave }: { name: string; live: boolean;
   );
 }
 
-/** Give the agent a commitment: your own write (provenance user), so the judge alone checks it. The answer is the
- *  engine's own outcome: a card waits on Home, a queued write lands when the engine runs, any other says why. */
+/** Give the agent a commitment: your own write (provenance user), so the judge alone checks it. The field suggests
+ *  your own open commitments: one picked by its exact text is passed on (assign_task), with its own deadline; any
+ *  other text is a new one. The answer is the engine's own outcome: a card waits on Home, a queued write lands when
+ *  the engine runs, any other says why. */
 function Give({ name, owner, onGave }: { name: string; owner: string; onGave?: () => void }) {
   const qc = useQueryClient();
+  const yours = (useQuery({ queryKey: ["tasks"], queryFn: () => api.tasks() }).data?.tasks ?? []).filter((t) => !t.owner);
+  const list = useId();
   const [text, setText] = useState("");
   const [deadline, setDeadline] = useState("");
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said>(null);
   const [today] = useState(() => dayKey(Date.now()));
+  const pick = yours.find((t) => t.text === text.trim());
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!text.trim()) return setSaid({ text: "Write what it should do." });
     setBusy(true);
     setSaid(null);
-    api.addTask(text.trim(), deadline, owner).then((r) => {
-      if (r.outcome === "task") {
+    (pick ? ledger.assign(pick.id, owner) : api.addTask(text.trim(), deadline, owner)).then((r) => {
+      if (r.outcome === "task" || r.outcome === "assigned") {
         setText("");
         setDeadline("");
         setSaid({ text: `Given to ${name}. It sees it at its next call.` });
@@ -396,11 +401,13 @@ function Give({ name, owner, onGave }: { name: string; owner: string; onGave?: (
   return (
     <form className="give" aria-label={`Give ${name} a commitment`} noValidate onSubmit={submit}>
       <label className="gt">Give {name} a commitment
-        <input className="field" type="text" value={text} maxLength={500} placeholder="What it should do"
-          onChange={(e) => setText(e.target.value)} />
+        <input className="field" type="text" value={text} maxLength={500} placeholder="A new one, or one of yours"
+          list={list} onChange={(e) => setText(e.target.value)} />
+        <datalist id={list}>{yours.map((t) => <option key={t.id} value={t.text} />)}</datalist>
       </label>
       <label>Deadline, if any
-        <input className="field" type="date" value={deadline} min={today} onChange={(e) => setDeadline(e.target.value)} />
+        <input className="field" type="date" value={pick ? "" : deadline} min={today} disabled={!!pick}
+          title={pick ? "It keeps its own deadline" : undefined} onChange={(e) => setDeadline(e.target.value)} />
       </label>
       <button type="submit" className="btn pri" disabled={busy}>Assign</button>
       <Status said={said} />

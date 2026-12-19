@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Commitment, type Principal, api, tokens } from "../api";
+import { ledger } from "../ledger/data";
 import { AgentPage, Agents } from "../pages/Agents";
 import { PlugIn } from "../pages/PlugIn";
 import { Toasts } from "../parts";
@@ -371,7 +372,8 @@ describe("An agent's commitments", () => {
     mapi.addTask.mockResolvedValue({ outcome: "task", text: "added to your tasks", cards: [] });
     show("/agents/writer");
     const form = await screen.findByRole("form", { name: "Give writer a commitment" });
-    await waitFor(() => expect(mapi.tasks).toHaveBeenCalledTimes(1));
+    const reads = () => mapi.tasks.mock.calls.filter((c) => c[1] === "principal:writer").length;   // its own list
+    await waitFor(() => expect(reads()).toBe(1));
     fireEvent.click(within(form).getByRole("button", { name: "Assign" }));
     expect(await within(form).findByText("Write what it should do.")).toBeTruthy();
     expect(mapi.addTask).not.toHaveBeenCalled();
@@ -382,7 +384,26 @@ describe("An agent's commitments", () => {
     await waitFor(() => expect(mapi.addTask).toHaveBeenCalledWith("Draft the launch post", due, "principal:writer"));
     expect(await within(form).findByText("Given to writer. It sees it at its next call.")).toBeTruthy();
     expect((within(form).getByLabelText("Give writer a commitment") as HTMLInputElement).value).toBe("");
-    await waitFor(() => expect(mapi.tasks).toHaveBeenCalledTimes(2));             // the list, read again
+    await waitFor(() => expect(reads()).toBe(2));                                   // the list, read again
+  });
+
+  it("passes on one of your own open commitments, picked by its text, with its own deadline", async () => {
+    mtok.list.mockResolvedValue([agent("writer")]);
+    mapi.tasks.mockImplementation(async (...a: (string | undefined)[]) => ({ open_questions: 0, tasks: a[1] ? [] : [
+      task("m1", "Book the venue", { owner: null, owner_type: null }), task("w1", "Reply to the thread"),
+    ] }));
+    const assign = vi.spyOn(ledger, "assign").mockResolvedValue({ outcome: "assigned", text: "", cards: [] });
+    show("/agents/writer");
+    const form = await screen.findByRole("form", { name: "Give writer a commitment" });
+    const field = within(form).getByLabelText("Give writer a commitment") as HTMLInputElement;
+    await waitFor(() => expect([...field.list!.options].map((o) => o.value)).toEqual(["Book the venue"]));   // yours only
+    fireEvent.change(field, { target: { value: "Book the venue" } });
+    expect((within(form).getByLabelText("Deadline, if any") as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(within(form).getByRole("button", { name: "Assign" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("m1", "principal:writer"));
+    expect(mapi.addTask).not.toHaveBeenCalled();
+    expect(await within(form).findByText("Given to writer. It sees it at its next call.")).toBeTruthy();
+    assign.mockRestore();
   });
 
   it("shows the engine's own reason when it did not take it, and keeps the text", async () => {

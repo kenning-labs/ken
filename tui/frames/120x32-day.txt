@@ -3,30 +3,30 @@
    ▀▀▄▄▄▄▀▀
 
   Waits for you  3                                              │ ▎ dreamer · Update person                      02:10
-  › ▎ dreamer · Update person                             02:10 │ ▎ Update what Ken knows about Artem?
-    ▎ Update what Ken knows about Artem? Advisor at Kenning La… │
-    ▎ grok-bot · Save idea                                12:41 │ Now                       → Proposed
-    ▎ Save this idea? Agents that forget their own promises     │ Co-founder of Kenning       Advisor at Kenning Labs
-    ▎ hq · Reschedule?                                    14:02 │ Labs
-    ▎ Move this task? Build head of content → Mon 10am          │
-                                                                │ the overnight run, while it merged duplicate people
-  Today  Fri 1 Jan                                              │ from dreamer
-    ! Tue 29      Send Artem the bench notes  3 days late       │
-      due today   Renew the fly.io card  finances               │ If yes: The new value replaces what Ken knows about
-    ✓ 11:30       Review the Grok Bot radar                     │ Artem. If no: Artem stays as it is; dreamer is told.
-      16:00       Build head of content                         │
-      18:30       Plan the week                                 │
-                                                                │
+  › ▎ Update what Ken knows about Artem? Adviso…  dreamer 02:10 │ ▎ Update what Ken knows about Artem?
+    ▎ Save this idea? Agents that forget their…  grok-bot 12:41 │
+    ▎ Move this task? Build head of content → Mon 10…  hq 14:02 │ Now                       → Proposed
+                                                                │ Co-founder of Kenning       Advisor at Kenning Labs
+  Today  Fri 1 Jan                                              │ Labs
+      ! 3d late Send Artem the bench notes                      │
+    ▎ due       Renew the fly.io card                           │ the overnight run, while it merged duplicate people
+    ✓ 11:30     Review the Grok Bot radar                       │ from dreamer
+      16:00     Build head of content                           │
+      18:30     Plan the week                                   │ If yes: The new value replaces what Ken knows about
+                                                                │ Artem. If no: Artem stays as it is; dreamer is told.
   Next 7 days                                                   │
       Sat 2 11:00 Dentist check-up                              │
-      due Mon 4   Tax return draft  finances                    │
+    ▎ due Mon 4   Tax return draft                              │
       Wed 6 09:30 Record the Ken TUI demo                       │
                                                                 │
-  Lately                                                        │
-    14:02  hq        asked: Move this task? Build head of cont… │
+  Lately  written with no card                                  │
     13:10  hq        added "Record the Ken TUI demo"            │
-    12:41  grok-bot  asked: Save this idea? Agents that forget… │
+    09:12  finances  moved "Tax return draft"                   │
                                                                 │
                                                                 │
-                                                                │ y Yes, update   n No, keep it   d discuss
-  tab chat   j k move   ? keys   q quit
+                                                                │
+                                                                │
+                                                                │
+                                                                │
+                                                                │
+  y Yes, update   n No, keep it   d discuss   ·   tab chat   ? keys

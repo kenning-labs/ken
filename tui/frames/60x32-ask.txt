@@ -2,21 +2,23 @@
   █   ██   █   Fri 1 Jan · synced 14:20
    ▀▀▄▄▄▄▀▀
 
-    ↑ more above
-    ▎ Save this idea? Agents that forget their own promis…
-    ▎ hq · Reschedule?                               14:02
-    ▎ Move this task? Build head of content → Mon 10am
+  Waits for you  3
+    ▎ Update what Ken knows about Artem? A…  dreamer 02:10
+    ▎ Save this idea? Agents that forget…   grok-bot 12:41
+    ▎ Move this task? Build head of content → M…  hq 14:02
   Today  Fri 1 Jan
-  › ! Tue 29      Send Artem the bench notes  3 days late
-      due today   Renew the fly.io card  finances
-    ✓ 11:30       Review the Grok Bot radar
-      16:00       Build head of content
-      18:30       Plan the week
+  ›   ! 3d late Send Artem the bench notes
+    ▎ due       Renew the fly.io card
+    ✓ 11:30     Review the Grok Bot radar
+      16:00     Build head of content
+      18:30     Plan the week
   Next 7 days
       Sat 2 11:00 Dentist check-up
-      due Mon 4   Tax return draft  finances
+    ▎ due Mon 4   Tax return draft
       Wed 6 09:30 Record the Ken TUI demo
-    ↓ more below
+  Lately  written with no card
+    13:10  hq        added "Record the Ken TUI demo"
+    09:12  finances  moved "Tax return draft"
   ────────────────────────────────────────────────────────
     Done: "Send Artem the bench notes"
 
@@ -27,6 +29,4 @@
     the next step or change a date or a person.
 
 
-
-    enter done   esc cancel
-  tab chat   j k move   ? keys   q quit
+  enter done   esc cancel

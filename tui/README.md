@@ -39,7 +39,10 @@ Or, with no build: `bun tui/ken.tsx`.
 | `q`, `ctrl+c` | quit | quit (`ctrl+c`) |
 
 The details of the selected row are always in one place: the right column when the window has 88 columns or more,
-else a block at the bottom. The keys for that row end it.
+else a block at the bottom. One footer line shows the keys of that row, then `tab` and `?`. A card is one row: the
+question, then who asks and when. Lately shows only what your agents and Ken wrote today with no card, and it is
+hidden when there is none. Each agent keeps one of five colours: the first time the app sees an agent, it takes the
+next colour and keeps it in `tui.json` in the Ken home.
 
 `x` marks a commitment done at once, unless the answer can change something: another person or an agent owns it,
 an agent added it, or it has a deadline. Then one line asks "What came of it?" and says why. `enter` with no text

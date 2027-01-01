@@ -45,7 +45,8 @@
     "changes": [
       { "entry": "Record the Ken TUI demo", "kind": "tasks", "task_id": "t8", "at": "2027-01-01T13:10", "change": "created", "who": "hq", "by": "agent" },
       { "entry": "Review the Grok Bot radar", "kind": "tasks", "task_id": "t3", "at": "2027-01-01T11:58", "change": "done", "who": "owner", "by": "owner" },
-      { "entry": "Tax return draft", "kind": "tasks", "task_id": "t7", "at": "2027-01-01T09:12", "change": "rescheduled", "who": "finances", "by": "agent" }
+      { "entry": "Tax return draft", "kind": "tasks", "task_id": "t7", "at": "2027-01-01T09:12", "change": "rescheduled", "who": "finances", "by": "agent" },
+      { "entry": "Dentist check-up", "kind": "tasks", "task_id": "t6", "at": "2027-01-01T14:05", "change": "rescheduled", "who": "hq", "by": "agent", "card_id": "c0" }
     ]
   },
   "find": {

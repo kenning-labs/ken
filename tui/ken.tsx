@@ -5,11 +5,12 @@
 import { createCliRenderer, RGBA, StyledText, type TextChunk, TextAttributes } from "@opentui/core"
 import { createRoot, useKeyboard, usePaste, useRenderer, useTerminalDimensions } from "@opentui/react"
 import { memo, useEffect, useState } from "react"
-import { type Act, type Card, type Ken, type Task, type Ui, ago, callCli, card as cardOf, date, hhmm, load, long, session, short, source, SOURCE, task as taskOf } from "./data.ts"
+import { type Act, type Card, type Ken, type Task, type Ui, ago, callCli, card as cardOf, date, hhmm, load, long, session, short, source, SOURCE, task as taskOf, tone } from "./data.ts"
 
 // ---- colours: the terminal's own ink and background; the accent, the red and the agents' five tones from the preview ----
-const DARK = { acc: "#7d9beb", red: "#ff6b5e", band: "#1e1e22", glow: "#283049", ink: "#ececef", t: ["#8fbf89", "#79bfc1", "#e9c47c", "#c197c3", "#a6adb8"] }
-const LIGHT = { acc: "#2751b8", red: "#c4281c", band: "#ebebef", glow: "#dde3f3", ink: "#1d1d1f", t: ["#5b8a5b", "#3c8588", "#b07f1f", "#86598a", "#6b7280"] }
+// dim: the terminal's own dim on dark; a grey on light, where the terminal's dim falls under 4.5:1
+const DARK = { acc: "#7d9beb", red: "#ff6b5e", band: "#1e1e22", glow: "#1e2436", ink: "#ececef", dim: "", t: ["#8fbf89", "#79bfc1", "#e9c47c", "#c197c3", "#a6adb8"] }
+const LIGHT = { acc: "#2751b8", red: "#c4281c", band: "#ebebef", glow: "#dde3f3", ink: "#1d1d1f", dim: "#5f5f67", t: ["#3d6e3e", "#2f6f72", "#87600f", "#86598a", "#596070"] }
 let T = DARK
 
 // ---- Ken's eye, drawn with half blocks ----
@@ -24,9 +25,8 @@ const EYE: Record<string, string[]> = {
 }
 const fx = { wake: 0, glad: 0, look: 0, glance: 0 }          // until when each look of the eye lasts
 const fresh = (x: { born?: number }) => !!x.born && Date.now() - x.born < 2000
-const hash = (s: string) => { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h) }
-const tc = (who: string) => (who === "Ken" ? "ab" : `c${hash(who) % 5}`)          // each agent's own colour
-const face = (who: string): P[][] => [[["▎", tc(who)]], [["▎", tc(who)]]]          // a thin bar in it, beside both lines of a card
+const tc = (who: string) => (who === "Ken" ? "ab" : who === "you" ? "" : `c${tone(who)}`)          // each agent's own tone (data.ts tone); you in ink
+const face = (who: string): P[][] => [[["▎", tc(who)]], [["▎", tc(who)]]]          // a thin bar in it, beside the two head lines of a card
 
 // ---- a line is a list of parts: [text, class] or { px: [top, bottom] } ----
 type P = [string, string?] | { px: [string, string] }
@@ -63,12 +63,12 @@ function box(lines: L[], bw: number): L[] {
 function cardLines(c: Card, iw: number, mode: string) {          // mode: "pane" (the details pane), "discuss" (your words go to Ken), "ask" (Ken asks in the chat)
   const f = face(c.from), q = wrap(c.q, iw - 2)
   const lines: L[] = [spread([...f[0], [" "], [c.from, tc(c.from)], [` · ${c.tag}`, "d"]], [[c.at, "d"]], iw), [...f[1], [" "], [q[0], "b"]], ...q.slice(1).map((l): L => [["  "], [l, "b"]]), []]
-  if (c.now && c.prop && iw < 50) lines.push([["Now", "d"]], ...wrap(c.now, iw).map((l): L => [[l]]), [["Proposed", "d"]], ...wrap(c.prop, iw).map((l): L => [[l, "a"]]))
+  if (c.now && c.prop && iw < 50) lines.push([["Now", "d"]], ...wrap(c.now, iw).map((l): L => [[l]]), [["Proposed", "d"]], ...wrap(c.prop, iw).map((l): L => [[l, "b"]]))
   else if (c.now && c.prop) {
     const cw = Math.floor((iw - 4) / 2), a = wrap(c.now, cw), b = wrap(c.prop, cw)
     lines.push([["Now".padEnd(cw), "d"], ["  → ", "d"], ["Proposed", "d"]])
-    for (let i = 0; i < Math.max(a.length, b.length); i++) lines.push([[(a[i] || "").padEnd(cw)], ["    "], [b[i] || "", "a"]])
-  } else if (c.prop) { lines.push([["Proposed", "d"]]); wrap(c.prop, iw).forEach((l) => lines.push([[l, "a"]])) }
+    for (let i = 0; i < Math.max(a.length, b.length); i++) lines.push([[(a[i] || "").padEnd(cw)], ["    "], [b[i] || "", "b"]])
+  } else if (c.prop) { lines.push([["Proposed", "d"]]); wrap(c.prop, iw).forEach((l) => lines.push([[l, "b"]])) }
   ;(c.fields || []).forEach(([k, v]) => wrap(v, iw - 10).forEach((l, i) => lines.push([[(i ? "" : k).padEnd(10), "d"], [l]])))
   if (c.why || c.src) lines.push([], ...(c.why ? wrap(c.why, iw) : []).map((l): L => [[l, "d"]]), ...(c.src ? wrap(`from ${c.src}`, iw) : []).map((l): L => [[l, "d"]]))
   lines.push([])
@@ -80,18 +80,16 @@ function cardLines(c: Card, iw: number, mode: string) {          // mode: "pane"
 const cardBox = (c: Card, w: number, mode: string) => box(cardLines(c, Math.min(w, 76) - 4, mode), Math.min(w, 76))
 const late = (t: Task) => !t.done && t.late !== undefined
 const lateText = (t: Task) => (t.late ? `${t.late} day${t.late > 1 ? "s" : ""} late` : "late")
-const taskLines = (t: Task, w: number) => [[[t.done ? "✓ " : "", "a"], [t.title, t.done ? "d" : "b"]], [], ...[[t.due ? "Deadline" : "Slot", t.day === 99 ? "no date"
+const taskLines = (t: Task, w: number) => [[[t.done ? "✓ " : "", "d"], [t.title, t.done ? "d" : "b"]], [], ...[[t.due ? "Deadline" : "Slot", t.day === 99 ? "no date"
   : t.due ? `${long(t.day)}${late(t) ? `, ${lateText(t)}` : ""}` : `${long(t.day)} ${t.time}, ${t.min} min`], ["Project", t.project], ["Owner", t.owner || "you"],
   ...(t.from ? [["From", t.from]] : []), ...(t.last ? [["Last", t.last]] : [])].flatMap(([k, v]) => wrap(v, w - 10).map((l, i): L => [[(i ? "" : k).padEnd(10), "d"], [l, k === "Deadline" && late(t) ? "r" : ""]]))] as L[]
 // done asks "what came of it?" only when the answer can change something: another person or an agent owns it, an
 // agent added it, or it has a deadline. tasks() has no field for a person it only names, so that one does not ask
 const whyAsk = (t: Task) => (t.owner ? `${t.owner} owns it` : t.added ? `${t.added} added it` : t.deadline ? "it had a deadline" : "")
-function taskLine(t: Task, today: boolean, on: boolean, w: number): L {
-  const when = late(t) ? short(t.day) : t.day === 99 ? "no date" : t.due ? (today && t.day === 0 ? "due today" : `due ${short(t.day)}`) : today && t.day === 0 ? t.time! : `${short(t.day)} ${t.time}`
-  const tail = [late(t) ? lateText(t) : "", t.owner || ""].filter(Boolean).join(" · ")
-  const mark = t.done ? "✓" : late(t) ? "!" : " "
-  return [[on ? "› " : "  ", "a"], [`${mark} `, late(t) ? "b" : ""], [when.padEnd(12), "d"],
-    [cut(t.title, w - 17 - (tail ? tail.length + 2 : 0)), on ? "b" : t.done ? "d" : ""], ...(tail ? [[`  ${tail}`, t.owner && !late(t) ? tc(t.owner) : "d"] as P] : [])]
+function taskLine(t: Task, today: boolean, on: boolean, w: number): L {          // today: the Today list, where a time alone is enough
+  const when = late(t) ? `! ${t.late ? `${t.late}d ` : ""}late` : t.day === 99 ? "no date" : t.due ? (today ? "due" : `due ${short(t.day)}`) : today ? t.time! : `${short(t.day)} ${t.time}`
+  const cw = today ? 10 : 12, mark: L = t.done ? [["✓ ", "d"]] : t.agent ? [["▎", tc(t.owner!)], [" "]] : [["  "]]
+  return [[on ? "› " : "  ", "a"], ...mark, [when.padEnd(cw), late(t) ? "r" : "d"], [cut(t.title, w - 4 - cw), on ? "b" : t.done ? "d" : ""]]
 }
 const order = (a: Task, b: Task) => a.day - b.day || (a.time || "").localeCompare(b.time || "")
 const todayOf = (ts: Task[]) => ts.filter((t) => late(t) || t.day === 0).sort((a, b) => +late(b) - +late(a) || +!!b.due - +!!a.due || order(a, b))
@@ -120,7 +118,7 @@ function rows() {
     ...(cs.length ? sec([["Waits for you", "b"], [`  ${cards().length}`, "d"]], cs) : [{ head: [["Nothing waits for you.", "b"]] }, { blank: 1 }]),
     ...sec([["Today", "b"], [`  ${date(0)}`, "d"]], todayOf(tasks()).map((task) => ({ task, today: 1 })), "Nothing planned."),
     ...sec([["Next 7 days", "b"]], weekOf(tasks()).map((task) => ({ task })), "Nothing in the next 7 days."),
-    ...sec([["Lately", "b"]], S.lately.slice(0, 3).map((act) => ({ act })), "Your agents did nothing yet today."),
+    ...(S.lately.length ? sec([["Lately", "b"], ["  written with no card", "d"]], S.lately.slice(0, 2).map((act) => ({ act }))) : []),
   ].slice(0, -1) as any[]
 }
 function current() {
@@ -166,38 +164,35 @@ function paneOf(card: Card | null, task: Task | null, w: number): { body: L[]; k
 function consoleScreen(W: number, H: number) {
   const hd = header(W), inner = W - 4
   const { rs, cur, card, task } = current()
-  const foot = [...(S.msg ? [msgLine()] : []), fitKeys([["tab", "chat"], ["j k", "move"], ["?", "keys"], ["q", "quit"]], inner)]
+  // the details of the selected row, always in one place: wide, the right column from the top; narrow, a block at the
+  // bottom. Only the content follows the cursor. One footer line: the keys of the row, then the two global ones
+  const wide = W >= 88, paneW = wide ? Math.min(56, Math.max(38, Math.floor(inner * 0.45))) : inner - 2, listW = wide ? inner - paneW - 3 : inner
+  const p = paneOf(card, task, paneW), rk = p.keys.flatMap(([k, v], i): L => [[i ? "   " : ""], [k, "b"], [` ${v}`]])
+  const gk: L = S.close ? [] : [[rk.length ? "   ·   " : "", "d"], ["tab", "d"], [" chat   ", "d"], ["?", "d"], [" keys", "d"]]          // an open line takes tab and ? as text
+  const foot = [...(S.msg ? [msgLine()] : []), len([...rk, ...gk]) <= inner ? [...rk, ...gk] : rk.length ? rk : gk]
   const room = Math.max(4, H - 1 - hd.length - foot.length)
   if (!cards().length && !S.tasks.length)
     return stack(H, [...hd, [], [["Ken is empty.", "b"]], [], [["Press tab and tell Ken what you are working on.", "d"]], [["Cards from your agents wait here.", "d"]]], foot)
-  // the details of the selected row, always in one place: wide, the right column from the top; narrow, a block at the
-  // bottom. Only the content follows the cursor, and the keys for the row end it
-  const wide = W >= 88, paneW = wide ? Math.min(56, Math.max(38, Math.floor(inner * 0.45))) : inner - 2, listW = wide ? inner - paneW - 3 : inner
-  const p = paneOf(card, task, paneW), pk: L[] = p.keys.length ? [[], fitKeys(p.keys, paneW)] : []
-  const paneH = wide ? room : Math.min(14, Math.max(8, Math.floor(room * 0.45))), bodyH = paneH - (wide ? 0 : 1) - pk.length
+  const paneH = wide ? room : Math.min(10, Math.max(7, Math.floor(room * 0.4))), bodyH = paneH - (wide ? 0 : 1)
   const pb = p.body.slice(0, bodyH)
   if (p.body.length > bodyH) pb[bodyH - 1] = [["…", "d"]]
-  const ind = (l: L): L => (wide ? l : [["  "], ...l])
-  const pane: L[] = [...(wide ? [] : [[["─".repeat(inner), "d"]] as L]), ...pb.map(ind), ...Array(Math.max(0, bodyH - pb.length)).fill([]), ...pk.map(ind)]
+  const pane: L[] = [...(wide ? [] : [[["─".repeat(inner), "d"]] as L]), ...pb.map((l): L => (wide ? l : [["  "], ...l])), ...Array(Math.max(0, bodyH - pb.length)).fill([])]
   const listH = wide ? room : room - pane.length
   const lines: L[] = []
   let curLine = 0
-  const tight = rs.reduce((n, r) => n + (r.card || r.leaving ? 2 : 1), 0) > listH          // short of room: drop the gaps between sections
+  const tight = rs.length > listH          // short of room: drop the gaps between sections
   rs.forEach((r, i) => {
     const on = i === cur
     if (on) curLine = lines.length
     if (r.head) lines.push(r.head)
     else if (r.blank) { if (!tight) lines.push([]) }
     else if (r.none) lines.push([["    "], [r.none, "d"]])
-    else if (r.act) lines.push([["  "], [r.act.at, "d"], ["  "], [r.act.who.padEnd(10), tc(r.act.who)], [cut(r.act.text, listW - 19), fresh(r.act) ? "a" : ""]])
-    else if (r.leaving) {
-      const c = r.leaving.card, f = face(c.from)
-      lines.push([["  "], ...f[0], [" "], [c.from, tc(c.from)], [` · ${c.tag}`, "d"]], [["  "], ...f[1], [" "], [cut(`✓ ${r.leaving.text}`, listW - 4), "a"]])
-    } else if (r.card) {
-      const f = face(r.card.from), k = on ? "band" : fresh(r.card) ? "glow" : ""
-      const l1 = spread([[on ? "› " : "  ", "a"], ...f[0], [" "], [r.card.from, tc(r.card.from)], [` · ${r.card.tag}`, "d"]], [[r.card.at, "d"]], listW)
-      const l2: L = [["  "], ...f[1], [" "], [cut(r.card.row, listW - 4), on ? "b" : ""]]
-      lines.push(k ? band(l1, listW, k) : l1, k ? band(l2, listW, k) : l2)
+    else if (r.act) { const l: L = [["  "], [r.act.at, "d"], ["  "], [r.act.who.padEnd(10), tc(r.act.who)], [cut(r.act.text, listW - 19)]]; lines.push(fresh(r.act) ? band(l, listW, "glow") : l) }
+    else if (r.leaving) lines.push([["  "], ["▎", tc(r.leaving.card.from)], [" "], [cut(`✓ ${r.leaving.text}`, listW - 4), "a"]])
+    else if (r.card) {          // one row: the question on the left, who asks and when on the right; the rest is in the pane
+      const c = r.card, k = on ? "band" : fresh(c) ? "glow" : "", meta = `${c.from} ${c.at}`
+      const l = spread([[on ? "› " : "  ", "a"], ["▎", tc(c.from)], [" "], [cut(c.row, listW - 6 - meta.length), on ? "b" : ""]], [[meta, "d"]], listW)
+      lines.push(k ? band(l, listW, k) : l)
     } else lines.push(on ? band(taskLine(r.task, r.today, on, listW), listW) : taskLine(r.task, r.today, on, listW))
   })
   const top = Math.max(0, Math.min(curLine - Math.floor(listH / 3), lines.length - listH))
@@ -213,7 +208,7 @@ function draw(b: Block, w: number): L[] {
   const body = (s: string, c: string) => wrap(s, w - 3).map((l): L => [["   "], [l, c]])
   const tree = (s: string, c: string) => wrap(s, w - 5).map((l, i): L => [[i ? "     " : "   └ ", "d"], [l, c]])
   const head = (t: string, dim?: boolean): L => [["•", dim ? "d" : "a"], [` ${t}`, dim ? "d" : "b"]]
-  const list = (ts: Task[]) => ts.map((t): L => [[" "], ...taskLine(t, true, false, w - 1)])
+  const list = (ts: Task[]) => ts.map((t): L => [[" "], ...taskLine(t, false, false, w - 1)])
   if (b.kind === "you") return wrap(b.text!, w - 4).map((l, i) => band([[i ? "   " : " › ", "d"], [l]], w))
   if (b.kind === "ken") return [head(b.title!), ...list(b.rows!), ...(b.note ? tree(b.note, "d") : [])]
   if (b.kind === "answer") return [head(b.title!), ...(b.src || []).flatMap((s) => tree(s, "d"))]
@@ -565,7 +560,7 @@ function chunk(p: P): TextChunk {
   let fg: string | undefined, bg: string | undefined, attributes = 0
   for (const k of (p[1] || "").split(" ")) {
     if (k === "b" || k === "ab" || /^c\d$/.test(k)) attributes |= TextAttributes.BOLD
-    if (k === "d") attributes |= TextAttributes.DIM
+    if (k === "d") { if (T.dim) fg ??= T.dim; else attributes |= TextAttributes.DIM }
     if (k === "a" || k === "ab") fg = T.acc
     if (k === "r") fg = T.red
     if (k === "band" || k === "glow") bg = T[k]

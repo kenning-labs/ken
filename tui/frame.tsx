@@ -5,10 +5,14 @@
 // @none (no Ken found)
 import { createTestRenderer } from "@opentui/core/testing"
 import { createRoot } from "@opentui/react"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { Ken, Ui } from "./data.ts"
 
 process.env.KEN_NOW ??= "2027-01-01T14:20"
 process.env.KEN_STILL = "1"
+process.env.KEN_HOME = mkdtempSync(join(tmpdir(), "ken-frame-"))          // the tone file goes here, never into ~/.ken
 const { App, refresh } = await import("./ken.tsx")
 const sample = await Bun.file(`${import.meta.dir}/sample.json`).json()
 const [w, h, ...keys] = process.argv.slice(2)
@@ -45,4 +49,5 @@ for (const k of keys) {
 await Bun.sleep(60)
 await t.renderOnce()
 console.log(t.captureCharFrame().replace(/ +$/gm, ""))
+rmSync(process.env.KEN_HOME, { recursive: true, force: true })
 process.exit(0)

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- The Claude Code hooks send their reports to Ken Cloud. When the runner finds `ken-tui` (next to the `ken` package,
+  or on PATH), each sync runs `ken-tui call tell` and `ken-tui call clarify` with the app's Ken Cloud sign-in. With
+  no `ken-tui`, a sync goes to the engine on this machine, as before. Each line of `hooks.log` says which way the
+  sync went (`via ken-tui` or `via the local engine`), and the waiter now writes a line for each sync, not only for
+  a failed one. With `ken-tui`, a report that holds a secret is refused before it leaves this machine.
+  - `ken-tui call <tool> '<json args>'`: one MCP call with the stored sign-in (or `KEN_URL` + `KEN_TOKEN`), and the
+    JSON result on stdout. It never signs in and never prints a token. When nobody signed in, it writes "Run
+    ken-tui and sign in first" and exits 1.
+  - Two processes can refresh the Ken Cloud sign-in at the same time: the open app and a hook's `ken-tui call`.
+    Now one refresh runs at a time, under a lock in the Ken home. Before a refresh, the process reads the Keychain
+    item again and uses newer tokens that another process stored. A refresh that fails no longer deletes the stored
+    sign-in.
 - The terminal app: `tui/`, one binary (`ken-tui`, Bun and OpenTUI). It shows the console (the cards that wait for
   you, today, the next 7 days, and the last 3 things your agents did) and a chat with Ken. Press `y` or `n` to answer
   a card, `x` to mark a commitment done, and `z` in the next 5 seconds to undo it. The app sends each answer 5

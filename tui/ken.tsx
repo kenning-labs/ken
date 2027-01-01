@@ -1,10 +1,11 @@
 // The Ken terminal app: a console (the cards that wait, today, the next 7 days, what your agents did) and a chat with
 // Ken, on one state. The screens, the copy, the keys and the motion follow the approved preview ("Ken TUI preview").
 //   bun ken.tsx      (or the compiled `ken-tui`; `ken` with no arguments on a terminal starts it)      ctrl+c quits
+//   ken-tui call <tool> '<json args>'      one MCP call with the stored sign-in, no screen (data.ts: callCli)
 import { createCliRenderer, RGBA, StyledText, type TextChunk, TextAttributes } from "@opentui/core"
 import { createRoot, useKeyboard, usePaste, useRenderer, useTerminalDimensions } from "@opentui/react"
 import { memo, useEffect, useState } from "react"
-import { type Act, type Card, type Ken, type Task, type Ui, ago, card as cardOf, date, hhmm, load, long, session, short, source, SOURCE, task as taskOf } from "./data.ts"
+import { type Act, type Card, type Ken, type Task, type Ui, ago, callCli, card as cardOf, date, hhmm, load, long, session, short, source, SOURCE, task as taskOf } from "./data.ts"
 
 // ---- colours: the terminal's own ink and background; the accent, the red and the agents' five tones from the preview ----
 const DARK = { acc: "#7d9beb", red: "#ff6b5e", band: "#1e1e22", glow: "#283049", ink: "#ececef", t: ["#8fbf89", "#79bfc1", "#e9c47c", "#c197c3", "#a6adb8"] }
@@ -527,6 +528,7 @@ export function App({ connect, open }: { connect: (ui: Ui) => Promise<Ken>; open
 export { S, refresh }
 
 if (import.meta.main) {
+  if (process.argv[2] === "call") process.exit(await callCli(process.argv.slice(3)))
   const renderer = await createCliRenderer({ exitOnCtrlC: false })
   T = (await renderer.waitForThemeMode(300)) === "light" ? LIGHT : DARK
   createRoot(renderer).render(<App connect={session} open={openBrowser} />)

@@ -38,6 +38,7 @@ import yaml
 
 from . import config, db, service
 from .app import build_engine, run
+from .hook import tui as _tui
 
 
 async def eval_rows(now: int | None = None) -> dict:
@@ -726,12 +727,6 @@ def build_parser() -> argparse.ArgumentParser:
         p = sub.add_parser(name, help=help_)
         p.add_argument("--db", help="database path (default ~/.ken/ken.db)")
     return ap
-
-
-def _tui() -> str | None:
-    """The terminal app: the `ken-tui` binary next to this package, else on PATH."""
-    here = Path(__file__).with_name("ken-tui")
-    return str(here) if os.access(here, os.X_OK) else shutil.which("ken-tui")
 
 
 def main() -> None:

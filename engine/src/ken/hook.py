@@ -16,8 +16,11 @@ paths). The agent writes the report; Ken never reads the session log, a tool's o
   refuses a report that holds a secret (secret_blocked). When Ken asks back (`questions`), a second fork answers
   them, each with one of the answers the card offers, and the runner sends each answer with `clarify`.
 
-The runner reaches Ken as `ken decide` does: the Ken home on this machine (KEN_HOME), read at call time. No token
-is kept in a file. The fork's own hooks do nothing (KEN_SYNC=1).
+The runner reaches Ken through the terminal app when it finds `ken-tui` (next to this package, or on PATH):
+`ken-tui call tell|clarify`, with the Ken Cloud sign-in that the app keeps in the macOS Keychain. Then a report that
+holds a secret is refused here, so it never leaves this machine. With no `ken-tui`, the runner reaches the engine on
+this machine as `ken decide` does: the Ken home (KEN_HOME), read at call time. No token is kept in a file, and the
+hooks log says which way each sync went. The fork's own hooks do nothing (KEN_SYNC=1).
 """
 from __future__ import annotations
 
@@ -36,12 +39,13 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, db
+from . import config, db, filters
 
 IDLE_MS = 30 * 60_000          # no turn for this long: sync
 BUSY_MS = 60 * 60_000          # a session that keeps working: sync at least this often
 CHECK_S = 60                   # the waiter looks at the timer this often
 FORK_TIMEOUT_S = 300
+CALL_TIMEOUT_S = 180           # one `ken-tui call`: Ken's `tell` waits up to 90 s for the engine
 NOTHING = "NOTHING"
 _SID = re.compile(r"[0-9A-Za-z-]{8,64}")
 _NOT_USER = "[Ken sync: this message is from Ken's hook, not from the user.]"
@@ -54,6 +58,12 @@ SYNC_PROMPT = (
     f"call tools. If nothing is new, reply with the word {NOTHING} only.")
 _EVENTS = {"Stop": "stop", "PreCompact": "precompact"}
 _FILES = ("settings.local.json", "settings.json")      # install writes the first; uninstall cleans both
+
+
+def tui() -> str | None:
+    """The terminal app: the `ken-tui` binary next to this package, else on PATH. It holds the Ken Cloud sign-in."""
+    here = Path(__file__).with_name("ken-tui")
+    return str(here) if os.access(here, os.X_OK) else shutil.which("ken-tui")
 
 
 def _ken() -> str:
@@ -269,7 +279,7 @@ def wait(sid: str) -> None:
             return                                       # another waiter took over
         if due(load(sid), _now()):
             try:
-                sync(sid)
+                print(f"{time.strftime('%Y-%m-%d %H:%M')} {sid}: {sync(sid)}", flush=True)
             except Exception as exc:                     # noqa: BLE001 — sync kept it in the timer file
                 print(f"{time.strftime('%Y-%m-%d %H:%M')} {sid}: the sync failed: {exc}", flush=True)
         with _locked(sid):                               # the Stop hook checks the waiter under the same lock
@@ -302,15 +312,31 @@ def _fork(state: dict, sid: str, prompt: str, schema: dict | None = None) -> dic
     return data
 
 
+def _cloud(app: str, tool: str, args: dict) -> dict:
+    """One MCP call through `ken-tui call`, with the sign-in the app keeps. It prints the JSON result, or one error
+    line and exit 1."""
+    out = subprocess.run([app, "call", tool, json.dumps(args)], capture_output=True, text=True,
+                         timeout=CALL_TIMEOUT_S, check=False)
+    if out.returncode:
+        raise RuntimeError((out.stderr.strip() or f"ken-tui call {tool}: exit {out.returncode}")[:300])
+    return json.loads(out.stdout)
+
+
 async def _tell(text: str, source: str) -> dict:
-    """The report to Ken through the MCP `tell`: it refuses a text that holds a secret (secret_blocked), so such a
-    report is never stored."""
+    """The report to Ken through the MCP `tell`. A text that holds a secret is refused (secret_blocked), so such a
+    report is never stored: through ken-tui, here, before it leaves this machine; else by the engine's `tell`."""
+    if app := tui():
+        if filters.secret(text, source):
+            return {"outcome": "secret_blocked", "cards": []}
+        return _cloud(app, "tell", {"text": text, "source": source})
     from .mcp_server import tell
     await db.init_db()
     return json.loads(await tell(text, source))
 
 
 async def _clarify(card_id: str, answer: str) -> dict:
+    if app := tui():
+        return _cloud(app, "clarify", {"card_id": card_id, "answer": answer})
     from .mcp_server import typed
     return json.loads(await typed("clarify", {"card_id": card_id, "answer": answer}))
 
@@ -369,7 +395,7 @@ def sync(sid: str) -> str:
                 line += _answer(state, sid, report, questions)
             except Exception as exc:                     # noqa: BLE001 — the owner still gets each card
                 line += f"; {len(questions)} question(s) not answered ({exc}): the cards go to the owner"
-        return line
+        return f"{line}; via {'ken-tui' if tui() else 'the local engine'}"
 
 
 def main(action: str, arg: str = "") -> int:

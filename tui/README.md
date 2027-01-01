@@ -53,6 +53,23 @@ KEN_URL=https://api.kenninglabs.com/mcp KEN_TOKEN=<a token from Settings> ken-tu
 
 `KEN_URL` and `KEN_TOKEN` also point the app at a local engine (`ken-mcp --http`).
 
+## One call from a script
+
+```
+ken-tui call tasks
+ken-tui call tell '{"text": "Mira reviewed the layout.", "source": "a script"}'
+```
+
+`ken-tui call <tool> '<json args>'` makes one MCP call with the stored sign-in (or `KEN_URL` + `KEN_TOKEN`) and
+prints the JSON result. It shows no screen and never signs in: when nobody signed in, it writes "Run ken-tui and
+sign in first" and exits 1. Any other failure is also one line on stderr and exit 1. It never prints a token. The
+Claude Code hooks (`ken hook install`) send their reports to Ken Cloud this way.
+
+The refresh token rotates, and the open app and a `ken-tui call` share it. So one refresh runs at a time, under a
+lock in the Ken home (`~/.ken/ken-tui-<host>.lock`, or under `KEN_HOME`). Before a refresh, the process reads the
+Keychain item again: when another process has stored newer tokens, it uses them and does not refresh. A refresh
+that fails does not delete the stored sign-in.
+
 ## The chat
 
 Ken Cloud's Ask (the chat of the web app) is not open to an OAuth token. So a question ("when is…", "who is…") is
@@ -67,5 +84,8 @@ tui/check.sh --update     # store the frames again; read the diff before a commi
 bun tui/frame.tsx 90 30 j j enter     # one frame, after these keys (see frame.tsx for the keys and the states)
 PYTHON=engine/.venv/bin/python tui/it.sh   # a local engine on a temp database, then the OAuth sign-in against a fake gateway
 ```
+
+`it.sh` also runs `ken-tui call` from two processes at once after the access token ends: one refresh, and one valid
+sign-in in the Keychain item.
 
 No test uses a model or Ken Cloud. `it.sh` makes a test Keychain item and deletes it at the end.

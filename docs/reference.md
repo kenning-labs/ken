@@ -165,11 +165,21 @@ your open session gets no extra turn, and the fork leaves no session file. Ken g
 `tell` with the source `claude-code:<folder name>`: never the session log, a tool's output or a file. A report
 that holds a secret is refused (`secret_blocked`) and nothing is stored. When Ken asks back about the report
 (`questions`), a second fork answers them with `clarify`, each with one of the answers the card offers. A sync
-that fails (the fork or the engine) tries again after an hour, at the next turn; the error is in the session's
-timer file. The runner reaches
-the engine on this machine through the Ken home, as `ken decide` does; it keeps no token in a file. Each sync
-costs one fork of the session (two when Ken asks back), on `hook.model` (default `sonnet`). The timer of each
-session and its last report are in `~/.ken/hooks/`, and the log of each sync is `~/.ken/hooks/hooks.log`.
+that fails (the fork, Ken, or no sign-in) tries again after an hour, at the next turn; the error is in the
+session's timer file. Each sync costs one fork of the session (two when Ken asks back), on `hook.model` (default
+`sonnet`). The timer of each session and its last report are in `~/.ken/hooks/`, and the log of each sync is
+`~/.ken/hooks/hooks.log`.
+
+Where the reports go:
+
+| The runner finds | A sync goes to | The log line ends with |
+|---|---|---|
+| `ken-tui` next to the `ken` package, or on PATH | Ken Cloud: `ken-tui call tell` and `ken-tui call clarify`, with the sign-in that the terminal app keeps in the Keychain | `via ken-tui` |
+| no `ken-tui` | the engine on this machine, through the Ken home, as `ken decide` does | `via the local engine` |
+
+With `ken-tui`, a report that holds a secret is refused on this machine, before it is sent. The runner keeps no
+token in a file. To use Ken Cloud, build `ken-tui` and sign in once (`tui/README.md`), then run
+`ken hook install <folder>`. When nobody signed in, each sync fails with "Run ken-tui and sign in first".
 
 ## Settings
 

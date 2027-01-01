@@ -97,10 +97,30 @@ if (process.platform === "darwin") {
   access.clear()                                              // the access token ends (1 h on Ken Cloud)
   check((await oauth.load(ken2)).tasks.length === 1 && seen.at(-1) === "token refresh_token", "an ended access token: refreshed, and the call goes through")
   check(refresh.has(oauth.keychain.read().tokens?.refresh_token), "the Keychain item holds the rotated refresh token")
-  access.clear(); refresh.clear()                             // the owner removes this terminal in Settings
-  screens.length = 0
+  // `ken-tui call` (what the Claude Code hooks run) with the same Keychain item: two processes meet an ended access
+  // token at the same time, as the open app and a hook can. One refreshes; the other takes the tokens it stored
+  const call = async (...args: string[]) => {
+    const p = Bun.spawn(["bun", "ken.tsx", "call", ...args], { env: { ...process.env }, stdout: "pipe", stderr: "pipe" })      // the env of now: the fake gateway, no KEN_TOKEN
+    return { code: await p.exited, out: await new Response(p.stdout).text(), err: (await new Response(p.stderr).text()).trim() }
+  }
+  access.clear()
+  const before = seen.length
+  const both = await Promise.all([call("tasks"), call("find", JSON.stringify({ query: "head of content" }))])
+  check(both.every((r) => r.code === 0) && JSON.parse(both[0].out).tasks.length === 1 && JSON.parse(both[1].out).tasks?.[0]?.id === build,
+    `two calls at once both go through (${both.map((r) => r.err || r.code).join(", ")})`)
+  check(seen.slice(before).filter((s) => s === "token refresh_token").length === 1, "two calls at once: one refresh")
+  const live = oauth.keychain.read().tokens
+  check(access.has(live?.access_token) && refresh.has(live?.refresh_token), "two calls at once: the Keychain item holds one valid sign-in")
+  check(!JSON.stringify(both).includes(live?.access_token) && !JSON.stringify(both).includes(live?.refresh_token), "ken-tui call prints no token")
+  access.clear(); refresh.clear()                             // the sign-in ends on the server
+  const dead = await call("tasks")
+  check(dead.code === 1 && dead.err === "ken-tui call: Run ken-tui and sign in first" && !!live && oauth.keychain.read().tokens?.refresh_token === live.refresh_token,
+    `a failed refresh: one clear line (${dead.err}), and the stored sign-in stays`)
+  screens.length = 0                                          // the owner removes this terminal in Settings
   check((await oauth.load(ken2)).tasks.length === 1 && screens.join(" ") === "signedout signedin", `signed out, then in again: ${screens.join(" ")}`)
   oauth.keychain.remove()
+  const none = await call("tasks")
+  check(none.code === 1 && none.err === "ken-tui call: Run ken-tui and sign in first", `nobody signed in: ${none.err}`)
   check(!oauth.keychain.read().tokens, "the test Keychain item is deleted")
   gw.stop(true)
 }

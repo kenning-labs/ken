@@ -3,6 +3,9 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
+import { mkdirSync, rmSync, statSync } from "node:fs"
+import { homedir } from "node:os"
+import { dirname, join } from "node:path"
 
 export const KEN_URL = process.env.KEN_URL || "https://api.kenninglabs.com/mcp"
 export const SOURCE = "Ken terminal"          // one source tag for every write of this app
@@ -89,7 +92,7 @@ export async function session(ui: Ui): Promise<Ken> {
     client?.close().catch(() => {})
     client = new Client({ name: "ken-tui", version: "1" })
     await client.connect(new StreamableHTTPClientTransport(new URL(KEN_URL), token
-      ? { requestInit: { headers: { Authorization: `Bearer ${token}` } } } : { authProvider: auth!.provider }))
+      ? { requestInit: { headers: { Authorization: `Bearer ${token}` } } } : { authProvider: auth!.provider, fetch: auth!.fetch }))
   }
   const signIn = () => (signing ??= auth!.signIn(connect).finally(() => { signing = null }))
   const once = async (tool: string, args: object, timeout: number) => {
@@ -128,6 +131,24 @@ export async function session(ui: Ui): Promise<Ken> {
   return { call }
 }
 
+// `ken-tui call <tool> '<json args>'`: one MCP call with the stored sign-in (or KEN_URL + KEN_TOKEN), for scripts such
+// as the Claude Code hooks (`ken hook`). It prints the JSON result. A failure is one line on stderr and exit 1. It
+// never signs in and never prints a token
+export async function callCli([tool, args = "{}"]: string[]) {
+  try {
+    if (!tool) throw new Error("usage: ken-tui call <tool> '<json args>'")
+    const no = () => { throw new Error("Run ken-tui and sign in first") }
+    const a = JSON.parse(args)
+    if (!process.env.KEN_TOKEN && !keychain.read().tokens) no()
+    const ken = await session({ screen: no, again: async () => {} })
+    console.log(JSON.stringify(await ken.call(tool, a, 150_000)))
+    return 0
+  } catch (e: any) {
+    console.error(`ken-tui call: ${String(e?.message ?? e).split("\n")[0].slice(0, 300)}`)
+    return 1
+  }
+}
+
 // ---- OAuth 2.1 with Ken Cloud: discovery, dynamic registration, PKCE (the MCP SDK does the protocol), a loopback
 // redirect on a free port (the gateway ignores the port), and one Keychain item for the client and its tokens ----
 const ITEM = "ken-tui", ACCOUNT = new URL(KEN_URL).host
@@ -142,6 +163,22 @@ export const keychain = {
     Bun.spawnSync(["security", "-i"], { stdin: Buffer.from(`add-generic-password -U -s ${ITEM} -a ${ACCOUNT} -X ${hex}\n`), stdout: "ignore", stderr: "ignore" })
   },
   remove() { Bun.spawnSync(["security", "delete-generic-password", "-s", ITEM, "-a", ACCOUNT], { stdout: "ignore", stderr: "ignore" }) },
+}
+
+// one refresh at a time on this Mac: the lock is a folder (mkdir makes it or fails at once) in the Ken home. A lock
+// that is 30 s old belongs to a process that stopped, and goes; a refresh itself stops after 20 s.
+// ponytail: two waiters can both remove one old lock and both go on; a lock with the pid in it if that ever matters
+const LOCK = join(process.env.KEN_HOME || join(homedir(), ".ken"), `ken-tui-${ACCOUNT.replace(/[^\w.-]/g, "_")}.lock`)
+async function locked<T>(f: () => Promise<T>): Promise<T> {
+  mkdirSync(dirname(LOCK), { recursive: true, mode: 0o700 })
+  for (;;) {
+    try { mkdirSync(LOCK); break } catch (e: any) {
+      if (e.code !== "EEXIST") throw e
+      try { if (Date.now() - statSync(LOCK).mtimeMs > 30_000) rmSync(LOCK, { recursive: true }) } catch {}
+      await Bun.sleep(50)
+    }
+  }
+  try { return await f() } finally { rmSync(LOCK, { recursive: true, force: true }) }
 }
 
 function oauth(ui: Ui) {
@@ -170,13 +207,34 @@ function oauth(ui: Ui) {
     saveClientInformation: (c) => { saved = { ...saved, client: c }; keychain.write(saved) },
     tokens: () => saved.tokens,
     saveTokens: (t) => { saved = { ...saved, tokens: t }; had = true; keychain.write(saved); stop() },
+    // in memory only: a failed refresh never deletes the stored sign-in. A new sign-in replaces it
     invalidateCredentials: (scope) => {
       saved = scope === "all" ? {} : scope === "client" ? { tokens: saved.tokens } : scope === "tokens" ? { client: saved.client } : saved
-      keychain.write(saved)
     },
     redirectToAuthorization: (url) => { link = url.toString() },
     saveCodeVerifier: (v) => { verifier = v },
     codeVerifier: () => verifier,
+  }
+  // the refresh token rotates, and the open app and a `ken-tui call` from a hook share it through the Keychain. So a
+  // refresh holds the lock, and reads the item again first: when another process has stored newer tokens, they are
+  // the answer, with no refresh. Else the new tokens go into the Keychain before the lock goes
+  const fetchFn = async (url: string | URL, init?: RequestInit): Promise<Response> => {
+    const body = init?.body, sent = body instanceof URLSearchParams && body.get("grant_type") === "refresh_token" && body.get("refresh_token")
+    if (!sent) return fetch(url, init)
+    return locked(async () => {
+      const kept = keychain.read()
+      if (kept.tokens?.refresh_token && kept.tokens.refresh_token !== sent) {
+        saved = kept
+        const { issuer, ...tokens } = kept.tokens
+        return Response.json(tokens)
+      }
+      const r = await fetch(url, { ...init, signal: AbortSignal.timeout(20_000) })
+      if (!r.ok) return r
+      const tokens = { refresh_token: sent, ...(await r.json()) }
+      saved = { ...saved, tokens: { ...tokens, issuer: saved.tokens?.issuer } }
+      keychain.write(saved)
+      return Response.json(tokens)
+    })
   }
   // the browser part: the SDK has made the authorize link (redirectToAuthorization); open it, wait for the code
   // (10 min: the gateway's pending request lives as long), then trade it for tokens and connect
@@ -197,5 +255,5 @@ function oauth(ui: Ui) {
       return
     }
   }
-  return { provider, signIn }
+  return { provider, fetch: fetchFn, signIn }
 }

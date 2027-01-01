@@ -27,4 +27,4 @@
 
 
 
-  tab chat   j k move   ? keys   q quit
+  tab chat   ? keys

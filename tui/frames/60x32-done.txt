@@ -3,20 +3,21 @@
    ▀▀▄▄▄▄▀▀
 
     ↑ more above
+    ▎ Save this idea? Agents that forget…   grok-bot 12:41
+    ▎ Move this task? Build head of content → M…  hq 14:02
   Today  Fri 1 Jan
-    ! Tue 29      Send Artem the bench notes  3 days late
-      due today   Renew the fly.io card  finances
-    ✓ 11:30       Review the Grok Bot radar
-      16:00       Build head of content
-  › ✓ 18:30       Plan the week
+      ! 3d late Send Artem the bench notes
+    ▎ due       Renew the fly.io card
+    ✓ 11:30     Review the Grok Bot radar
+      16:00     Build head of content
+  › ✓ 18:30     Plan the week
   Next 7 days
       Sat 2 11:00 Dentist check-up
-      due Mon 4   Tax return draft  finances
+    ▎ due Mon 4   Tax return draft
       Wed 6 09:30 Record the Ken TUI demo
-  Lately
-    14:02  hq        asked: Move this task? Build head of…
+  Lately  written with no card
     13:10  hq        added "Record the Ken TUI demo"
-    12:41  grok-bot  asked: Save this idea? Agents that f…
+    09:12  finances  moved "Tax return draft"
   ────────────────────────────────────────────────────────
     ✓ Plan the week
 
@@ -27,6 +28,5 @@
 
 
 
-    x open again
   ✓ Done: "Plan the week".   z undo
-  tab chat   j k move   ? keys   q quit
+  x open again   ·   tab chat   ? keys

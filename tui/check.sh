@@ -44,6 +44,14 @@ for size in 90x30 120x32 60x32; do
     fi
   done
 done
+# the tone file: an agent takes the next tone the first time the app sees it, the Ken home keeps it, and the next
+# run of the app reads it back
+home=$(mktemp -d)
+tones() { KEN_HOME=$home bun -e "import { tone } from './data.ts'; console.log($1)"; }
+[ "$(tones '[tone("finances"), tone("hq"), tone("finances")].join(" ")')" = "0 1 0" ] \
+  && [ "$(tones '[tone("coder"), tone("hq")].join(" ")')" = "2 1" ] \
+  && grep -q '"coder": 2' "$home/tui.json" || { echo "FAIL: the tone file"; fail=1; }
+rm -rf "$home"
 got=$(bun frame.tsx 44 14)
 grep -q "Make the window bigger." <<< "$got" || { echo "FAIL: 44×14 does not ask for a bigger window"; fail=1; }
 [ $fail = 0 ] && echo "check.sh: all frames match"

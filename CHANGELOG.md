@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- The terminal app's console is quieter.
+  - A card is one row: the question on the left, and who asks and when, in dim, on the right. The agent and the
+    tag show only in the details.
+  - Lately shows only what your agents and Ken wrote today with no card (a change with no `card_id`), at most 2
+    rows, under the head "Lately  written with no card". A card adds no Lately row. With none, Lately is hidden.
+  - A commitment row has a shorter time column: `16:00`, `due` or `! 3d late` (in red) in Today, and `Sat 2 11:00`
+    or `due Mon 4` in the next 7 days. A bar in the agent's colour marks a commitment that an agent owns
+    (`owner_type`). A person as the owner shows only in the details.
+  - One footer line: the keys of the selected row, then `tab chat` and `? keys` in dim. The details have no keys of
+    their own. While a done or drop line is open, the footer shows only its own keys.
+  - Each agent keeps one of the five colours. The first time the app sees an agent, it takes the next colour in
+    order and keeps it in `tui.json` in the Ken home. You stay in ink, and Ken in the accent colour.
+  - The accent marks only Ken and the selection: a Proposed value is bold, a done `✓` is dim, and a new row only
+    glows. New colours: the glow on dark, and the dim text and the agents' colours on a light terminal (4.5:1 or
+    more).
+
 - The terminal app: the details of the selected row are always in one place, and you can close a commitment.
   - Wide (88 columns or more), the details are the right column, from the top. Narrow, they are a block at the
     bottom, above the keys. Only the content follows the cursor. The keys for that row end the details. `enter`

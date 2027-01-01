@@ -3,28 +3,28 @@
    ▀▀▄▄▄▄▀▀
 
   Waits for you  3                              │ Drop "Plan the week"?
-    ▎ dreamer · Update person             02:10 │
-    ▎ Update what Ken knows about Artem? Advis… │ Why?  enter to skip
-    ▎ grok-bot · Save idea                12:41 │  › the monday review covers it
-    ▎ Save this idea? Agents that forget their… │
-    ▎ hq · Reschedule?                    14:02 │ Ken keeps the reason with the
-    ▎ Move this task? Build head of content →…  │ commitment.
+    ▎ Update what Ken knows abo…  dreamer 02:10 │
+    ▎ Save this idea? Agents t…  grok-bot 12:41 │ Why?  enter to skip
+    ▎ Move this task? Build head of…   hq 14:02 │  › the monday review covers it
                                                 │
-  Today  Fri 1 Jan                              │
-    ! Tue 29      Send Artem the…  3 days late  │
-      due today   Renew the fly.io…  finances   │
-    ✓ 11:30       Review the Grok Bot radar     │
-      16:00       Build head of content         │
-  ›   18:30       Plan the week                 │
+  Today  Fri 1 Jan                              │ Ken keeps the reason with the
+      ! 3d late Send Artem the bench notes      │ commitment.
+    ▎ due       Renew the fly.io card           │
+    ✓ 11:30     Review the Grok Bot radar       │
+      16:00     Build head of content           │
+  ›   18:30     Plan the week                   │
                                                 │
   Next 7 days                                   │
       Sat 2 11:00 Dentist check-up              │
-      due Mon 4   Tax return draft  finances    │
+    ▎ due Mon 4   Tax return draft              │
       Wed 6 09:30 Record the Ken TUI demo       │
                                                 │
-  Lately                                        │
-    14:02  hq        asked: Move this task? Bu… │
+  Lately  written with no card                  │
     13:10  hq        added "Record the Ken TUI… │
-    12:41  grok-bot  asked: Save this idea? Ag… │
-                                                │ enter drop   esc keep it
-  tab chat   j k move   ? keys   q quit
+    09:12  finances  moved "Tax return draft"   │
+                                                │
+                                                │
+                                                │
+                                                │
+                                                │
+  enter drop   esc keep it

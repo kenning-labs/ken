@@ -99,16 +99,19 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
 
    **Ask-back.** A card that asks a question (an identity card, or a judge conflict with a stored value)
    raised by a write in an agent's words (`agent_inferred` or `world`) through a caller waits for that caller
-   first: `pending.held_until` is `ASK_BACK_MS` (10 minutes) ahead. Until then the card is not in the outbox,
+   first: `pending.held_until` is `ASK_BACK_MS` (10 minutes) ahead; not when it would replace a card the owner
+   already sees (then it goes up at once, in that card's place). Until then the card is not in the outbox,
    not in the owner's lists (`pending`, `cards`, the web UI, `ken cards`, the push) and not in a write's `cards`
    (`gate.cards_for`), and `resolve` refuses it (`no_pending`). Each answer to that caller's actions has
    `questions` (`gate.questions_for`), and `clarify(card_id, answer)` answers one (`gate.clarify`): `unknown`
    shows the card to the owner now; an identity `same` whose note is exactly the note the record holds closes
    it, else the card shows with the agent's words; `different` puts a plain card for a new record in its place;
    a conflict's `old` withdraws the agent's card, `new` shows it. The agent's answer applies nothing: what needs
-   the owner's yes stays a card. The hold ends in one statement before any write (`gate._unhold`), so an answer
-   that comes as the hold runs out changes nothing. A hold that runs out goes to the outbox at the engine's
-   minute tick (`gate.release_expired`); an Inbox Apply on the card's record shows it at once (`gate.release`).
+   the owner's yes stays a card, and `different` withdraws only the same caller's older ask on the new record.
+   The hold ends in one statement before any write (`gate._unhold`: `held_until` 0 until the card is in the
+   outbox, then NULL), so an answer that comes as the hold runs out changes nothing, and a crash between the two
+   steps leaves a 0 that the next sweep posts. A hold that runs out goes to the outbox at the engine's minute
+   tick (`gate.release_expired`); an Inbox Apply on the card's record shows it at once (`gate.release`).
 6. **Who.** Each write belongs to the principal that sent its action; a write that an approved card
    applies belongs to the principal that raised the card, and names the card. The audit rows and
    the changes table keep both. `changes(since)` lists what changed (records, commitments,

@@ -16,7 +16,8 @@
     withdraws the agent's own card. Any other answer shows you the card with what the agent said, or a plain
     "Save" card in its place (`different`).
   - While the agent can answer, the card is not in the outbox, not in your lists and not in the write's `cards`,
-    and a tap on it does nothing. You see it 10 minutes after the write (`gate.ASK_BACK_MS`) when the agent does
+    and a tap on it does nothing. A card that would replace one you already see is not held: it takes that
+    card's place at once. You see it 10 minutes after the write (`gate.ASK_BACK_MS`) when the agent does
     not answer, or at once when you apply an Inbox fix on its record. Your own words (the web UI, Ask, a token
     with `provenance: "user"`) ask you at once, as before.
   - Database: a new column `pending.held_until`, added at the start.

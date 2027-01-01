@@ -585,11 +585,13 @@ async def _swap_ask(old_ask_id: str, *, content: str, evidence: list, kind: str,
     """Replace one open ask with the next in ONE transaction, then post the message and
     the card — a crash between the two leaves either ask, never neither. The next ask keeps
     the old one's `raised_by`: the user's tap made it, but it answers the same caller's proposal. Another open
-    ask on the same target is withdrawn first, as _raise_ask does: one open ask per target. An empty `text`
+    ask on the same target from the same raiser is withdrawn first (another caller's card stays the owner's to
+    answer). An empty `text`
     posts the card with no message. Returns the new card's id."""
     proposal = SimpleNamespace(content=content, evidence=evidence, meta=meta or None, at=None)
     ask_id = new_id()
-    if (other := await _open_ask_for(conversation_id, kind, besides=old_ask_id)) is not None:
+    other = await _open_ask_for(conversation_id, kind, besides=old_ask_id)
+    if other is not None and other["raised_by"] == raised_by:
         await withdraw(other["ask_id"], reason=f"superseded by card {ask_id}: a newer ask for the same record", by=ask_id)
     async with _db.get_db() as c:
         await c.execute("DELETE FROM pending WHERE ask_id=?", (old_ask_id,))
@@ -1334,6 +1336,12 @@ async def withdraw(ask_id: str, *, reason: str, by: str | None = None) -> None:
     posted."""
     await _db.audit("card_withdrawn", ask_id, reason)
     await _delete_pending(ask_id)
+    await _close_card(ask_id, by)
+
+
+async def _close_card(ask_id: str, by: str | None = None) -> None:
+    """The card's outbox entry, as a new version with no Yes or No: `withdrawn`, and `replaced_by` when a newer
+    card took its place. Nothing when it was never posted, or is closed already."""
     if (card := await bus.latest(ask_id)) is not None and card.kind is RenderableKind.ASK and card.actions:
         body = {k: v for k, v in card.body.items() if k != "editable"} | {"withdrawn": True}
         await bus.append_renderable(replace(card, body=body | ({"replaced_by": by} if by else {}), actions=[],
@@ -1437,18 +1445,26 @@ def _card_of(p) -> Renderable:
 
 async def _unhold(ask_id: str, *, live: bool) -> bool:
     """End one card's hold, in one statement: True when this call ended it. `live`: only while the hold runs
-    (the agent's answer: a hold that ran out meanwhile makes the card the owner's); else any hold."""
+    (the agent's answer: a hold that ran out meanwhile makes the card the owner's); else any hold. An ended hold
+    is 0 until _show posts the card (then NULL): a crash between the two leaves 0, and the next sweep posts it."""
+    cond, args = ("held_until>?", (ask_id, now_ms())) if live else ("held_until IS NOT NULL", (ask_id,))
     async with _db.get_db() as c:
-        cur = await c.execute("UPDATE pending SET held_until=NULL WHERE ask_id=? AND held_until>?",
-                              (ask_id, now_ms() if live else 0))
+        cur = await c.execute(f"UPDATE pending SET held_until=0 WHERE ask_id=? AND {cond}", args)
         await c.commit()
         return cur.rowcount == 1
 
 
 async def _show(ask_id: str) -> None:
-    """Post a card whose hold ended to the outbox: the owner sees it now."""
-    if (p := await _load_pending(ask_id)) is not None:
-        await bus.append_renderable(_card_of(p))
+    """Post a card whose hold ended to the outbox: the owner sees it now. An ask withdrawn while its card went
+    up gets the closed version at once, so no live Yes or No stays for it."""
+    if (p := await _load_pending(ask_id)) is None:
+        return
+    await bus.append_renderable(_card_of(p))
+    async with _db.get_db() as c:
+        cur = await c.execute("UPDATE pending SET held_until=NULL WHERE ask_id=?", (ask_id,))
+        await c.commit()
+    if cur.rowcount == 0:
+        await _close_card(ask_id)
 
 
 async def release(ask_ids) -> None:
@@ -1511,7 +1527,7 @@ async def clarify(card_id: str, answer: str, *, action_id: str | None) -> tuple[
         return await released()
     if p["origin"] == "judge-conflict":
         if answer == "old":
-            await withdraw(card_id, reason=f"{who}: the value Ken holds stays")
+            await withdraw(card_id, reason=f"{who} withdrew its own card with `old`: the value Ken holds stays")
             return "withdrawn", "withdrawn: Ken keeps the value it holds"
         return await released("the new value is true now")
     if answer == "same":
@@ -1556,7 +1572,8 @@ async def _raise_ask(proposal, *, kind: str, conversation_id: str, author: str,
     `origin`/`existing_snapshot` tag a judge-raised conflict so resolve can re-validate; `existing`
     (the current value) rides into the card body so the interface can render existing-vs-proposed.
     `held_until`: the card is a question for the agent that raised it first (ask-back): it goes to the outbox,
-    and the owner sees it, only when the hold ends (release: the agent's answer, or the time ran out)."""
+    and the owner sees it, only when the hold ends (release: the agent's answer, or the time ran out). Not when
+    it would replace a card the owner already sees: then it goes up at once, as any newer card does."""
     open_ask = await _open_ask_for(conversation_id, kind)
     if open_ask is not None and open_ask["content"] == proposal.content:
         # identical ask already open — no duplicate card; but the action that re-raised it
@@ -1566,6 +1583,8 @@ async def _raise_ask(proposal, *, kind: str, conversation_id: str, author: str,
                 await c.execute("UPDATE pending SET action_id=? WHERE ask_id=?", (_ACTION.get(), open_ask["ask_id"]))
                 await c.commit()
         return
+    if open_ask is not None and held_until is not None and (open_ask["held_until"] or 0) <= now_ms():
+        held_until = None        # the owner has a card on this record now: the newer one takes its place in view
     ask_id = new_id()
     if open_ask is not None:
         await withdraw(open_ask["ask_id"], reason=f"superseded by card {ask_id}: a newer proposal for the same record"

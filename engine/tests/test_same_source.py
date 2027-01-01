@@ -6,6 +6,7 @@
   agent first (ask-back): its answer carries `questions`, `clarify` answers them, and only what the agent cannot
   answer (unknown, no answer in time) shows to the owner.
 """
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -211,18 +212,37 @@ async def test_same_with_news_and_different_go_to_the_owner_as_one_clear_card(tm
         await c.execute("DELETE FROM pending")
         await c.commit()
     body = await _typed(eng, "remember", {"kind": "person", "name": "Lucas", "note": "our pilot customer"})
-    # another open ask on the new record (the one-per-target rule keeps this from happening; a second writer
-    # running in the background could): `different` withdraws it, as any newer ask on a record does
-    stray = new_id()
-    await gate._save_pending(stray, SimpleNamespace(content="a baker", evidence=[], meta=None, at=None),
-                             kind="people.lucas", conversation_id=bus.MAIN, author="coder", raised_by="mcp:agent:coder")
+    # another caller's open ask on the new record (the one-per-target rule keeps this rare: a second writer
+    # running in the background) stays the owner's: an agent's answer never takes it away
+    theirs = await _stray("mcp:agent:coder")
     out = await _typed(eng, "clarify", {"card_id": body["questions"][0]["card_id"], "answer": "different"})
     assert out["outcome"] == "released" and len(out["cards"]) == 1
-    (card,) = await mcp_server.pending_cards()
-    assert card["kind"] == "people.lucas" and card["type"] == "belief" and card["card_id"] == out["cards"][0]
-    assert any(ref == stray and f"superseded by card {card['card_id']}" in why for ref, why in await _audit("card_withdrawn"))
+    cards = {c["card_id"]: c for c in await mcp_server.pending_cards()}
+    assert set(cards) == {theirs, out["cards"][0]}
+    card = cards[out["cards"][0]]
+    assert card["kind"] == "people.lucas" and card["type"] == "belief"
     assert await gate.resolve(card["card_id"], approved=True) == "applied"
     assert "people.lucas" in {e.kind for e in await store.get_structured("people.")}
+
+
+async def _stray(raised_by):
+    """An open ask on people.lucas, as a second writer in the background could leave it."""
+    ask_id = new_id()
+    await gate._save_pending(ask_id, SimpleNamespace(content="a baker", evidence=[], meta=None, at=None),
+                             kind="people.lucas", conversation_id=bus.MAIN, author="x", raised_by=raised_by)
+    return ask_id
+
+
+async def test_different_withdraws_only_the_same_agents_older_ask_on_the_new_record(tmp_path):
+    await _setup(tmp_path)
+    eng = Engine()
+    eng.judge = Judge()
+    await _record("people.lucas_tallyhouse", "runs the Tallyhouse bakery")
+    body = await _typed(eng, "remember", {"kind": "person", "name": "Lucas", "note": "our pilot customer"})
+    mine = await _stray("mcp:agent:codex")
+    out = await _typed(eng, "clarify", {"card_id": body["questions"][0]["card_id"], "answer": "different"})
+    assert [c["card_id"] for c in await mcp_server.pending_cards()] == out["cards"]
+    assert any(ref == mine and f"superseded by card {out['cards'][0]}" in why for ref, why in await _audit("card_withdrawn"))
 
 
 async def test_a_question_no_one_answers_shows_to_the_owner_after_the_limit(tmp_path, monkeypatch):
@@ -258,6 +278,8 @@ async def test_a_conflict_the_agent_takes_back_is_withdrawn(tmp_path):
     assert q["answers"] == ["new", "old", "unknown"] and "lead designer on the TUI" in q["question"]
     out = await _typed(eng, "clarify", {"card_id": q["card_id"], "answer": "old"})
     assert out["outcome"] == "withdrawn" and await mcp_server.pending_cards(channel="mcp:agent:codex") == []
+    ((ref, why),) = await _audit("card_withdrawn")
+    assert ref == q["card_id"] and "claude-code:ken withdrew its own card with `old`" in why
     # `new`: the owner gets the card, with what the agent said
     body = await _typed(eng, "remember", {"kind": "person", "name": "Mira Osei", "note": "designer on the web UI"})
     held = body["questions"][0]["card_id"]
@@ -314,3 +336,84 @@ async def test_cards_from_before_the_hold_column_still_list(tmp_path):
     assert [c["card_id"] for c in await mcp_server.pending_cards()] == ["a1"] and await mcp_server.pending_count() == 1
     assert await gate.cards_for("act1") == ["a1"] and await gate.questions_for("act1") == []
     assert await gate.resolve("a1", approved=False) == "rejected"
+
+
+async def test_a_newer_card_never_hides_the_card_the_owner_sees(tmp_path):
+    await _setup(tmp_path)
+    eng = Engine()
+
+    async def differs(proposal, *, message, existing):
+        return _judge.conflict("people.mira_osei")
+    eng.judge = differs
+    await _record("people.mira_osei", "lead designer on the TUI")
+    mine = await _typed(eng, "remember", {"kind": "person", "name": "Mira Osei", "note": "designer on the web UI"},
+                        channel="mcp:user", source="web UI", provenance="user")
+    (shown,) = mine["cards"]
+    body = await _typed(eng, "remember", {"kind": "person", "name": "Mira Osei", "note": "design lead of the app"})
+    assert "questions" not in body and len(body["cards"]) == 1     # up at once, in the old card's place
+    assert [c["card_id"] for c in await mcp_server.pending_cards()] == body["cards"]
+    assert (await _asks(shown))[-1].body["replaced_by"] == body["cards"][0]
+
+
+async def test_a_card_whose_hold_ended_always_reaches_the_outbox(tmp_path):
+    await _setup(tmp_path)
+    eng = Engine()
+    eng.judge = Judge()
+    await _record("people.lucas_tallyhouse", "runs the Tallyhouse bakery")
+    body = await _typed(eng, "remember", {"kind": "person", "name": "Lucas", "note": "our pilot customer"})
+    held = body["questions"][0]["card_id"]
+    assert await gate._unhold(held, live=True)                    # a crash right after the hold ended
+    assert await _asks(held) == [] and [c["card_id"] for c in await mcp_server.pending_cards()] == [held]
+    await gate.release_expired()                                  # the next sweep posts it
+    (shown,) = await _asks(held)
+    assert shown.actions and (await gate.open_ask(held))["held_until"] is None
+    await gate.release_expired()
+    assert len(await _asks(held)) == 1
+
+
+async def test_a_card_withdrawn_while_it_goes_up_is_closed_at_once(tmp_path, monkeypatch):
+    await _setup(tmp_path)
+    eng = Engine()
+    eng.judge = Judge()
+    await _record("people.lucas_tallyhouse", "runs the Tallyhouse bakery")
+    body = await _typed(eng, "remember", {"kind": "person", "name": "Lucas", "note": "our pilot customer"})
+    held = body["questions"][0]["card_id"]
+    real = bus.append_renderable
+
+    async def append_then_withdrawn(r):                           # a background writer withdraws it meanwhile
+        seq = await real(r)
+        async with db.get_db() as c:
+            await c.execute("DELETE FROM pending WHERE ask_id=?", (held,))
+            await c.commit()
+        return seq
+    monkeypatch.setattr(bus, "append_renderable", append_then_withdrawn)
+    await gate.release([held])
+    monkeypatch.setattr(bus, "append_renderable", real)
+    live, closed = await _asks(held)
+    assert live.actions and closed.actions == [] and closed.body["withdrawn"] is True
+
+
+class Reporter:
+    """The reconciler's model: the report names a person Ken may already hold."""
+    async def complete(self, system, messages, *, tools=None, **kw):
+        await {t.name: t for t in tools or []}["remember_person"].fn(name="Lucas", note="our pilot customer")
+        return "noted"
+
+
+async def test_tell_gives_its_caller_the_questions(tmp_path):
+    await _setup(tmp_path)
+    eng = Engine()
+    eng.llm, eng.judge = Reporter(), Judge()
+    await _record("people.lucas_tallyhouse", "runs the Tallyhouse bakery")
+
+    async def pump():
+        for _ in range(100):
+            await eng.pump_inbox()
+            await asyncio.sleep(0.05)
+    t = asyncio.create_task(pump())
+    try:
+        out = json.loads(await mcp_server.tell("Lucas is our pilot customer.", "claude-code:ken", timeout=5))
+    finally:
+        t.cancel()
+    (q,) = out["questions"]
+    assert out["cards"] == [] and q["question"] == "Is “Lucas” the same person as “Lucas Tallyhouse”?"

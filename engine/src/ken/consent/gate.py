@@ -55,6 +55,10 @@ from . import judge as _judge
 # it cannot lower its own toll. (ARCHITECTURE.md rule 1)
 _FAST_TRACK_NAMESPACES = frozenset({"preferences"})
 AGENT_OPEN = 3                    # the most open agent cards (propose_agent) one caller may have
+ASK_BACK_MS = 10 * 60_000         # a question held for the agent that raised it shows to the owner after this
+SUPERSEDE_MAX = 50                # the newest open cards of one source the judge compares a new card with
+# ask-back: the answers an agent may give to a held question, by the card it would become (clarify)
+CHOICES = {"identity": ("same", "different", "unknown"), "judge-conflict": ("new", "old", "unknown")}
 
 
 def consent_level(kind: str) -> str:
@@ -154,11 +158,16 @@ _ACTION: ContextVar[str | None] = ContextVar("ken_action_id", default=None)
 _DECIDER: ContextVar[str] = ContextVar("ken_decider", default="")
 
 
+# a card that waits for its agent's answer first (ask-back, clarify) is not the owner's yet: no list shows it
+SHOWN = " AND (held_until IS NULL OR held_until <= ?)"
+
+
 async def cards_for(action_id: str, conversation_id: str | None = None) -> list[str]:
-    """The open card ids raised by one inbound action, oldest first."""
+    """The open card ids raised by one inbound action, oldest first. A held card is not in it: it is in the
+    action's `questions` (questions_for) until its agent answers or the hold ends."""
     if not action_id:
         return []
-    sql, args = "SELECT ask_id FROM pending WHERE action_id=?", [action_id]
+    sql, args = "SELECT ask_id FROM pending WHERE action_id=?" + SHOWN, [action_id, now_ms()]
     if conversation_id:
         sql += " AND conversation_id=?"; args.append(conversation_id)
     async with _db.get_db() as c:
@@ -300,14 +309,19 @@ async def _apply_routed(proposal, *, conversation_id: str, author: str, judge, m
                     project = await _project_of(old)
             if details is not None:
                 details["project"] = project
+            old = await _superseded(proposal, "task", ask_kind, judge=judge, message=message)
             await _raise_ask(proposal, kind=ask_kind, ask_type="task",
                              conversation_id=conversation_id, author=author, note=note)
+            await _withdraw_superseded(old, ask_kind, proposal, conversation_id)
             return "pending"
         if proposal.intent == "event":
             # history from an untrusted source is never written silently — it asks, like a
             # task does, and lands only on the user's Yes (resolve's event branch)
-            await _raise_ask(proposal, kind=f"event:{norm(proposal.content)}", ask_type="event",
+            ask_kind = f"event:{norm(proposal.content)}"
+            old = await _superseded(proposal, "event", ask_kind, judge=judge, message=message)
+            await _raise_ask(proposal, kind=ask_kind, ask_type="event",
                              conversation_id=conversation_id, author=author)
+            await _withdraw_superseded(old, ask_kind, proposal, conversation_id)
             return "pending"
         if proposal.intent in ("complete", "discard", "reschedule", "assign", "link_tasks"):
             # a task EDIT from untrusted content never lands silently either: it becomes the
@@ -497,7 +511,8 @@ async def _identity_ask(proposal, entry, why: str, *, conversation_id: str, auth
     ask = replace(proposal, meta={**(getattr(proposal, "meta", None) or {}), "context": note, "to": title})
     await _raise_ask(ask, kind=f"identity:{entry.kind}:{kind}", ask_type="identity",
                      conversation_id=conversation_id, author=author, origin="identity",
-                     existing_snapshot=_snapshot_of(entry), existing=entry.content, note=note, subject=title)
+                     existing_snapshot=_snapshot_of(entry), existing=entry.content, note=note, subject=title,
+                     held_until=await _ask_back(proposal))
     return "conflict"
 
 
@@ -566,22 +581,30 @@ async def _resolve_identity(ask_id: str, p, *, approved: bool, edit: str, author
 async def _swap_ask(old_ask_id: str, *, content: str, evidence: list, kind: str, ask_type: str, origin: str,
                     existing_snapshot: str | None, existing: str | None, note: str | None,
                     conversation_id: str, author: str, text: str, meta: dict | None = None,
-                    raised_by: str, subject: str | None = None) -> None:
+                    raised_by: str, subject: str | None = None) -> str:
     """Replace one open ask with the next in ONE transaction, then post the message and
     the card — a crash between the two leaves either ask, never neither. The next ask keeps
-    the old one's `raised_by`: the user's tap made it, but it answers the same caller's proposal."""
+    the old one's `raised_by`: the user's tap made it, but it answers the same caller's proposal. Another open
+    ask on the same target from the same raiser is withdrawn first (another caller's card stays the owner's to
+    answer). An empty `text`
+    posts the card with no message. Returns the new card's id."""
     proposal = SimpleNamespace(content=content, evidence=evidence, meta=meta or None, at=None)
     ask_id = new_id()
+    other = await _open_ask_for(conversation_id, kind, besides=old_ask_id)
+    if other is not None and other["raised_by"] == raised_by:
+        await withdraw(other["ask_id"], reason=f"superseded by card {ask_id}: a newer ask for the same record", by=ask_id)
     async with _db.get_db() as c:
         await c.execute("DELETE FROM pending WHERE ask_id=?", (old_ask_id,))
         await _save_pending(ask_id, proposal, kind=kind, conversation_id=conversation_id, author=author,
                             origin=origin, existing_snapshot=existing_snapshot, ask_type=ask_type, conn=c,
                             raised_by=raised_by)
         await c.commit()
-    await _confirm(conversation_id, text)
+    if text:
+        await _confirm(conversation_id, text)
     await bus.append_renderable(_ask_card(
         ask_id, conversation_id=conversation_id, author=author, question=content, target=kind, note=note,
         subject=subject, existing=existing, proposed=content if existing is not None else None))
+    return ask_id
 
 
 async def _slice_for(proposal) -> list:
@@ -688,7 +711,8 @@ async def _conflict(proposal, decision, *, conversation_id, author) -> str:
     existing = json.loads(snapshot)["content"] if snapshot is not None else None
     await _raise_ask(proposal, kind=kind, conversation_id=conversation_id, author=author,
                      origin="judge-conflict", existing_snapshot=snapshot, existing=existing,
-                     note=_link_note(getattr(proposal, "meta", None)) or None)
+                     note=_link_note(getattr(proposal, "meta", None)) or None,
+                     held_until=await _ask_back(proposal) if existing is not None else None)
     return "conflict"
 
 
@@ -918,6 +942,8 @@ async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = 
     p = await _load_pending(ask_id)
     if p is None:
         return "no_pending"                    # silent: the real outcome was already posted
+    if (p["held_until"] or 0) > now_ms():
+        return "no_pending"                    # held for its agent's answer (ask-back): not the owner's card yet
     if conversation_id is not None and p["conversation_id"] != conversation_id:
         return "no_pending"                    # a token resolves only its own conversation's ask
     if p["ask_type"] == "agent" and not app:
@@ -1302,12 +1328,227 @@ async def _outcome_row(ask_id: str, p, *, approved: bool, outcome: str | None = 
         "origin": p["origin"], "title": _card_label(p["kind"], p["existing_snapshot"])[0], **(extra or {})}))
 
 
-async def withdraw(ask_id: str, *, reason: str) -> None:
+async def withdraw(ask_id: str, *, reason: str, by: str | None = None) -> None:
     """Take an open ask back on purpose (its author changed its mind), audited. A tap on the
     old card is then a safe no-op. Never used on a card the user is mid-answer on — a stale
-    tap resolves to no_pending, nothing is applied."""
+    tap resolves to no_pending, nothing is applied. The card in the outbox gets a new version with no Yes or No
+    (`withdrawn`, and `replaced_by` = the newer card `by`), so an interface stops offering it; no message is
+    posted."""
     await _db.audit("card_withdrawn", ask_id, reason)
     await _delete_pending(ask_id)
+    await _close_card(ask_id, by)
+
+
+async def _close_card(ask_id: str, by: str | None = None) -> None:
+    """The card's outbox entry, as a new version with no Yes or No: `withdrawn`, and `replaced_by` when a newer
+    card took its place. Nothing when it was never posted, or is closed already."""
+    if (card := await bus.latest(ask_id)) is not None and card.kind is RenderableKind.ASK and card.actions:
+        body = {k: v for k, v in card.body.items() if k != "editable"} | {"withdrawn": True}
+        await bus.append_renderable(replace(card, body=body | ({"replaced_by": by} if by else {}), actions=[],
+                                            at=now_ms()))
+
+
+def _source(evidence) -> str:
+    """The source tag of a write (`claude-code:ken`, `commitments`): its first evidence source, not a task report's."""
+    return next((e.source for e in evidence if e.source and e.source != "report"), "")
+
+
+async def _same_source_cards(proposal, ask_type: str, kind: str) -> list:
+    """The open cards of one type that the caller of this write raised from the same source, but another
+    target than `kind`, newest first. None without a caller: Ken's own passes have no source to match."""
+    raiser, source = await _channel_of(_ACTION.get()), _source(proposal.evidence)
+    if not raiser or not source:
+        return []
+    async with _db.get_db() as c:
+        rows = await (await c.execute(
+            "SELECT ask_id, content, evidence FROM pending WHERE ask_type=? AND raised_by=? AND kind!=? "
+            "ORDER BY created_at DESC", (ask_type, raiser, kind))).fetchall()
+    return [r for r in rows if _source(store.evidence_load(r["evidence"])) == source][:SUPERSEDE_MAX]
+
+
+async def _superseded(proposal, ask_type: str, kind: str, *, judge, message: str) -> tuple[str, str] | None:
+    """The older open card from the same source that this new card replaces, and why: the judge names it as the
+    same commitment or event (collapse), or the same one with a new value (conflict). None with no judge, over the
+    daily cap, with nothing to compare, or when the judge fails: then the new card simply joins the others."""
+    if judge is None or capped():
+        return None
+    old = await _same_source_cards(proposal, ask_type, kind)
+    if not old:
+        return None
+    try:
+        d = await judge(proposal, message=message, existing=[SimpleNamespace(id=r["ask_id"], text=r["content"]) for r in old])
+    except Exception as exc:  # noqa: BLE001 — a card is the safe path: it goes up as before
+        logging.getLogger("ken.gate").warning("the same-source check failed, the card goes up: %r", exc)
+        return None
+    if d.verdict is _judge.Verdict.KEEP or d.target_id not in {r["ask_id"] for r in old}:
+        return None
+    return d.target_id, d.reason
+
+
+async def _withdraw_superseded(old: tuple[str, str] | None, kind: str, proposal, conversation_id: str) -> None:
+    """Withdraw the older card `_superseded` named, once the new card on `kind` is up: the owner sees only the newest."""
+    if old is None:
+        return
+    new = await _open_ask_for(conversation_id, kind)
+    if new is None or new["ask_id"] == old[0]:
+        return
+    await withdraw(old[0], reason=f"superseded by card {new['ask_id']}: a newer report from "
+                                  f"{_source(proposal.evidence)} ({' '.join(old[1].split())[:120] or 'the same'})",
+                   by=new["ask_id"])
+
+
+async def _ask_back(proposal) -> int | None:
+    """Until when a question card (is it the same record? which value is true now?) waits for the agent that
+    raised it: the write is in an agent's words and came from a caller that reads the answer. None = the owner
+    sees the card at once (the owner's own words, or Ken's own passes)."""
+    if proposal.provenance not in (Provenance.AGENT_INFERRED, Provenance.WORLD) or not await _channel_of(_ACTION.get()):
+        return None
+    return now_ms() + ASK_BACK_MS
+
+
+def _question(p) -> str:
+    """A held card, as the question its agent answers."""
+    meta = json.loads(p["meta"]) if p["meta"] else {}
+    if p["origin"] == "identity":
+        own = p["kind"].split(":", 2)[2]
+        noun = _NOUN.get(own.split(".", 1)[0], "record")
+        return f"Is \u201c{display_name(own)}\u201d the same {noun} as \u201c{meta.get('to') or '?'}\u201d?"
+    return (f"Ken holds for {display_name(p['kind'])}: \u201c{_snapshot_content(p['existing_snapshot'])}\u201d. "
+            f"You sent: \u201c{p['content']}\u201d. Which is true now?")
+
+
+async def questions_for(action_id: str | None) -> list[dict]:
+    """The questions that wait for the caller of one action (ask-back): each card its writes raised that is still
+    held for it, oldest first, with the answers `clarify` takes. Empty when there is none."""
+    raiser = await _channel_of(action_id)
+    if not raiser:
+        return []
+    async with _db.get_db() as c:
+        rows = await (await c.execute("SELECT * FROM pending WHERE raised_by=? AND held_until>? ORDER BY created_at",
+                                      (raiser, now_ms()))).fetchall()
+    return [{"card_id": r["ask_id"], "question": _question(r), "answers": list(CHOICES[r["origin"]]),
+             "until": when_label(r["held_until"], now_ms())} for r in rows if r["origin"] in CHOICES]
+
+
+def _card_of(p) -> Renderable:
+    """The Yes/No card of a held pending row, as _raise_ask would have posted it, with what its agent said."""
+    meta = json.loads(p["meta"]) if p["meta"] else {}
+    existing = _snapshot_content(p["existing_snapshot"])
+    if p["origin"] == "identity":
+        note, subject = meta.get("context"), meta.get("to")
+    else:
+        note, subject = "\n".join(filter(None, (meta.get("context"), _link_note(meta)))) or None, None
+    return _ask_card(p["ask_id"], conversation_id=p["conversation_id"], author=p["author"], question=p["content"],
+                     target=p["kind"], note=note, subject=subject, existing=existing,
+                     proposed=p["content"] if existing is not None else None)
+
+
+async def _unhold(ask_id: str, *, live: bool) -> bool:
+    """End one card's hold, in one statement: True when this call ended it. `live`: only while the hold runs
+    (the agent's answer: a hold that ran out meanwhile makes the card the owner's); else any hold. An ended hold
+    is 0 until _show posts the card (then NULL): a crash between the two leaves 0, and the next sweep posts it."""
+    cond, args = ("held_until>?", (ask_id, now_ms())) if live else ("held_until IS NOT NULL", (ask_id,))
+    async with _db.get_db() as c:
+        cur = await c.execute(f"UPDATE pending SET held_until=0 WHERE ask_id=? AND {cond}", args)
+        await c.commit()
+        return cur.rowcount == 1
+
+
+async def _show(ask_id: str) -> None:
+    """Post a card whose hold ended to the outbox: the owner sees it now. An ask withdrawn while its card went
+    up gets the closed version at once, so no live Yes or No stays for it."""
+    if (p := await _load_pending(ask_id)) is None:
+        return
+    await bus.append_renderable(_card_of(p))
+    async with _db.get_db() as c:
+        cur = await c.execute("UPDATE pending SET held_until=NULL WHERE ask_id=?", (ask_id,))
+        await c.commit()
+    if cur.rowcount == 0:
+        await _close_card(ask_id)
+
+
+async def release(ask_ids) -> None:
+    """Show each held card in `ask_ids` to the owner now (the rest: nothing): its hold ran out, or the owner acts
+    on its record (inbox_apply)."""
+    for ask_id in ask_ids:
+        if await _unhold(ask_id, live=False):
+            await _show(ask_id)
+
+
+async def release_expired() -> None:
+    """The held cards whose agent did not answer in time go to the owner (the engine's minute tick)."""
+    async with _db.get_db() as c:
+        rows = await (await c.execute("SELECT ask_id FROM pending WHERE held_until<=?", (now_ms(),))).fetchall()
+    await release([r["ask_id"] for r in rows])
+
+
+async def clarify(card_id: str, answer: str, *, action_id: str | None) -> tuple[str, str]:
+    """The agent that raised a held question answers it (ask-back). Returns (outcome, text).
+
+    - `unknown`: the card shows to the owner now ('released').
+    - identity, `same`: a note that is exactly the note that record holds closes the card ('collapsed'); else the
+      card shows to the owner, with what the agent said ('released'). `different`: a plain card to save it as a new
+      record replaces it ('released'). Merging into a record or saving a new one stays the owner's yes.
+    - conflict, `new`: the card shows to the owner, with what the agent said ('released'). `old`: the agent takes
+      its value back, and the card is withdrawn ('withdrawn').
+
+    Only the card's raiser, and only while the card is held ('expired' after: the owner answers it). The hold
+    ends in one statement before any write, so an answer that comes as the hold runs out changes nothing."""
+    p, raiser = await _load_pending(card_id), await _channel_of(action_id)
+    if p is None or not raiser or p["raised_by"] != raiser:
+        return "no_such_card", f"no open question {card_id!r} from this caller"
+    expired = "expired", "this card is the owner's to answer now"
+    if not p["held_until"] or p["held_until"] <= now_ms() or p["origin"] not in CHOICES:
+        return expired
+    answer = str(answer or "").strip().lower()
+    if answer not in CHOICES[p["origin"]]:
+        return "invalid", f"answer one of: {', '.join(CHOICES[p['origin']])}"
+    who = _source(store.evidence_load(p["evidence"])) or id_of_channel(raiser) or "the agent"
+    meta = json.loads(p["meta"]) if p["meta"] else {}
+    same = False
+    if p["origin"] == "identity" and answer == "same":
+        target = p["kind"].split(":", 2)[1]
+        current = next((b for b in await store.get_structured(prefix=target) if b.kind == target), None)
+        same = current is not None and bool(norm(p["content"])) and norm(p["content"]) == norm(current.content)
+    if not await _unhold(card_id, live=True):
+        return expired
+    await _db.audit("card_clarified", card_id, f"{who}: {answer}")
+
+    async def released(said: str = "") -> tuple[str, str]:
+        if said:
+            meta["context"] = f"{meta.get('context') or ''} {who} says: {said}.".strip()
+            async with _db.get_db() as c:
+                await c.execute("UPDATE pending SET meta=? WHERE ask_id=?", (json.dumps(meta), card_id))
+                await c.commit()
+        await _show(card_id)
+        return "released", "the owner answers this card"
+
+    if answer == "unknown":
+        return await released()
+    if p["origin"] == "judge-conflict":
+        if answer == "old":
+            await withdraw(card_id, reason=f"{who} withdrew its own card with `old`: the value Ken holds stays")
+            return "withdrawn", "withdrawn: Ken keeps the value it holds"
+        return await released("the new value is true now")
+    if answer == "same":
+        if same:                               # only an exact repeat: any other note is the owner's to see
+            await withdraw(card_id, reason=f"{who}: the same record, and the note is the one it holds")
+            return "collapsed", "already saved: that record holds this note"
+        return await released("it is the same record")
+    # different: the proposal under its own id, as the owner's No on the card would ask it (one transaction)
+    own = p["kind"].split(":", 2)[2]
+    carried = {k: v for k, v in meta.items() if k not in ("context", "to")}
+    own_now, tok = await _belief_snapshot(own), _ACTION.set(action_id)
+    try:
+        ask_id = await _swap_ask(card_id, content=p["content"], evidence=store.evidence_load(p["evidence"]), kind=own,
+                                 ask_type="belief", origin="judge-conflict" if own_now else "consent-stakes",
+                                 existing_snapshot=own_now, existing=_snapshot_content(own_now),
+                                 note=_link_note(carried) or None, meta=carried, conversation_id=p["conversation_id"],
+                                 author=p["author"], raised_by=raiser, text="")
+    finally:
+        _ACTION.reset(tok)
+    await _db.audit("card_withdrawn", card_id, f"superseded by card {ask_id}: {who} says it is a new record")
+    return "released", "a card to save it as a new record is up for the owner"
 
 
 async def _project_of(meta) -> str | None:
@@ -1323,13 +1564,16 @@ async def _project_of(meta) -> str | None:
 async def _raise_ask(proposal, *, kind: str, conversation_id: str, author: str,
                      origin: str = "consent-stakes", existing_snapshot: str | None = None,
                      existing: str | None = None, note: str | None = None,
-                     ask_type: str = "belief", subject: str | None = None) -> None:
+                     ask_type: str = "belief", subject: str | None = None, held_until: int | None = None) -> None:
     """Record a pending ask and post its Yes/No card. Keeps at most one open ask per
     (conversation, target): an identical open ask is a no-op (no duplicate card), and a
     different proposal for the same target supersedes the old one — its card's ask id is
-    now gone, so a tap on it resolves to a safe no-op. `origin`/`existing_snapshot` tag a
-    judge-raised conflict so resolve can re-validate; `existing` (the current value) rides
-    into the card body so the interface can render existing-vs-proposed."""
+    now gone (withdrawn, with an audit row), so a tap on it resolves to a safe no-op.
+    `origin`/`existing_snapshot` tag a judge-raised conflict so resolve can re-validate; `existing`
+    (the current value) rides into the card body so the interface can render existing-vs-proposed.
+    `held_until`: the card is a question for the agent that raised it first (ask-back): it goes to the outbox,
+    and the owner sees it, only when the hold ends (release: the agent's answer, or the time ran out). Not when
+    it would replace a card the owner already sees: then it goes up at once, as any newer card does."""
     open_ask = await _open_ask_for(conversation_id, kind)
     if open_ask is not None and open_ask["content"] == proposal.content:
         # identical ask already open — no duplicate card; but the action that re-raised it
@@ -1339,12 +1583,17 @@ async def _raise_ask(proposal, *, kind: str, conversation_id: str, author: str,
                 await c.execute("UPDATE pending SET action_id=? WHERE ask_id=?", (_ACTION.get(), open_ask["ask_id"]))
                 await c.commit()
         return
-    if open_ask is not None:
-        await _delete_pending(open_ask["ask_id"])
+    if open_ask is not None and held_until is not None and (open_ask["held_until"] or 0) <= now_ms():
+        held_until = None        # the owner has a card on this record now: the newer one takes its place in view
     ask_id = new_id()
+    if open_ask is not None:
+        await withdraw(open_ask["ask_id"], reason=f"superseded by card {ask_id}: a newer proposal for the same record"
+                                                  f" from {_source(proposal.evidence) or 'a caller'}", by=ask_id)
     await _save_pending(ask_id, proposal, kind=kind, conversation_id=conversation_id,
                         author=author, origin=origin, existing_snapshot=existing_snapshot,
-                        ask_type=ask_type)
+                        ask_type=ask_type, held_until=held_until)
+    if held_until is not None:
+        return                                 # no card in the outbox yet: release() posts it when the hold ends
     await bus.append_renderable(_ask_card(
         ask_id, conversation_id=conversation_id, author=author,
         question=proposal.content, target=kind, note=note, subject=subject,
@@ -1419,7 +1668,7 @@ async def _open_task_card(conversation_id: str, task_id: str):
         return await cur.fetchone()
 
 
-async def _open_ask_for(conversation_id: str, kind: str):
+async def _open_ask_for(conversation_id: str, kind: str, besides: str = ""):
     # a retire ask (`retire:X`) and an update ask (`X`) target the SAME belief — dedup them
     # together, so a "forget X" and an "update X" card can never both be open (approving both
     # would resurrect a just-forgotten belief). Match on the underlying target either way; the
@@ -1428,7 +1677,8 @@ async def _open_ask_for(conversation_id: str, kind: str):
     # ask for `own` are one open question, so a Yes on each can never save it twice
     if kind.startswith("links:"):                # a links ask matches only itself: the note is untouched
         async with _db.get_db() as c:
-            cur = await c.execute("SELECT * FROM pending WHERE conversation_id=? AND kind=? LIMIT 1", (conversation_id, kind))
+            cur = await c.execute("SELECT * FROM pending WHERE conversation_id=? AND kind=? AND ask_id!=? LIMIT 1",
+                                  (conversation_id, kind, besides))
             return await cur.fetchone()
     if kind.startswith("identity:"):
         target = kind.split(":", 2)[2]
@@ -1436,15 +1686,15 @@ async def _open_ask_for(conversation_id: str, kind: str):
         target = kind.split(":", 1)[1] if kind.startswith("retire:") else kind
     async with _db.get_db() as c:
         cur = await c.execute(
-            "SELECT * FROM pending WHERE conversation_id=? AND (kind=? OR kind=? OR kind LIKE ?) LIMIT 1",
-            (conversation_id, target, f"retire:{target}", f"identity:%:{target}"))
+            "SELECT * FROM pending WHERE conversation_id=? AND (kind=? OR kind=? OR kind LIKE ?) AND ask_id!=? LIMIT 1",
+            (conversation_id, target, f"retire:{target}", f"identity:%:{target}", besides))
         return await cur.fetchone()
 
 
 async def _save_pending(ask_id: str, proposal, *, kind: str, conversation_id: str,
                         author: str, origin: str = "consent-stakes",
                         existing_snapshot: str | None = None, ask_type: str = "belief",
-                        conn=None, raised_by: str | None = None) -> None:
+                        conn=None, raised_by: str | None = None, held_until: int | None = None) -> None:
     """Record a pending ask. Pass `conn` to run inside an existing transaction — the
     re-raise uses this to delete the stale ask and save the fresh one together, so a
     mid-write crash cannot lose the proposal. When `conn` is given, the caller commits.
@@ -1456,11 +1706,11 @@ async def _save_pending(ask_id: str, proposal, *, kind: str, conversation_id: st
     params = (ask_id, conversation_id, kind, proposal.content,
               store.evidence_dump(list(proposal.evidence)), author,
               origin, existing_snapshot, getattr(proposal, "at", None), ask_type,
-              json.dumps(meta) if meta else None, _ACTION.get(), raised_by, now_ms())
+              json.dumps(meta) if meta else None, _ACTION.get(), raised_by, now_ms(), held_until)
     sql = ("INSERT OR REPLACE INTO pending "
            "(ask_id, conversation_id, kind, content, evidence, author, origin, "
-           "existing_snapshot, at, ask_type, meta, action_id, raised_by, created_at) "
-           "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+           "existing_snapshot, at, ask_type, meta, action_id, raised_by, created_at, held_until) "
+           "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
     if conn is not None:
         await conn.execute(sql, params)
         return

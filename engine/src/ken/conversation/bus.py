@@ -43,6 +43,14 @@ async def read_outbox(conversation_id: str, after_seq: int = 0) -> list[tuple[in
     return [(r["seq"], _renderable(r)) for r in rows]
 
 
+async def latest(renderable_id: str) -> Renderable | None:
+    """The newest version of one renderable (the same id may recur), or None."""
+    async with _db.get_db() as c:
+        row = await (await c.execute("SELECT * FROM outbox WHERE id=? ORDER BY seq DESC LIMIT 1",
+                                     (renderable_id,))).fetchone()
+    return _renderable(row) if row else None
+
+
 def _renderable(r) -> Renderable:
     return Renderable(
         id=r["id"], conversation_id=r["conversation_id"],

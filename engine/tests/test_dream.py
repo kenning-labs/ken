@@ -146,6 +146,29 @@ async def test_apply_waits_while_an_outside_card_holds_the_record(tmp_path):
     assert (await dream.items())[0]["status"] == "open"
 
 
+async def test_apply_shows_a_held_card_on_the_record_before_it_waits(tmp_path):
+    """A card held for its agent's answer (ask-back) blocks the Apply too, but the owner gets it at once: never a
+    block on a card he cannot see."""
+    from ken.consent import gate
+    from ken.contracts import Evidence, Proposal
+    _, when = await _setup(tmp_path)
+    await dream.run_once(llm=FakeLLM({"tidy": [{"kind": "project", "name": "emigration",
+                                               "add": "The consulate requires a round-trip ticket.", "source": {"event": when}}]}))
+    await gate.apply(Proposal(intent="structured:projects.emigration", content="Moving to Spain instead.",
+                              evidence=[Evidence(ref="x", source="codex")]), conversation_id=bus.MAIN, author="codex")
+    async with db.get_db() as c:
+        await c.execute("UPDATE pending SET held_until=?", (now_ms() + 600_000,))
+        await c.execute("DELETE FROM outbox WHERE kind='ask'")
+        await c.commit()
+    assert await mcp_server.pending_cards() == []
+    (fix,) = await dream.items()
+    out = json.loads(await mcp_server.inbox_apply(fix["id"]))
+    assert out["outcome"] == "blocked" and "answer it first" in out["text"]
+    (card,) = await mcp_server.pending_cards()
+    assert card["raised_by"] == "codex"
+    assert [r.id for _, r in await bus.read_outbox(bus.MAIN, 0) if r.kind.value == "ask"] == [card["card_id"]]
+
+
 async def test_old_dreamer_cards_go_back_and_agents_cannot_apply(tmp_path):
     from ken.consent import gate
     from ken.contracts import Evidence, Proposal

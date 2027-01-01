@@ -174,12 +174,14 @@ Where the reports go:
 
 | The runner finds | A sync goes to | The log line ends with |
 |---|---|---|
-| `ken-tui` next to the `ken` package, or on PATH | Ken Cloud: `ken-tui call tell` and `ken-tui call clarify`, with the sign-in that the terminal app keeps in the Keychain | `via ken-tui` |
+| `ken-tui` next to the `ken` package, or on PATH | `ken-tui call tell` and `ken-tui call clarify`, to the Ken that the terminal app finds: the local engine first (the `http` section of the Ken home's `config.yaml`, which `ken init` writes), else the Ken Cloud sign-in that the app keeps in the Keychain | `via ken-tui` |
 | no `ken-tui` | the engine on this machine, through the Ken home, as `ken decide` does | `via the local engine` |
 
 With `ken-tui`, a report that holds a secret is refused on this machine, before it is sent. The runner keeps no
-token in a file. To use Ken Cloud, build `ken-tui` and sign in once (`tui/README.md`), then run
-`ken hook install <folder>`. When nobody signed in, each sync fails with "Run ken-tui and sign in first".
+token in a file. On a local Ken there is nothing more to set up: `ken init`, then `ken service install` (it keeps
+`ken-mcp --http` running), then `ken hook install <folder>`. When `ken-tui` finds no Ken, each sync fails with "No
+Ken found: run ken init first". On Ken Cloud with nobody signed in, it fails with "Run ken-tui and sign in first"
+(`tui/README.md`).
 
 ## Settings
 

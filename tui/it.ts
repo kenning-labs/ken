@@ -1,9 +1,13 @@
-// The checks of it.sh (read it first): KEN_URL, KEN_TOKEN (the app's token), HQ_TOKEN (an agent) and KEN_DB come from it.
+// The checks of it.sh (read it first): KEN_URL, KEN_TOKEN (the app's token), HQ_TOKEN (an agent), OWNER_TOKEN (http.token
+// in the config.yaml of the temp Ken home), KEN_HOME and KEN_DB come from it.
 import { Database } from "bun:sqlite"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 
-const { KEN_URL, KEN_TOKEN, HQ_TOKEN, KEN_DB } = process.env as Record<string, string>
+const { KEN_URL, KEN_TOKEN, HQ_TOKEN, OWNER_TOKEN, KEN_HOME, KEN_DB } = process.env as Record<string, string>
 const db = new Database(KEN_DB)          // read only by this script; the engine writes it (WAL)
 const row = (sql: string, ...args: any[]) => db.query(sql).get(...args) as any
 let failed = 0
@@ -14,6 +18,30 @@ const never = { screen: () => { throw new Error("no sign-in with KEN_TOKEN") }, 
 const hq = new Client({ name: "hq", version: "1" })
 await hq.connect(new StreamableHTTPClientTransport(new URL(KEN_URL), { requestInit: { headers: { Authorization: `Bearer ${HQ_TOKEN}` } } }))
 const as = async (c: Client, tool: string, args: object) => JSON.parse(((await c.callTool({ name: tool, arguments: args as any })) as any).content[0].text)
+// `ken-tui call` (what the Claude Code hooks run) in its own process, with this environment
+const call = async (env: Record<string, string | undefined>, ...args: string[]) => {
+  const p = Bun.spawn(["bun", "ken.tsx", "call", ...args], { env, stdout: "pipe", stderr: "pipe" })
+  return { code: await p.exited, out: await new Response(p.stdout).text(), err: (await new Response(p.stderr).text()).trim() }
+}
+// the environment with no KEN_URL and no KEN_TOKEN, and KEN_HOME as given: what a bare `ken-tui` sees
+const bare = (home: string) => {
+  const env: Record<string, string | undefined> = { ...process.env, KEN_HOME: home }
+  delete env.KEN_URL; delete env.KEN_TOKEN
+  return env
+}
+// where() in this process, with no KEN_URL, no KEN_TOKEN and this Ken home
+const inBare = <T>(home: string, f: () => T): T => {
+  const kept = { KEN_URL: process.env.KEN_URL, KEN_TOKEN: process.env.KEN_TOKEN, KEN_HOME: process.env.KEN_HOME }
+  delete process.env.KEN_URL; delete process.env.KEN_TOKEN; process.env.KEN_HOME = home
+  try { return f() } finally { for (const [k, v] of Object.entries(kept)) v === undefined ? delete process.env[k] : (process.env[k] = v) }
+}
+const homes: string[] = []
+const home = (config?: string) => {
+  const h = mkdtempSync(join(tmpdir(), "ken-it-"))
+  homes.push(h)
+  if (config) writeFileSync(join(h, "config.yaml"), config)
+  return h
+}
 
 // ---- 1. the data layer with KEN_URL + KEN_TOKEN ----
 const data = await import("./data.ts")
@@ -45,7 +73,21 @@ check(found.tasks?.[0]?.id === build, "find: the question finds its commitment")
 const told = await ken.call("tell", { text: "call the bank on monday", source: data.SOURCE, provenance: "user" })
 check(told.outcome === "no_model", "tell: no model here, and it says so")
 
-// ---- 2. the sign-in, on macOS: OAuth 2.1 + PKCE against a fake gateway in front of the same engine ----
+// ---- 2. where Ken is: the environment, then the local engine of the Ken home, then (section 3) the sign-in ----
+const w = data.where()
+check(w?.url === KEN_URL && w.token === KEN_TOKEN && !w.oauth, "where: KEN_URL and KEN_TOKEN come first")
+const local = inBare(KEN_HOME, data.where)
+check(local?.url === KEN_URL && local.token === OWNER_TOKEN && !local.oauth, "where: no environment, so the engine of the Ken home (http: host, port, token)")
+const any = inBare(home("http:\n  host: '*'\n  port: 9\n"), data.where)
+check(any?.url === "http://127.0.0.1:9/mcp" && !any.token && !any.oauth, `where: host * means this machine (${any?.url})`)
+check(inBare(home("llm: {}\n"), data.where) === null && inBare(home(), data.where) === null, "where: no http section, no config and no sign-in: no Ken")
+const viaHome = await call(bare(KEN_HOME), "tasks")
+check(viaHome.code === 0 && JSON.parse(viaHome.out || "{}").tasks?.length === 1, `ken-tui call with only the Ken home: the local engine answers (${viaHome.err || "ok"})`)
+check(!(viaHome.out + viaHome.err).includes(OWNER_TOKEN), "ken-tui call with only the Ken home prints no token")
+const down = await call(bare(home("http:\n  port: 9\n")), "tasks")
+check(down.code === 1 && down.err.startsWith("ken-tui call: ") && !down.err.includes("\n"), `ken-tui call to an engine that is not running: one line (${down.err})`)
+
+// ---- 3. the sign-in, on macOS: OAuth 2.1 + PKCE against a fake gateway in front of the same engine ----
 if (process.platform === "darwin") {
   const codes = new Map<string, { challenge: string; redirect: string }>(), access = new Set<string>(), refresh = new Set<string>()
   const seen: string[] = [], id = () => crypto.randomUUID().replaceAll("-", "")
@@ -97,15 +139,15 @@ if (process.platform === "darwin") {
   access.clear()                                              // the access token ends (1 h on Ken Cloud)
   check((await oauth.load(ken2)).tasks.length === 1 && seen.at(-1) === "token refresh_token", "an ended access token: refreshed, and the call goes through")
   check(refresh.has(oauth.keychain.read().tokens?.refresh_token), "the Keychain item holds the rotated refresh token")
+  // the Keychain sign-in comes last: with no environment and no config in the Ken home, where() finds it
+  const signed = inBare(home(), oauth.where)
+  check(signed?.url === process.env.KEN_URL && signed.oauth && !signed.token, "where: no environment and no config: the Keychain sign-in")
   // `ken-tui call` (what the Claude Code hooks run) with the same Keychain item: two processes meet an ended access
   // token at the same time, as the open app and a hook can. One refreshes; the other takes the tokens it stored
-  const call = async (...args: string[]) => {
-    const p = Bun.spawn(["bun", "ken.tsx", "call", ...args], { env: { ...process.env }, stdout: "pipe", stderr: "pipe" })      // the env of now: the fake gateway, no KEN_TOKEN
-    return { code: await p.exited, out: await new Response(p.stdout).text(), err: (await new Response(p.stderr).text()).trim() }
-  }
+  const now = () => ({ ...process.env })          // the env of now: the fake gateway, no KEN_TOKEN
   access.clear()
   const before = seen.length
-  const both = await Promise.all([call("tasks"), call("find", JSON.stringify({ query: "head of content" }))])
+  const both = await Promise.all([call(now(), "tasks"), call(now(), "find", JSON.stringify({ query: "head of content" }))])
   check(both.every((r) => r.code === 0) && JSON.parse(both[0].out).tasks.length === 1 && JSON.parse(both[1].out).tasks?.[0]?.id === build,
     `two calls at once both go through (${both.map((r) => r.err || r.code).join(", ")})`)
   check(seen.slice(before).filter((s) => s === "token refresh_token").length === 1, "two calls at once: one refresh")
@@ -113,16 +155,18 @@ if (process.platform === "darwin") {
   check(access.has(live?.access_token) && refresh.has(live?.refresh_token), "two calls at once: the Keychain item holds one valid sign-in")
   check(!JSON.stringify(both).includes(live?.access_token) && !JSON.stringify(both).includes(live?.refresh_token), "ken-tui call prints no token")
   access.clear(); refresh.clear()                             // the sign-in ends on the server
-  const dead = await call("tasks")
+  const dead = await call(now(), "tasks")
   check(dead.code === 1 && dead.err === "ken-tui call: Run ken-tui and sign in first" && !!live && oauth.keychain.read().tokens?.refresh_token === live.refresh_token,
     `a failed refresh: one clear line (${dead.err}), and the stored sign-in stays`)
   screens.length = 0                                          // the owner removes this terminal in Settings
   check((await oauth.load(ken2)).tasks.length === 1 && screens.join(" ") === "signedout signedin", `signed out, then in again: ${screens.join(" ")}`)
   oauth.keychain.remove()
-  const none = await call("tasks")
+  const none = await call(now(), "tasks")
   check(none.code === 1 && none.err === "ken-tui call: Run ken-tui and sign in first", `nobody signed in: ${none.err}`)
   check(!oauth.keychain.read().tokens, "the test Keychain item is deleted")
+  check(inBare(home(), oauth.where) === null, "where: the sign-in is gone, so no Ken")
   gw.stop(true)
 }
+for (const h of homes) rmSync(h, { recursive: true, force: true })
 console.log(failed ? `it.sh: ${failed} failed` : "it.sh: all passed")
 process.exit(failed ? 1 : 0)

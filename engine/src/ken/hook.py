@@ -62,7 +62,7 @@ def _ken() -> str:
     return str(sibling) if sibling.exists() else (shutil.which("ken") or "ken")
 
 
-_OURS = re.compile(r"ken'? hook (stop|precompact)$")
+_OURS = re.compile(r"(?:^|/)ken'? hook (?:stop|precompact)$")      # `ken` or `/path/ken`, never `my-ken`
 
 
 def _ours(h) -> bool:
@@ -219,11 +219,14 @@ def due(state: dict, now: int) -> bool:
 
 
 def _alive(pid) -> bool:
+    """A waiter runs with this pid: the process is there and its command is `ken hook wait` (after a reboot, a
+    pid in the timer file can belong to another process)."""
     try:
-        os.kill(int(pid), 0)
-        return True
-    except (OSError, TypeError, ValueError):
+        out = subprocess.run(["ps", "-p", str(int(pid)), "-o", "command="], capture_output=True, text=True,
+                             timeout=5, check=False)
+    except (OSError, TypeError, ValueError, subprocess.TimeoutExpired):
         return False
+    return " hook wait " in f"{out.stdout.strip()} "
 
 
 def _spawn(*args: str) -> int:
@@ -247,29 +250,35 @@ def on_event(event: str, payload: dict) -> None:
         if now - state.get("last_turn", 0) >= IDLE_MS:
             state["last_sync"] = now       # a new session, or one resumed after a pause: the busy clock starts now
         state.update(cwd=cwd, last_turn=now)
+        save(sid, state)                   # the turn first: a spawn that fails loses nothing
         if event == "stop" and not _alive(state.get("waiter")):
             state["waiter"] = _spawn("wait", sid)
-        save(sid, state)
+            save(sid, state)
     if event == "precompact":
         _spawn("sync", sid)
 
 
 def wait(sid: str) -> None:
     """The waiter: sync when due; stop once the session is idle and synced, or idle after a failed sync (the next
-    turn starts a new waiter, and `retry_at` holds the next try back)."""
+    turn starts a new waiter, and `retry_at` holds the next try back). It takes its pid out of the timer file
+    when it stops."""
+    me = os.getpid()
     while True:
         time.sleep(CHECK_S)
-        state, now = load(sid), _now()
-        if not state or state.get("waiter") != os.getpid():
+        if load(sid).get("waiter") != me:
             return                                       # another waiter took over
-        if due(state, now):
+        if due(load(sid), _now()):
             try:
                 sync(sid)
             except Exception as exc:                     # noqa: BLE001 — sync kept it in the timer file
                 print(f"{time.strftime('%Y-%m-%d %H:%M')} {sid}: the sync failed: {exc}", flush=True)
-            state = load(sid)
-        if now - state.get("last_turn", 0) >= IDLE_MS and not due(state, _now()):
-            return
+        with _locked(sid):                               # the Stop hook checks the waiter under the same lock
+            state, now = load(sid), _now()
+            if state.get("waiter") != me:
+                return
+            if now - state.get("last_turn", 0) >= IDLE_MS and not due(state, now):
+                save(sid, {k: v for k, v in state.items() if k != "waiter"})
+                return
 
 
 # ── the sync ─────────────────────────────────────────────────────────────────────────

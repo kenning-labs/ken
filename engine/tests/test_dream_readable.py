@@ -1,6 +1,7 @@
 """What a person reads: task names, never ids (inbox(readable=true), the web page's view). An AI client gets the
 ids by default, so it can act on the tasks. Ids always stay stored."""
 import json
+from datetime import datetime
 
 from ken import dream, mcp_server
 from ken.contracts import Provenance, StructuredEntry
@@ -9,6 +10,7 @@ from ken.memory import store
 from .test_dream import FakeLLM, _ask, _setup
 
 NAME = "“book the consulate appointment”"
+YEAR = datetime.now().year       # a date in this year reads with no year (util.plain_dates), so the test uses this one
 
 
 def _short(tid: str) -> str:
@@ -19,8 +21,8 @@ def _short(tid: str) -> str:
 
 async def _one_ask(tmp_path):
     task, _ = await _setup(tmp_path)                 # "book the consulate appointment"
-    await dream.run_once(llm=FakeLLM({"asks": [_ask("x", f"Task {task.id}: created 2026-10-28",
-                                                    f"Tasks {_short(task.id)} (2026-10-05): open")]}))
+    await dream.run_once(llm=FakeLLM({"asks": [_ask("x", f"Task {task.id}: created {YEAR}-10-28",
+                                                    f"Tasks {_short(task.id)} ({YEAR}-10-05): open")]}))
     (item,) = await dream.items()
     return task.id, item
 

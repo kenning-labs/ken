@@ -222,7 +222,7 @@ def _alive(pid) -> bool:
     """A waiter runs with this pid: the process is there and its command is `ken hook wait` (after a reboot, a
     pid in the timer file can belong to another process)."""
     try:
-        out = subprocess.run(["ps", "-p", str(int(pid)), "-o", "command="], capture_output=True, text=True,
+        out = subprocess.run(["ps", "-ww", "-p", str(int(pid)), "-o", "command="], capture_output=True, text=True,
                              timeout=5, check=False)
     except (OSError, TypeError, ValueError, subprocess.TimeoutExpired):
         return False

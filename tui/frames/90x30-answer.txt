@@ -1,0 +1,30 @@
+   ▄▄▀▀▀▀▄▄    ken                                                         console  chat
+  █   ██   █   Fri 1 Jan · synced 14:20
+   ▀▀▄▄▄▄▀▀
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   › when is my dentist appointment?
+
+  • Dentist check-up: Sat 2 Jan at 11:00, 60 min.
+     └ from Ken chat
+
+   › who is artem
+
+  • Artem: Co-founder of Kenning Labs; owns the bench
+     └ from Ken chat, Sat 14 Nov
+
+   ›   Tell Ken something, or ask
+  enter send   tab console

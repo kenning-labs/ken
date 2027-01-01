@@ -1,0 +1,108 @@
+// The checks of it.sh (read it first): KEN_URL, KEN_TOKEN (the app's token), HQ_TOKEN (an agent) and KEN_DB come from it.
+import { Database } from "bun:sqlite"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+
+const { KEN_URL, KEN_TOKEN, HQ_TOKEN, KEN_DB } = process.env as Record<string, string>
+const db = new Database(KEN_DB)          // read only by this script; the engine writes it (WAL)
+const row = (sql: string, ...args: any[]) => db.query(sql).get(...args) as any
+let failed = 0
+const check = (ok: unknown, what: string) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if (!ok) failed++ }
+const never = { screen: () => { throw new Error("no sign-in with KEN_TOKEN") }, again: async () => {} }
+
+// an agent's own client, to seed what an agent writes
+const hq = new Client({ name: "hq", version: "1" })
+await hq.connect(new StreamableHTTPClientTransport(new URL(KEN_URL), { requestInit: { headers: { Authorization: `Bearer ${HQ_TOKEN}` } } }))
+const as = async (c: Client, tool: string, args: object) => JSON.parse(((await c.callTool({ name: tool, arguments: args as any })) as any).content[0].text)
+
+// ---- 1. the data layer with KEN_URL + KEN_TOKEN ----
+const data = await import("./data.ts")
+const ken = await data.session(never)
+const add = (text: string) => ken.call("add_task", { text, source: data.SOURCE, provenance: "user" })
+for (const text of ["Build head of content", "Dentist check-up"]) {
+  const r = await add(text)
+  check(!r.cards.length && row("SELECT 1 AS x FROM tasks WHERE text = ?", text), `add_task as the owner: ${r.outcome}, no card`)
+}
+const build = row("SELECT id FROM tasks WHERE text = 'Build head of content'").id
+const dentist = row("SELECT id FROM tasks WHERE text = 'Dentist check-up'").id
+const moved = await as(hq, "reschedule_task", { task_id: build, deadline: "2030-01-07T10:00", source: "session hq" })
+check(moved.outcome === "pending" && moved.cards.length === 1, "an agent's reschedule raises one card")
+const d = await data.load(ken)
+check(d.tasks.length === 2 && d.tasks.every((t) => t.day === 99 && !t.done), "load: two open commitments with no date")
+const card = d.cards[0]
+check(d.cards.length === 1 && card.from === "hq" && card.q === "Move this task?" && card.yes === "Move it", `load: the card from hq (${card?.row})`)
+check(d.lately[0]?.who === "hq" && d.lately[0].text.startsWith("asked: Move this task?"), "load: Lately names what hq asked")
+
+const yes = await ken.call("answer", { card_id: card.id, approved: true })
+check(!["forbidden", "no_such_card", "app_only", "queued"].includes(yes.outcome), `answer: ${yes.outcome}`)
+check(!row("SELECT 1 AS x FROM pending WHERE ask_id = ?", card.id), "db: the card is no longer open")
+check(row("SELECT deadline FROM tasks WHERE id = ?", build).deadline === new Date(2030, 0, 7, 10).getTime(), "db: the commitment moved to 7 Jan 2030 10:00")
+const done = await ken.call("complete_task", { task_id: dentist, source: data.SOURCE, provenance: "user" })
+check(row("SELECT status FROM tasks WHERE id = ?", dentist).status === "done", `db: done (${done.outcome})`)
+check((await data.load(ken)).cards.length === 0, "load: nothing waits")
+const found = await ken.call("find", { query: "when is the head of content build" })
+check(found.tasks?.[0]?.id === build, "find: the question finds its commitment")
+const told = await ken.call("tell", { text: "call the bank on monday", source: data.SOURCE, provenance: "user" })
+check(told.outcome === "no_model", "tell: no model here, and it says so")
+
+// ---- 2. the sign-in, on macOS: OAuth 2.1 + PKCE against a fake gateway in front of the same engine ----
+if (process.platform === "darwin") {
+  const codes = new Map<string, { challenge: string; redirect: string }>(), access = new Set<string>(), refresh = new Set<string>()
+  const seen: string[] = [], id = () => crypto.randomUUID().replaceAll("-", "")
+  const gw = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    const u = new URL(req.url), base = `http://127.0.0.1:${gw.port}`, json = (o: object, status = 200) => Response.json(o, { status })
+    if (u.pathname === "/.well-known/oauth-protected-resource/mcp") return json({ resource: `${base}/mcp`, authorization_servers: [`${base}/`], scopes_supported: ["ken"] })
+    if (u.pathname === "/.well-known/oauth-authorization-server") return json({ issuer: `${base}/`, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`,
+      registration_endpoint: `${base}/register`, response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"],
+      code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"] })
+    if (u.pathname === "/register") { const m = await req.json(); seen.push(`register ${m.client_name}`); return json({ ...m, client_id: "c-1", client_id_issued_at: 1 }, 201) }
+    if (u.pathname === "/authorize") {                           // the owner clicks Approve at once
+      const p = u.searchParams, redirect = p.get("redirect_uri")!, code = id()
+      if (!/^http:\/\/127\.0\.0\.1:\d+\/callback$/.test(redirect) || p.get("code_challenge_method") !== "S256") return json({ error: "invalid_request" }, 400)
+      codes.set(code, { challenge: p.get("code_challenge")!, redirect })
+      return Response.redirect(`${redirect}?code=${code}&state=${p.get("state")}&iss=${encodeURIComponent(`${base}/`)}`, 302)
+    }
+    if (u.pathname === "/token") {
+      const f = new URLSearchParams(await req.text()), issue = () => { const a = id(), r = id(); access.add(a); refresh.add(r); return json({ access_token: a, token_type: "Bearer", expires_in: 3600, refresh_token: r }) }
+      seen.push(`token ${f.get("grant_type")}`)
+      if (f.get("grant_type") === "refresh_token") return refresh.delete(f.get("refresh_token")!) ? issue() : json({ error: "invalid_grant" }, 400)
+      const c = codes.get(f.get("code")!)
+      codes.delete(f.get("code")!)
+      const pkce = c && new Bun.CryptoHasher("sha256").update(f.get("code_verifier")!).digest("base64url") === c.challenge
+      return pkce && f.get("redirect_uri") === c.redirect ? issue() : json({ error: "invalid_grant" }, 400)
+    }
+    if (u.pathname === "/mcp") {                                 // as the gateway: an OAuth token in, the engine's token out
+      if (!access.has((req.headers.get("authorization") || "").slice(7)))
+        return new Response("sign in", { status: 401, headers: { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` } })
+      const headers = new Headers(req.headers)
+      headers.set("authorization", `Bearer ${KEN_TOKEN}`)
+      headers.delete("host")
+      const r = await fetch(KEN_URL, { method: req.method, headers, body: req.method === "GET" ? undefined : await req.arrayBuffer() })
+      return new Response(r.body, { status: r.status, headers: r.headers })
+    }
+    return new Response("not found", { status: 404 })
+  } })
+  process.env.KEN_URL = `http://127.0.0.1:${gw.port}/mcp`
+  delete process.env.KEN_TOKEN
+  const oauth = await import("./data.ts?oauth")             // a fresh copy of the module, with the fake gateway's address
+  oauth.keychain.remove()
+  const screens: string[] = []
+  const ui = { screen: (s: string, url?: string) => { screens.push(s); if (url) void fetch(url) }, again: async () => {} }  // fetch follows the redirect to the app's loopback
+  const ken2 = await oauth.session(ui as any)
+  check(screens.join(" ") === "signin signedin", `sign-in: ${screens.join(" ")}`)
+  check(seen.join(", ") === "register Ken terminal, token authorization_code", `the gateway saw: ${seen.join(", ")}`)
+  check((await oauth.load(ken2)).tasks.length === 1, "signed in: the same engine answers")
+  const kept = oauth.keychain.read()
+  check(kept.client?.client_id === "c-1" && access.has(kept.tokens?.access_token) && refresh.has(kept.tokens?.refresh_token), "the Keychain item holds the client and the live tokens")
+  access.clear()                                              // the access token ends (1 h on Ken Cloud)
+  check((await oauth.load(ken2)).tasks.length === 1 && seen.at(-1) === "token refresh_token", "an ended access token: refreshed, and the call goes through")
+  check(refresh.has(oauth.keychain.read().tokens?.refresh_token), "the Keychain item holds the rotated refresh token")
+  access.clear(); refresh.clear()                             // the owner removes this terminal in Settings
+  screens.length = 0
+  check((await oauth.load(ken2)).tasks.length === 1 && screens.join(" ") === "signedout signedin", `signed out, then in again: ${screens.join(" ")}`)
+  oauth.keychain.remove()
+  check(!oauth.keychain.read().tokens, "the test Keychain item is deleted")
+  gw.stop(true)
+}
+console.log(failed ? `it.sh: ${failed} failed` : "it.sh: all passed")
+process.exit(failed ? 1 : 0)

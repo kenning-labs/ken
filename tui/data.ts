@@ -1,0 +1,201 @@
+// Ken over MCP for the terminal app: the session (OAuth 2.1 sign-in, or KEN_URL + KEN_TOKEN), the dates, and the
+// engine's rows in the shape the screens draw. Only existing MCP tools (engine/src/ken/mcp_server.py).
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
+
+export const KEN_URL = process.env.KEN_URL || "https://api.kenninglabs.com/mcp"
+export const SOURCE = "Ken terminal"          // one source tag for every write of this app
+
+// ---- dates: local wall clock, as the engine writes them ("2027-01-01T14:20"); KEN_NOW fixes it for tests ----
+const pad = (n: number) => String(n).padStart(2, "0")
+export const clock = () => {
+  if (process.env.KEN_NOW) return process.env.KEN_NOW.slice(0, 16)
+  const d = new Date()
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+const dayNo = (iso: string) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const dt = (o: number) => new Date((dayNo(clock()) + o) * 864e5)
+export const off = (iso: string) => dayNo(iso) - dayNo(clock())          // days from today
+export const short = (o: number) => `${DOW[dt(o).getUTCDay()]} ${dt(o).getUTCDate()}`
+export const date = (o: number) => `${short(o)} ${MON[dt(o).getUTCMonth()]}`          // "Fri 1 Jan"
+export const long = (o: number) => (o === 0 ? "today" : date(o))
+export const hhmm = () => clock().slice(11, 16)
+export const ago = (iso: string) => (off(iso) === 0 && iso.length > 10 ? iso.slice(11, 16) : long(off(iso)))   // today: the time
+
+// ---- the rows the screens draw ----
+export type Task = { id: string; title: string; day: number; time?: string; min?: number; due?: boolean; late?: number
+  project: string; owner?: string; from: string; last?: string; done?: boolean }
+export type Card = { id: string; from: string; at: string; tag: string; q: string; row: string; now?: string; prop?: string
+  fields?: [string, string][]; why?: string; src?: string; yes: string; no: string; ifYes: string; ifNo: string; did: [string, string]; born?: number }
+export type Act = { at: string; who: string; text: string; born?: number }
+
+const isUrl = (s: string) => /^https?:\/\//.test(s || "")
+export const source = (ev: any[] = []) => ev.map((e) => (isUrl(e.ref) ? e.ref : e.source)).find((s) => s && !s.startsWith("mcp:"))
+const dot = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`)
+
+export function task(r: any, done = false): Task {
+  const late = r.lane === "overdue" && r.deadline                  // only a deadline can be late
+  const slot = !late && r.slot?.start
+  const at = slot ? r.slot.start : r.deadline
+  return { id: r.id, title: r.text, day: at ? off(at) : 99, time: slot ? r.slot.start.slice(11, 16) : undefined,
+    min: slot ? r.slot.minutes : undefined, due: !slot && !!r.deadline, late: late ? Math.max(0, -off(r.deadline)) : undefined,
+    project: r.project ?? "none", owner: r.owner ?? undefined, done,
+    from: [source(r.evidence), r.created && ago(r.created)].filter(Boolean).join(", "),
+    last: r.last_report ? `${r.last_report.what}, ${ago(r.last_report.when)}` : undefined }
+}
+
+export const who = (c: any) => (c.who === "ken" ? "Ken" : c.who === "owner" ? "you" : c.who || "an agent")
+
+export function card(c: any): Card {
+  const q = c.show.question, prop = c.question && c.question !== q ? String(c.question) : undefined
+  const held = /^(identity:|[^:]*$)/.test(c.kind) ? c.current ?? c.existing : null      // the value a yes changes
+  const fields: [string, string][] = c.agent ? [["Platform", c.agent.platform || "not given"], ["Rights", (c.agent.rights || []).join(", ")]]
+    : c.items ? [["Items", c.items.map((i: any) => i.name).join(", ")]] : []
+  return { id: c.card_id, from: who(c), at: off(c.at) === 0 ? c.at.slice(11, 16) : short(off(c.at)), tag: c.title, q,
+    row: prop && !c.agent ? `${q} ${prop}` : q, now: held ?? undefined, prop: c.agent || c.items ? undefined : prop,
+    fields, why: c.note || undefined, src: source(c.evidence), yes: c.show.yes, no: c.show.no,
+    ifYes: c.show.effect[0], ifNo: c.show.effect[1], did: [dot(c.show.done[0]), dot(c.show.done[1])] }
+}
+
+const VERB: Record<string, string> = { created: "added", updated: "updated", done: "marked done", dropped: "dropped",
+  rescheduled: "moved", assigned: "assigned", linked: "linked", unlinked: "unlinked", forgotten: "forgot" }
+
+// Lately: the agents' last 3 actions today, newest first: their changes, and the cards they raised
+export function lately(changes: any[], cards: any[]): Act[] {
+  const acts = [...changes.filter((r) => r.by === "agent" && VERB[r.change]).map((r) => ({ at: r.at, who: r.who || "an agent", text: `${VERB[r.change]} "${r.entry}"` })),
+    ...cards.filter((c) => !["ken", "owner"].includes(c.who) && off(c.at) === 0).map((c) => ({ at: c.at, who: who(c), text: `asked: ${card(c).row}` }))]
+  return acts.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3).map((a) => ({ ...a, at: a.at.slice(11, 16) }))
+}
+
+// ---- the session ----
+export type Ken = { call: (tool: string, args?: object, timeout?: number) => Promise<any> }
+// the sign-in screens: screen() with the authorize link opens the browser on it; again() waits for enter
+export type Ui = { screen: (s: "signin" | "signedout" | "expired" | "signedin", url?: string) => void; again: () => Promise<void> }
+
+export async function load(ken: Ken) {
+  const [t, c, ch] = await Promise.all([ken.call("tasks"), ken.call("cards"), ken.call("changes")])
+  const open = c.cards.filter((x: any) => x.status === "open")
+  return { tasks: [...t.tasks.map((r: any) => task(r)), ...t.done_slots.map((r: any) => task(r, true))],
+    cards: open.map(card), lately: lately(ch.changes || [], open) }
+}
+
+export async function session(ui: Ui): Promise<Ken> {
+  let client: Client | null = null, signing: Promise<void> | null = null
+  const token = process.env.KEN_TOKEN, auth = token ? null : oauth(ui)
+  const connect = async () => {
+    client?.close().catch(() => {})
+    client = new Client({ name: "ken-tui", version: "1" })
+    await client.connect(new StreamableHTTPClientTransport(new URL(KEN_URL), token
+      ? { requestInit: { headers: { Authorization: `Bearer ${token}` } } } : { authProvider: auth!.provider }))
+  }
+  const signIn = () => (signing ??= auth!.signIn(connect).finally(() => { signing = null }))
+  const once = async (tool: string, args: object, timeout: number) => {
+    const r: any = await client!.callTool({ name: tool, arguments: args as any }, undefined, { timeout })
+    const text = r.content?.[0]?.text ?? "{}"
+    if (r.isError) throw Object.assign(new Error(text), { tool: true })          // Ken answered: no second try
+    return JSON.parse(text)
+  }
+  const run = async (tool: string, args: object, timeout: number) => {
+    try {
+      if (!client) throw new Error("not connected")
+      return await once(tool, args, timeout)
+    } catch (e: any) {
+      if (e.tool) throw e
+      // signed out (the access was removed, or the refresh token ended): sign in again. Else the session was
+      // lost (a restarted engine, a network gap): connect again, once
+      if (e instanceof UnauthorizedError && auth) await signIn()
+      else await connect().catch(async (e2) => { if (e2 instanceof UnauthorizedError && auth) await signIn(); else throw e2 })
+      return once(tool, args, timeout)
+    }
+  }
+  // one call at a time: two calls that meet an expired access token would both spend the one refresh token (it
+  // rotates), and the second would sign this terminal out
+  let queue: Promise<unknown> = Promise.resolve()
+  const call = (tool: string, args: object = {}, timeout = 60_000) => {
+    const next = queue.then(() => run(tool, args, timeout), () => run(tool, args, timeout))
+    queue = next.catch(() => {})
+    return next
+  }
+  try {
+    await connect()
+  } catch (e) {
+    if (!(e instanceof UnauthorizedError && auth)) throw e
+    await signIn()
+  }
+  return { call }
+}
+
+// ---- OAuth 2.1 with Ken Cloud: discovery, dynamic registration, PKCE (the MCP SDK does the protocol), a loopback
+// redirect on a free port (the gateway ignores the port), and one Keychain item for the client and its tokens ----
+const ITEM = "ken-tui", ACCOUNT = new URL(KEN_URL).host
+type Saved = { client?: any; tokens?: any }
+export const keychain = {
+  read(): Saved {
+    const r = Bun.spawnSync(["security", "find-generic-password", "-s", ITEM, "-a", ACCOUNT, "-w"], { stderr: "ignore" })
+    try { return r.exitCode === 0 ? JSON.parse(r.stdout.toString()) : {} } catch { return {} }
+  },
+  write(s: Saved) {     // the secret goes in on stdin, in hex: never in an argument that `ps` shows
+    const hex = Buffer.from(JSON.stringify(s)).toString("hex")
+    Bun.spawnSync(["security", "-i"], { stdin: Buffer.from(`add-generic-password -U -s ${ITEM} -a ${ACCOUNT} -X ${hex}\n`), stdout: "ignore", stderr: "ignore" })
+  },
+  remove() { Bun.spawnSync(["security", "delete-generic-password", "-s", ITEM, "-a", ACCOUNT], { stdout: "ignore", stderr: "ignore" }) },
+}
+
+function oauth(ui: Ui) {
+  let saved = keychain.read(), had = !!saved.tokens, verifier = "", state = "", listen: ReturnType<typeof Bun.serve> | null = null
+  let got: (code: string | null) => void = () => {}, link = ""
+  const stop = () => { listen?.stop(true); listen = null }
+  const redirect = () => {                                  // the loopback callback, started when the SDK asks for it
+    listen ??= Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+      const u = new URL(req.url)
+      if (u.pathname !== "/callback" || !state || u.searchParams.get("state") !== state) return new Response("Not found", { status: 404 })
+      const code = u.searchParams.get("code")
+      got(code)
+      return new Response(code ? "Signed in. Go back to the terminal." : "Not signed in. Go back to the terminal.",
+        { headers: { "content-type": "text/plain; charset=utf-8" } })
+    } })
+    return `http://127.0.0.1:${listen.port}/callback`
+  }
+  const provider: OAuthClientProvider = {
+    get redirectUrl() { return redirect() },
+    get clientMetadata() {
+      return { client_name: "Ken terminal", redirect_uris: [redirect()], grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"], token_endpoint_auth_method: "none" }
+    },
+    state: () => (state = crypto.randomUUID()),
+    clientInformation: () => saved.client,
+    saveClientInformation: (c) => { saved = { ...saved, client: c }; keychain.write(saved) },
+    tokens: () => saved.tokens,
+    saveTokens: (t) => { saved = { ...saved, tokens: t }; had = true; keychain.write(saved); stop() },
+    invalidateCredentials: (scope) => {
+      saved = scope === "all" ? {} : scope === "client" ? { tokens: saved.tokens } : scope === "tokens" ? { client: saved.client } : saved
+      keychain.write(saved)
+    },
+    redirectToAuthorization: (url) => { link = url.toString() },
+    saveCodeVerifier: (v) => { verifier = v },
+    codeVerifier: () => verifier,
+  }
+  // the browser part: the SDK has made the authorize link (redirectToAuthorization); open it, wait for the code
+  // (10 min: the gateway's pending request lives as long), then trade it for tokens and connect
+  async function signIn(connect: () => Promise<void>) {
+    for (;;) {
+      if (!link) await connect().catch((e) => { if (!(e instanceof UnauthorizedError)) throw e })
+      if (!link) return                                       // a refresh did it: connected
+      const url = link
+      const code = new Promise<string | null>((r) => { got = r; setTimeout(() => r(null), 600_000).unref() })
+      ui.screen(had ? "signedout" : "signin", url)
+      const c = await code
+      link = ""
+      if (!c) { stop(); ui.screen("expired"); await ui.again(); continue }
+      const t = new StreamableHTTPClientTransport(new URL(KEN_URL), { authProvider: provider })
+      await t.finishAuth(c)
+      await connect()
+      ui.screen("signedin")
+      return
+    }
+  }
+  return { provider, signIn }
+}

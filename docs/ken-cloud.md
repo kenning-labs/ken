@@ -35,7 +35,7 @@ people and projects. You say yes or no.
 - **Model calls:** the text of a write goes to DeepSeek and to OpenAI, under our accounts, so it can
   be judged. Ken's chat and its overnight check run on DeepSeek.
 - **Payment:** Creem, our reseller, handles it. We never see your card.
-- **Leaving:** cancel any time. Ask us for your database file, and run it with `ken` on your own
+- **Leaving:** cancel any time. Ask us for your database file, and run it with `ken run` on your own
   machine. A download button in the app is not built yet.
 
 [Privacy](https://kenninglabs.com/privacy) · [Terms](https://kenninglabs.com/terms)

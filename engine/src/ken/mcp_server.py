@@ -68,8 +68,8 @@ from .util import (
 
 _MAX_TEXT = 2000
 _MAX_SOURCE = 60
-NO_REPLY = "(no reply yet — is an engine running? start it with `ken`)"
-QUEUED_NO_ENGINE = ("queued: the engine is not running, so this applies when the engine starts (`ken`) — "
+NO_REPLY = "(no reply yet — is an engine running? start it with `ken run`)"
+QUEUED_NO_ENGINE = ("queued: the engine is not running, so this applies when the engine starts (`ken run`) — "
                     "do not retry it")
 QUEUED = "queued: the engine is busy and applies this when it gets to it — do not retry it"
 CARD_RAISED = "the built-in assistant raised a consent card — relay it to the user and decide(card_id, approved)"

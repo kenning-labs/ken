@@ -63,7 +63,7 @@ Your data is in `~/.ken` (or `KEN_HOME`): one `config.yaml` and one SQLite file,
 you. If Claude Code already has a server named `ken` (for example Ken Cloud), `ken init` keeps it
 and adds this engine as `ken-local`.
 
-**Without the service**, run `ken` in a terminal and keep it open. Writes wait for the engine:
+**Without the service**, run `ken run` in a terminal and keep it open. Writes wait for the engine:
 with the engine stopped, a write returns `queued` and applies when the engine starts.
 
 ## 3. Connect your agents

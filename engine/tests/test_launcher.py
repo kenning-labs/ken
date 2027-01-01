@@ -30,6 +30,48 @@ def test_no_subcommand_is_the_engine():
     assert build_parser().parse_args([]).cmd is None      # main() treats None as `run`
 
 
+def _bare_ken(monkeypatch, tmp_path, tty: bool, app: str | None):
+    """Run main() as a bare `ken`, on a temp home; return what it started: ("app", path) or ("engine", None)."""
+    import sys
+
+    import ken.__main__ as m
+
+    class Done(Exception):
+        pass
+
+    def execv(path, argv):
+        raise Done("app", path)
+
+    async def engine(interval):
+        raise Done("engine", None)
+
+    db.configure(str(tmp_path / "ken.db"))
+    monkeypatch.setattr(sys, "argv", ["ken"])
+    for f in ("stdin", "stdout"):
+        monkeypatch.setattr(getattr(sys, f), "isatty", lambda: tty)
+    monkeypatch.setattr(m, "_tui", lambda: app)
+    monkeypatch.setattr(m.os, "execv", execv)
+    monkeypatch.setattr(m, "run", engine)
+    try:
+        m.main()
+    except Done as d:
+        return d.args
+    raise AssertionError("main() started nothing")
+
+
+def test_bare_ken_in_a_terminal_opens_the_app(monkeypatch, tmp_path):
+    assert _bare_ken(monkeypatch, tmp_path, tty=True, app="/opt/ken-tui") == ("app", "/opt/ken-tui")
+
+
+def test_bare_ken_with_no_terminal_is_the_engine(monkeypatch, tmp_path):
+    # scripts, services and pipes that run a bare `ken` keep the engine
+    assert _bare_ken(monkeypatch, tmp_path, tty=False, app="/opt/ken-tui") == ("engine", None)
+
+
+def test_bare_ken_with_no_app_is_the_engine(monkeypatch, tmp_path):
+    assert _bare_ken(monkeypatch, tmp_path, tty=True, app=None) == ("engine", None)
+
+
 def test_cards_and_decide_route():
     assert build_parser().parse_args(["cards"]).cmd == "cards"
     ns = build_parser().parse_args(["decide", "abc", "yes", "--edited", "x"])

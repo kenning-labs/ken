@@ -1,6 +1,7 @@
-"""`ken` — the one command. With no subcommand it runs the engine:
+"""`ken` — the one command. With no subcommand it opens the terminal app when it can, else it runs the engine:
 
-  ken                 the long-lived tick loop (== run)
+  ken                 the terminal app (`ken-tui`, built from tui/) when stdin and stdout are a terminal and the
+                      app is installed; else the long-lived tick loop (== run), as scripts and services expect
   ken run             start the long-lived tick loop
   ken serve           alias of `run` — the always-on headless engine
   ken init            first-time setup: home, database, model, Claude Code, background service
@@ -18,8 +19,8 @@
   ken status          the engine's heartbeat and the memory counts
   ken hook install|uninstall FOLDER   Claude Code hooks in one project: its sessions sync a short report to Ken
 
-There is no terminal UI: the interfaces are the MCP server (`ken-mcp`) and any client
-that reads the outbox and writes the inbox. Everything shares one SQLite file (~/.ken/ken.db).
+The interfaces are the MCP server (`ken-mcp`), the terminal app (a client of that MCP server),
+and any client that reads the outbox and writes the inbox. Everything shares one SQLite file (~/.ken/ken.db).
 """
 from __future__ import annotations
 
@@ -185,7 +186,7 @@ def _cmd_decide(card_id: str, answer: str, edited: str) -> None:
     async def _go() -> None:
         await db.init_db()
         if not db.engine_is_running():         # fail fast: never queue an answer to apply later, unseen
-            print("no engine running — start `ken` first, then decide")
+            print("no engine running — start `ken run` first, then decide")
             return
         out = json.loads(await decide(card_id, answer == "yes", edited=edited or ""))
         print(f"{out['outcome']}" + (f" — {out['text']}" if out.get("text") else ""))
@@ -559,7 +560,7 @@ def _offer_service(args) -> bool:
         ok = service.main("install") == 0
     if not ok:
         print(said.getvalue(), end="")
-        _say("no", "could not install the background service (see above). Start the engine by hand: ken")
+        _say("no", "could not install the background service (see above). Start the engine by hand: ken run")
         return False
     log = next((ln.split("log:", 1)[1].strip() for ln in said.getvalue().splitlines() if "log:" in ln), "")
     _say("ok", "runs now and at every login" + (f"\nlog: {_tilde(log)}" if log else ""))
@@ -621,7 +622,7 @@ def _summary(running: bool, llm: dict, name: str | None, by_hand: str) -> None:
             ("Data", f"{_tilde(db.db_path().parent)} (only you can read it)"),
             ("Model", _model_label(llm)),
             ("Apps", f"Claude Code → `{name}`" if name else "not connected yet")]
-    steps = [] if running else ["Start the engine: `ken` (keep it running)."]
+    steps = [] if running else ["Start the engine: `ken run` (keep it running)."]
     if name:
         steps.append('In Claude Code, say: "set up my world".'
                      + ("" if name == "ken" else f" (There Ken is the `{name}` server.)"))
@@ -727,8 +728,18 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _tui() -> str | None:
+    """The terminal app: the `ken-tui` binary next to this package, else on PATH."""
+    here = Path(__file__).with_name("ken-tui")
+    return str(here) if os.access(here, os.X_OK) else shutil.which("ken-tui")
+
+
 def main() -> None:
     args = build_parser().parse_args()
+
+    # a bare `ken` typed in a terminal opens the app; with no terminal (a script, a service) it stays the engine
+    if args.cmd is None and sys.stdin.isatty() and sys.stdout.isatty() and (tui := _tui()):
+        os.execv(tui, [tui])
 
     if getattr(args, "db", None):
         db.configure(args.db)

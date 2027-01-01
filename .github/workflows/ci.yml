@@ -40,6 +40,19 @@ jobs:
           path: engine/src/ken/web
           if-no-files-found: error
 
+  tui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile
+      - run: ./check.sh
+
   test:
     needs: ui                    # the static-serving tests read the real build
     runs-on: ubuntu-latest

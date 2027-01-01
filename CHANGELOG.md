@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- The terminal app: `tui/`, one binary (`ken-tui`, Bun and OpenTUI). It shows the console (the cards that wait for
+  you, today, the next 7 days, and the last 3 things your agents did) and a chat with Ken. Press `y` or `n` to answer
+  a card, `x` to mark a commitment done, and `z` in the next 5 seconds to undo it. The app sends each answer 5
+  seconds after the key; on quit it sends what still waits. It reads and writes Ken Cloud over MCP only. The first
+  run signs in with OAuth in the browser (PKCE, a loopback redirect), and the tokens go in the macOS Keychain
+  (item `ken-tui`). `KEN_URL` and `KEN_TOKEN` point it at another engine with a plain token. A question in the chat
+  is answered from `find` and `who_is`, with no model; other text goes to `tell`. See `tui/README.md`.
+  - A bare `ken` in a terminal now opens the app when `ken-tui` is next to the package or on PATH. With no terminal
+    (a script, a service, a pipe), or with no app, a bare `ken` runs the engine as before. The hints that said "run
+    `ken`" to start the engine now say `ken run`.
 - Claude Code keeps Ken current: `ken hook install <project folder>`.
   - It writes a Stop and a PreCompact hook into that folder's `.claude/settings.local.json`, not into
     `settings.json`: the hooks hold this machine's paths, and a repo often commits `settings.json`. It changes no

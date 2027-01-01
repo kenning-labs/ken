@@ -1,0 +1,60 @@
+{
+  "_": "Sample data for frame.tsx and check.sh, in the wire shapes of the engine's MCP tools. Today is Fri 1 Jan 2027, 14:20 (KEN_NOW). Fake names and words.",
+  "tasks": {
+    "tasks": [
+      { "id": "t1", "text": "Send Artem the bench notes", "deadline": "2026-12-29", "project": "Ken", "owner": null, "owner_type": null, "lane": "overdue",
+        "evidence": [{ "ref": "a1", "source": "Ken chat" }], "created": "2026-12-22T10:05", "last_report": null },
+      { "id": "t2", "text": "Renew the fly.io card", "deadline": "2027-01-01", "project": "Money", "owner": "finances", "owner_type": "agent", "lane": "today",
+        "evidence": [{ "ref": "a2", "source": "finances" }], "created": "2026-12-30T09:00", "last_report": null },
+      { "id": "t4", "text": "Build head of content", "deadline": null, "slot": { "start": "2027-01-01T16:00", "minutes": 60 }, "project": "Personal brand", "owner": null, "owner_type": null, "lane": "someday",
+        "evidence": [{ "ref": "a4", "source": "session hq" }], "created": "2026-12-28T11:30", "last_report": { "what": "hq asks to move it", "when": "2027-01-01T14:02" } },
+      { "id": "t5", "text": "Plan the week", "deadline": null, "slot": { "start": "2027-01-01T18:30", "minutes": 30 }, "project": null, "owner": null, "owner_type": null, "lane": "someday",
+        "evidence": [{ "ref": "a5", "source": "Ken chat" }], "created": "2026-12-27T19:00", "last_report": null },
+      { "id": "t6", "text": "Dentist check-up", "deadline": null, "slot": { "start": "2027-01-02T11:00", "minutes": 60 }, "project": "Health", "owner": null, "owner_type": null, "lane": "someday",
+        "evidence": [{ "ref": "a6", "source": "Ken chat" }], "created": "2026-12-20T08:40", "last_report": null },
+      { "id": "t7", "text": "Tax return draft", "deadline": "2027-01-04", "project": "Money", "owner": "finances", "owner_type": "agent", "lane": "this week",
+        "evidence": [{ "ref": "a7", "source": "finances" }], "created": "2026-12-18T10:00", "last_report": { "what": "finances moved the deadline from Thu 7 Jan", "when": "2027-01-01T09:12" } },
+      { "id": "t8", "text": "Record the Ken TUI demo", "deadline": null, "slot": { "start": "2027-01-06T09:30", "minutes": 45 }, "project": "Personal brand", "owner": null, "owner_type": null, "lane": "someday",
+        "evidence": [{ "ref": "a8", "source": "hq" }], "created": "2027-01-01T13:10", "last_report": null },
+      { "id": "t9", "text": "Share the Q1 plan", "deadline": null, "project": "Ken", "owner": "Artem", "owner_type": "person", "lane": "someday",
+        "evidence": [{ "ref": "a9", "source": "Ken chat" }], "created": "2026-12-30T17:00", "last_report": null }
+    ],
+    "done_slots": [
+      { "id": "t3", "text": "Review the Grok Bot radar", "deadline": null, "slot": { "start": "2027-01-01T11:30", "minutes": 30 }, "project": "Personal brand", "owner": null, "owner_type": null,
+        "status": "done", "evidence": [{ "ref": "a3", "source": "grok-bot" }], "created": "2026-12-31T21:00", "last_report": null }
+    ]
+  },
+  "cards": {
+    "cards": [
+      { "card_id": "c3", "status": "open", "question": "Advisor at Kenning Labs", "kind": "people.artem", "title": "Update person", "type": "belief", "raised_by": "dreamer", "who": "dreamer",
+        "existing": "Co-founder of Kenning Labs", "current": "Co-founder of Kenning Labs", "subject": "Artem", "note": "the overnight run, while it merged duplicate people",
+        "evidence": [{ "ref": "e3", "source": "dreamer" }], "at": "2027-01-01T02:10",
+        "show": { "question": "Update what Ken knows about Artem?", "yes": "Yes, update", "no": "No, keep it", "done": ["Updated Artem", "Kept Artem as it was"],
+          "effect": ["The new value replaces what Ken knows about Artem", "Artem stays as it is; dreamer is told"] } },
+      { "card_id": "c2", "status": "open", "question": "Agents that forget their own promises", "kind": "ideas.agents_that_forget_their_own_promises", "title": "Save idea", "type": "belief", "raised_by": "grok-bot", "who": "grok-bot",
+        "existing": null, "current": null, "subject": null, "note": null, "evidence": [{ "ref": "e2", "source": "the Grok app" }], "at": "2027-01-01T12:41",
+        "show": { "question": "Save this idea?", "yes": "Yes, save it", "no": "No, skip it", "done": ["Saved the idea", "Skipped it"], "effect": ["Ken saves the idea", "Nothing is saved; grok-bot is told"] } },
+      { "card_id": "c1", "status": "open", "question": "Build head of content → Mon 10am", "kind": "act:reschedule:build head of content → mon 10am:c1e4b15139029ab7", "title": "Reschedule?", "type": "act", "raised_by": "ken", "who": "hq",
+        "existing": null, "current": null, "task_id": "t4", "subject": "Build head of content", "note": "session hq reports a new time: Mon 10am. Yes moves it there, No leaves it where it is.",
+        "evidence": [{ "ref": "e1", "source": "session hq" }], "at": "2027-01-01T14:02",
+        "show": { "question": "Move this task?", "yes": "Move it", "no": "Leave it", "done": ["Moved the task", "Left it where it was"], "effect": ["Ken moves the task", "The task stays where it is; hq is told"] } }
+    ]
+  },
+  "changes": {
+    "since": "2027-01-01T00:00",
+    "changes": [
+      { "entry": "Record the Ken TUI demo", "kind": "tasks", "task_id": "t8", "at": "2027-01-01T13:10", "change": "created", "who": "hq", "by": "agent" },
+      { "entry": "Review the Grok Bot radar", "kind": "tasks", "task_id": "t3", "at": "2027-01-01T11:58", "change": "done", "who": "owner", "by": "owner" },
+      { "entry": "Tax return draft", "kind": "tasks", "task_id": "t7", "at": "2027-01-01T09:12", "change": "rescheduled", "who": "finances", "by": "agent" }
+    ]
+  },
+  "find": {
+    "beliefs": [], "events": [],
+    "tasks": [{ "id": "t6", "text": "Dentist check-up", "deadline": null, "slot": { "start": "2027-01-02T11:00", "minutes": 60 }, "project": "Health", "owner": null, "owner_type": null,
+      "evidence": [{ "ref": "a6", "source": "Ken chat" }], "status": "open" }]
+  },
+  "who_is": { "name": "Artem", "kind": "person", "known": true, "note": "Co-founder of Kenning Labs; owns the bench", "updated": "2026-11-14T10:00",
+    "evidence": [{ "ref": "e9", "source": "Ken chat" }], "links": [], "mentions": [], "history": [] },
+  "tell": { "text": "Added \"Call the bank\" to your list for Mon 4 Jan.", "outcome": "applied", "cards": [], "result": [] },
+  "empty": { "tasks": { "tasks": [], "done_slots": [] }, "cards": { "cards": [] }, "changes": { "changes": [] } }
+}

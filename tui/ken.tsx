@@ -1,0 +1,533 @@
+// The Ken terminal app: a console (the cards that wait, today, the next 7 days, what your agents did) and a chat with
+// Ken, on one state. The screens, the copy, the keys and the motion follow the approved preview ("Ken TUI preview").
+//   bun ken.tsx      (or the compiled `ken-tui`; `ken` with no arguments on a terminal starts it)      ctrl+c quits
+import { createCliRenderer, RGBA, StyledText, type TextChunk, TextAttributes } from "@opentui/core"
+import { createRoot, useKeyboard, usePaste, useRenderer, useTerminalDimensions } from "@opentui/react"
+import { memo, useEffect, useState } from "react"
+import { type Act, type Card, type Ken, type Task, type Ui, ago, card as cardOf, date, hhmm, load, long, session, short, source, SOURCE, task as taskOf } from "./data.ts"
+
+// ---- colours: the terminal's own ink and background; the accent, the red and the agents' five tones from the preview ----
+const DARK = { acc: "#7d9beb", red: "#ff6b5e", band: "#1e1e22", glow: "#283049", ink: "#ececef", t: ["#8fbf89", "#79bfc1", "#e9c47c", "#c197c3", "#a6adb8"] }
+const LIGHT = { acc: "#2751b8", red: "#c4281c", band: "#ebebef", glow: "#dde3f3", ink: "#1d1d1f", t: ["#5b8a5b", "#3c8588", "#b07f1f", "#86598a", "#6b7280"] }
+let T = DARK
+
+// ---- Ken's eye, drawn with half blocks ----
+const EYE: Record<string, string[]> = {
+  open: ["...BBBB...", ".BB....BB.", "B...WW...B", "B...WW...B", ".BB....BB.", "...BBBB..."],
+  half: ["..........", "..........", ".BBBBBBBB.", "B...WW...B", ".BB....BB.", "...BBBB..."],
+  closed: ["..........", "..........", "B........B", ".BBBBBBBB.", "..........", ".........."],
+  left: ["...BBBB...", ".BB....BB.", "B.WW.....B", "B.WW.....B", ".BB....BB.", "...BBBB..."],
+  right: ["...BBBB...", ".BB....BB.", "B.....WW.B", "B.....WW.B", ".BB....BB.", "...BBBB..."],
+  down: ["...BBBB...", ".BB....BB.", "B........B", "B...WW...B", ".BB.WW.BB.", "...BBBB..."],
+  glad: ["..........", "...BBBB...", ".BB....BB.", "B........B", "..........", ".........."],
+}
+const fx = { wake: 0, glad: 0, look: 0, glance: 0 }          // until when each look of the eye lasts
+const fresh = (x: { born?: number }) => !!x.born && Date.now() - x.born < 2000
+const hash = (s: string) => { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h) }
+const tc = (who: string) => (who === "Ken" ? "ab" : `c${hash(who) % 5}`)          // each agent's own colour
+const face = (who: string): P[][] => [[["▎", tc(who)]], [["▎", tc(who)]]]          // a thin bar in it, beside both lines of a card
+
+// ---- a line is a list of parts: [text, class] or { px: [top, bottom] } ----
+type P = [string, string?] | { px: [string, string] }
+type L = P[]
+const plen = (p: P) => ("px" in p ? 1 : [...p[0]].length)
+const len = (ps: L) => ps.reduce((n, p) => n + plen(p), 0)
+function cutParts(ps: L, w: number): L {
+  const out: L = []
+  let n = 0
+  for (const p of ps) {
+    const l = plen(p)
+    if (n + l <= w) { out.push(p); n += l; continue }
+    if (!("px" in p) && w > n) out.push([[...p[0]].slice(0, w - n).join(""), p[1]])
+    break
+  }
+  return out
+}
+const spread = (l: L, r: L, w: number): L => (len(l) + len(r) + 1 <= w ? [...l, [" ".repeat(w - len(l) - len(r))], ...r] : cutParts(l, w))
+const band = (ps: L, w: number, k = "band"): L => { const c = cutParts(ps, w).map((p): P => ("px" in p ? p : [p[0], `${p[1] || ""} ${k}`])); return [...c, [" ".repeat(Math.max(0, w - len(c))), k]] }
+const wrap = (s: string, w: number) => s.split(" ").reduce((o: string[], word) => {
+  const last = o[o.length - 1]
+  if (last !== undefined && last.length + 1 + word.length <= w) o[o.length - 1] = last ? `${last} ${word}` : word
+  else o.push(word)
+  return o
+}, [""]).filter((l, i) => l || i)
+const cut = (t: string, w: number) => (t.length <= w ? t : t.slice(0, Math.max(1, w - 1)).trimEnd() + "…")
+const keys = (pairs: string[][]): L => pairs.flatMap(([k, v], i): L => [[i ? "   " : ""], [k, "b"], [` ${v}`, "d"]])
+const fitKeys = (pairs: string[][], w: number) => { let p = pairs; while (p.length > 1 && len(keys(p)) > w) p = p.slice(0, -1); return keys(p) }
+const stack = (H: number, top: L[], bottom: L[]) => [...top, ...Array(Math.max(0, H - top.length - bottom.length)).fill([]), ...bottom]
+function box(lines: L[], bw: number): L[] {
+  const iw = bw - 4
+  return [[[`╭${"─".repeat(bw - 2)}╮`, "d"]], ...lines.map((l): L => { const c = cutParts(l, iw); return [["│ ", "d"], ...c, [" ".repeat(Math.max(0, iw - len(c)))], [" │", "d"]] }), [[`╰${"─".repeat(bw - 2)}╯`, "d"]]]
+}
+function cardBox(c: Card, w: number, mode: string) {          // mode: "" (console), "discuss" (your words go to Ken), "ask" (Ken asks in the chat)
+  const bw = Math.min(w, 76), iw = bw - 4, f = face(c.from), q = wrap(c.q, iw - 2)
+  const lines: L[] = [spread([...f[0], [" "], [c.from, tc(c.from)], [` · ${c.tag}`, "d"]], [[c.at, "d"]], iw), [...f[1], [" "], [q[0], "b"]], ...q.slice(1).map((l): L => [["  "], [l, "b"]]), []]
+  if (c.now && c.prop) {
+    const cw = Math.floor((iw - 4) / 2), a = wrap(c.now, cw), b = wrap(c.prop, cw)
+    lines.push([["Now".padEnd(cw), "d"], ["  → ", "d"], ["Proposed", "d"]])
+    for (let i = 0; i < Math.max(a.length, b.length); i++) lines.push([[(a[i] || "").padEnd(cw)], ["    "], [b[i] || "", "a"]])
+  } else if (c.prop) { lines.push([["Proposed", "d"]]); wrap(c.prop, iw).forEach((l) => lines.push([[l, "a"]])) }
+  ;(c.fields || []).forEach(([k, v]) => wrap(v, iw - 10).forEach((l, i) => lines.push([[(i ? "" : k).padEnd(10), "d"], [l]])))
+  if (c.why || c.src) lines.push([], ...(c.why ? wrap(c.why, iw) : []).map((l): L => [[l, "d"]]), ...(c.src ? wrap(`from ${c.src}`, iw) : []).map((l): L => [[l, "d"]]))
+  lines.push([])
+  lines.push(mode === "discuss" ? [["Your words go to Ken with this card; the card stays until you answer it.", "d"]]
+    : [["y", "b"], [` ${c.yes}`], ["   n", "b"], [` ${c.no}`], ...(mode ? [] : [["   d", "b"], [" discuss", "d"]] as L)])
+  lines.push(...wrap(`If yes: ${c.ifYes}. If no: ${c.ifNo}.`, iw).map((l): L => [[l, "d"]]))
+  return box(lines, bw)
+}
+const taskBox = (t: Task, w: number) => box([[[t.title, "b"]], [], ...[[t.due ? "Deadline" : "Slot", t.day === 99 ? "no date" : t.due ? long(t.day) : `${long(t.day)} ${t.time}, ${t.min} min`],
+  ["Project", t.project], ["Owner", t.owner || "you"], ...(t.from ? [["From", t.from]] : []), ...(t.last ? [["Last", t.last]] : [])].flatMap(([k, v]) => wrap(v, Math.min(w, 76) - 14).map((l, i): L => [[(i ? "" : k).padEnd(10), "d"], [l]]))], Math.min(w, 76))
+const late = (t: Task) => !t.done && t.late !== undefined
+function taskLine(t: Task, today: boolean, on: boolean, w: number): L {
+  const when = late(t) ? short(t.day) : t.day === 99 ? "no date" : t.due ? (today && t.day === 0 ? "due today" : `due ${short(t.day)}`) : today && t.day === 0 ? t.time! : `${short(t.day)} ${t.time}`
+  const tail = [late(t) ? (t.late ? `${t.late} day${t.late > 1 ? "s" : ""} late` : "late") : "", t.owner || ""].filter(Boolean).join(" · ")
+  const mark = t.done ? "✓" : late(t) ? "!" : " "
+  return [[on ? "› " : "  ", "a"], [`${mark} `, late(t) ? "b" : ""], [when.padEnd(12), "d"],
+    [cut(t.title, w - 17 - (tail ? tail.length + 2 : 0)), on ? "b" : t.done ? "d" : ""], ...(tail ? [[`  ${tail}`, t.owner && !late(t) ? tc(t.owner) : "d"] as P] : [])]
+}
+const order = (a: Task, b: Task) => a.day - b.day || (a.time || "").localeCompare(b.time || "")
+const todayOf = (ts: Task[]) => ts.filter((t) => late(t) || t.day === 0).sort((a, b) => +late(b) - +late(a) || +!!b.due - +!!a.due || order(a, b))
+const weekOf = (ts: Task[]) => ts.filter((t) => !t.done && t.day >= 1 && t.day <= 7).sort(order)
+
+// ---- state: the console and the chat share it ----
+// An answer or a "done" waits 5 s before it is sent: z takes it back until then (the engine has no undo). On quit, what
+// still waits is sent.
+type Op = { kind: "answer" | "done"; id: string; yes?: boolean; label: string; timer?: ReturnType<typeof setTimeout>; sent?: Promise<void> }
+type Block = { kind: string; text?: string; title?: string; rows?: Task[]; note?: string; src?: string[]; card?: Card; you?: string; answer?: string; dim?: number; born?: number }
+const blank = () => ({ tasks: [] as Task[], cards: [] as Card[], lately: [] as Act[], ops: [] as Op[], view: "console", sel: 0, open: false, msg: "",
+  chat: [] as Block[], draft: "", card: null as Card | null, ask: null as Card | null, looking: false, screen: "connecting" as string | null,
+  offline: "", note: "", scroll: 0, leaving: null as any, synced: "", url: "", link: "", failed: false })
+let S = blank(), eye = "open", ken: Ken | null = null, redraw = () => {}
+const WAIT = 5000
+const waiting = (kind: string, id: string) => S.ops.some((o) => o.kind === kind && o.id === id)
+const cards = () => S.cards.filter((c) => !waiting("answer", c.id))
+const tasks = () => S.tasks.map((t) => (waiting("done", t.id) ? { ...t, done: true } : t))
+function rows() {
+  const sec = (head: L, items: any[], none?: string) => [{ head }, ...(items.length ? items : [{ none }]), { blank: 1 }]
+  const leaving = S.leaving && Date.now() - S.leaving.at < 900 ? S.leaving : null, cs: any[] = cards().map((card) => ({ card }))
+  if (leaving) cs.splice(leaving.idx, 0, { leaving })
+  return [
+    ...(cs.length ? sec([["Waits for you", "b"], [`  ${cards().length}`, "d"]], cs) : [{ head: [["Nothing waits for you.", "b"]] }, { blank: 1 }]),
+    ...sec([["Today", "b"], [`  ${date(0)}`, "d"]], todayOf(tasks()).map((task) => ({ task, today: 1 })), "Nothing planned."),
+    ...sec([["Next 7 days", "b"]], weekOf(tasks()).map((task) => ({ task })), "Nothing in the next 7 days."),
+    ...sec([["Lately", "b"]], S.lately.slice(0, 3).map((act) => ({ act })), "Your agents did nothing yet today."),
+  ].slice(0, -1) as any[]
+}
+function current() {
+  const rs = rows(), items: number[] = []
+  rs.forEach((r, i) => { if (r.card || r.task) items.push(i) })
+  S.sel = Math.max(0, Math.min(S.sel, items.length - 1))
+  const cur = items.length ? items[S.sel] : -1, here = rs[cur] || {}
+  return { rs, items, cur, card: (here.card || null) as Card | null, task: (here.task || null) as Task | null }
+}
+
+// ---- screens ----
+function header(W: number, text?: L[], tabs = true): L[] {
+  const E = EYE[eye], inner = W - 4, out: L[] = []
+  text = text || [[["ken", "b"]], S.offline ? [[`offline since ${S.offline}`, "r"], [" · retrying", "d"]] : [[`${date(0)} · synced ${S.synced}`, "d"]], []]
+  const t: L = tabs ? [["console", S.view === "console" ? "ab" : "d"], ["  "], ["chat", S.view === "chat" ? "ab" : "d"]] : []
+  for (let r = 0; r < 3; r++) {
+    const cells: L = []
+    for (let x = 0; x < E[0].length; x++) { const a = E[2 * r][x], b = E[2 * r + 1][x]; cells.push(a === "." && b === "." ? [" "] : { px: [a, b] }) }
+    const left: L = [...cells, ["   "], ...(text[r] || [])]
+    out.push(r ? cutParts(left, inner) : spread(left, t, inner))
+  }
+  return out
+}
+function msgLine(): L {
+  const m = S.msg, k = m.slice(0, 2), cls = ({ "✓ ": "a", "✗ ": "r", "● ": "a" } as Record<string, string>)[k]
+  if (!m) return []
+  if (!cls) return [[m, "d"]]
+  return [[k, cls], [m.slice(2), k === "✗ " ? "r" : ""], ...(k === "✓ " && S.ops.some((o) => !o.sent) ? [["   z", "b"], [" undo", "d"]] as L : [])]
+}
+function consoleScreen(W: number, H: number) {
+  const hd = header(W), inner = W - 4
+  const { rs, cur, card, task } = current()
+  const bar = card ? [["y", card.yes], ["n", card.no], ["d", "discuss"]] : task ? (task.done ? (waiting("done", task.id) ? [["x", "open again"]] : []) : [["x", "done"]]) : []
+  const foot = [...(S.msg ? [msgLine()] : []), fitKeys([...bar, ["tab", "chat"], ...(cur >= 0 ? [["enter", S.open ? "hide" : "details"]] : []), ["?", "keys"], ["j k", "move"], ["q", "quit"]], inner)]
+  const room = Math.max(4, H - 1 - hd.length - foot.length)
+  if (!cards().length && !S.tasks.length)
+    return stack(H, [...hd, [], [["Ken is empty.", "b"]], [], [["Press tab and tell Ken what you are working on.", "d"]], [["Cards from your agents wait here.", "d"]]], foot)
+  const wide = W >= 110, open = S.open && cur >= 0
+  const width = (r: any) => (r.card ? r.card.row.length + 11 : r.task ? r.task.title.length + 30 : r.act ? r.act.text.length + 20 : 0)
+  const listW = wide && open ? Math.min(Math.max(44, ...rs.map(width)), inner - 50) : inner
+  const det = (w: number) => (card ? cardBox(card, w, "") : task ? taskBox(task, w) : [])
+  const lines: L[] = []
+  let curLine = 0
+  const tight = rs.reduce((n, r) => n + (r.card || r.leaving ? 2 : 1), 0) > room          // short of room: drop the gaps between sections
+  rs.forEach((r, i) => {
+    const on = i === cur
+    if (on) curLine = lines.length
+    if (r.head) lines.push(r.head)
+    else if (r.blank) { if (!tight) lines.push([]) }
+    else if (r.none) lines.push([["    "], [r.none, "d"]])
+    else if (r.act) lines.push([["  "], [r.act.at, "d"], ["  "], [r.act.who.padEnd(10), tc(r.act.who)], [cut(r.act.text, listW - 19), fresh(r.act) ? "a" : ""]])
+    else if (r.leaving) {
+      const c = r.leaving.card, f = face(c.from)
+      lines.push([["  "], ...f[0], [" "], [c.from, tc(c.from)], [` · ${c.tag}`, "d"]], [["  "], ...f[1], [" "], [cut(`✓ ${r.leaving.text}`, listW - 4), "a"]])
+    } else if (r.card) {
+      const f = face(r.card.from), k = on ? "band" : fresh(r.card) ? "glow" : ""
+      const l1 = spread([[on ? "› " : "  ", "a"], ...f[0], [" "], [r.card.from, tc(r.card.from)], [` · ${r.card.tag}`, "d"]], [[r.card.at, "d"]], listW)
+      const l2: L = [["  "], ...f[1], [" "], [cut(r.card.row, listW - 4), on ? "b" : ""]]
+      lines.push(k ? band(l1, listW, k) : l1, k ? band(l2, listW, k) : l2)
+    } else lines.push(on ? band(taskLine(r.task, r.today, on, listW), listW) : taskLine(r.task, r.today, on, listW))
+    if (on && open && !wide) lines.push(...det(inner - 2).map((p): L => [["  "], ...p]))
+  })
+  const top = Math.max(0, Math.min(curLine - Math.floor(room / 3), lines.length - room))
+  const shown = lines.slice(top, top + room)
+  if (top > 0) shown[0] = [["  ↑ more above", "d"]]
+  if (top + room < lines.length) shown[shown.length - 1] = [["  ↓ more below", "d"]]
+  const pane = open && wide ? det(inner - listW - 2) : [], pTop = Math.max(0, Math.min(curLine - top, room - pane.length)), body: L[] = []
+  for (let i = 0; i < room; i++) {
+    const l = shown[i] || [], p = pane[i - pTop]
+    body.push(p ? [...l, [" ".repeat(Math.max(0, listW - len(l)))], ["  "], ...p] : l)
+  }
+  return [...hd, [], ...body, ...foot]
+}
+function draw(b: Block, w: number): L[] {
+  const body = (s: string, c: string) => wrap(s, w - 3).map((l): L => [["   "], [l, c]])
+  const tree = (s: string, c: string) => wrap(s, w - 5).map((l, i): L => [[i ? "     " : "   └ ", "d"], [l, c]])
+  const head = (t: string, dim?: boolean): L => [["•", dim ? "d" : "a"], [` ${t}`, dim ? "d" : "b"]]
+  const list = (ts: Task[]) => ts.map((t): L => [[" "], ...taskLine(t, true, false, w - 1)])
+  if (b.kind === "you") return wrap(b.text!, w - 4).map((l, i) => band([[i ? "   " : " › ", "d"], [l]], w))
+  if (b.kind === "ken") return [head(b.title!), ...list(b.rows!), ...(b.note ? tree(b.note, "d") : [])]
+  if (b.kind === "answer") return [head(b.title!), ...(b.src || []).flatMap((s) => tree(s, "d"))]
+  if (b.kind === "card") return [[["•", "d"], [" "], [b.card!.from, tc(b.card!.from)], [` · ${b.card!.tag}`, "d"]], ...body(b.card!.row, "d"), ...(b.you ? [[["   › ", "d"], [cut(b.you, w - 5)]] as L] : []), ...tree(b.answer!, "")]
+  if (b.kind === "error") return wrap(b.text!, w - 2).map((l, i): L => [[i ? "  " : "✗ ", "r"], [l]])
+  return wrap(b.text!, w - 2).map((l, i): L => [[i ? "  " : "• ", i ? "" : "a"], [l, b.dim ? "d" : ""]])
+}
+const placeholder = () => (S.card ? "Your words about this card" : S.ask ? "Press y or n, or type" : "Tell Ken something, or ask")
+function inputLines(w: number): L[] {
+  if (!S.draft) return [band([[" › ", "a"], [" ", "cur"], [` ${placeholder()}`, "d"]], w)]
+  const last = wrap(S.draft, w - 4).slice(-4)
+  return last.map((c, i) => band([[i ? "   " : " › ", i ? "" : "a"], [c], ...(i === last.length - 1 ? [[" ", "cur"] as P] : [])], w))
+}
+function chatScreen(W: number, H: number) {
+  const hd = header(W), w = W - 4, inp = inputLines(w), room = Math.max(3, H - 3 - hd.length - inp.length), lines: L[] = []
+  const bs = S.chat.length || S.card || S.ask ? S.chat : [{ kind: "say", dim: 1, text: "Talk to Ken in plain words. Try: remind me to call the bank on monday · when is my dentist appointment · artem is an advisor now · who is artem" }]
+  bs.forEach((b, i) => { if (i) lines.push([]); lines.push(...reveal(draw(b, w), b.born)) })
+  const prompt = S.card ? cardBox(S.card, w, "discuss") : S.ask ? cardBox(S.ask, w, "ask") : null
+  if (prompt) { if (lines.length) lines.push([]); lines.push(...prompt) }
+  if (S.looking) lines.push([], [["◆ ", "a"], ["Ken is looking…", "d"]])
+  S.scroll = Math.min(S.scroll, Math.max(0, lines.length - room))
+  const end = lines.length - S.scroll, shown = lines.slice(Math.max(0, end - room), end)
+  if (end > room) shown[0] = [["  ↑ earlier · pgup", "d"]]
+  if (S.scroll) shown[shown.length - 1] = [["  ↓ newer · pgdn", "d"]]
+  const pairs = S.card ? [["enter", "send to Ken"], ["esc", "back to the card list"]] : S.ask && !S.draft ? [["y n", "answer"], ["enter", "send"], ["tab", "console"]] : [["enter", "send"], ["tab", "console"]]
+  return [...hd, [], ...Array(Math.max(0, room - shown.length)).fill([]), ...shown, S.note ? [["● ", "a"], [S.note, "d"]] : [], ...inp, fitKeys(pairs, w)]
+}
+function reveal(ls: L[], born?: number) {          // Ken's reply streams in at 250 characters a second
+  if (!born || still) return ls
+  let left = Math.floor((Date.now() - born) / 4)
+  const out: L[] = []
+  for (const l of ls) { if (left <= 0) break; out.push(cutParts(l, left)); left -= len(l) }
+  return out
+}
+function signinScreen(W: number, H: number) {
+  const top = [...header(W, [[["ken", "b"]], [["Sign in to your Ken.", "d"]], []], false), []]
+  if (S.screen === "signedin") return stack(H, [...top, ...wrap("Signed in. This terminal can act as you: it answers cards and adds commitments. Remove it any time in Settings.", W - 6).map((l, i): L => [[i ? "  " : "✓ ", "a"], [l]])], [keys([["ctrl+c", "quit"]])])
+  const said = (s: string, c = "") => wrap(s, W - 4).map((l): L => [[l, c]])
+  const warn: L[] = S.screen === "expired" ? [...said("✗ Not signed in: the sign-in ended before you approved it.", "r"), []]
+    : S.screen === "signedout" ? [...said("✗ Ken signed this terminal out: its access was removed in Settings.", "r"), []] : []
+  const link: L[] = S.link ? [...said("No browser opened. Open this link, then click Approve there:"), ...(S.link.match(new RegExp(`.{1,${W - 4}}`, "g")) || []).map((l): L => [[l, "a"]])]
+    : len([["Your browser opened. Click Approve there. That is all."]]) <= W - 4 ? [[["Your browser opened. Click "], ["Approve", "b"], [" there. That is all."]]]
+    : said("Your browser opened. Click Approve there. That is all.")
+  const body = S.screen === "expired" ? warn : [...warn, ...link, [], [["◆ ", "a"], ["Waiting for you to approve…", "d"]]]
+  return stack(H, [...top, ...body], [fitKeys(S.screen === "expired" ? [["enter", "sign in again"], ["ctrl+c", "quit"]] : [["enter", "open the browser again"], ["ctrl+c", "quit"]], W - 4)])
+}
+function helpScreen(W: number, H: number) {
+  const row = (k: string, v: string): L => [["  "], [k.padEnd(12), "b"], [v, "d"]]
+  return stack(H, [...header(W), [], [["Console", "b"]], row("↑ ↓  j k", "move"), row("y  n", "answer the card, as in the web app"), row("d", "discuss it: talk to Ken about it, in the chat"),
+    row("x", "mark done"), row("z", "undo, for 5 seconds"), row("enter", "details"), row("tab", "chat"), row("q", "quit"), [],
+    [["Chat", "b"]], row("enter", "send"), row("y  n", "answer Ken's question, when it asks one"), row("pgup pgdn", "scroll"), row("tab", "console"), [],
+    [["ctrl+c quits from anywhere.", "d"]]], [[], keys([["esc", "close"]])])
+}
+function screen(W: number, H: number): L[] {
+  if (W < 50 || H < 16) return stack(H, [...Array(Math.floor(H / 2) - 1).fill([]), [["Make the window bigger.", "b"]], [[`Ken needs 50 × 16. This one is ${W} × ${H}.`, "d"]]], [])
+  if (["signin", "signedin", "expired", "signedout"].includes(S.screen!)) return signinScreen(W, H)
+  if (S.screen === "connecting") return stack(H, header(W, [[["ken", "b"]], S.failed ? [["Cannot reach Ken", "r"], [" · retrying", "d"]] : [["Connecting to Ken…", "d"]], []], false), [keys([["ctrl+c", "quit"]])])
+  if (S.screen === "help") return helpScreen(W, H)
+  return (S.view === "console" ? consoleScreen : chatScreen)(W, H)
+}
+
+// ---- what the keys do ----
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+const REFUSED = new Set(["forbidden", "no_such_card", "app_only", "secret_blocked", "invalid", "stale", "not_found", "no_task"])
+function later(op: Op) { op.timer = setTimeout(() => void send(op), WAIT); S.ops.push(op) }
+function send(op: Op) {
+  clearTimeout(op.timer)
+  return (op.sent ??= (async () => {
+    let r: any = null
+    try {
+      r = op.kind === "answer" ? await ken!.call("answer", { card_id: op.id, approved: op.yes })
+        : await ken!.call("complete_task", { task_id: op.id, source: SOURCE, provenance: "user" })
+    } catch { /* offline: r stays null */ }
+    S.ops = S.ops.filter((o) => o !== op)
+    if (!r) { S.offline ||= hhmm(); S.msg = op.kind === "answer" ? "✗ Not sent: Ken is offline. The card is still here." : `✗ Not sent: Ken is offline. "${op.label}" is still open.` }
+    else if (REFUSED.has(r.outcome)) S.msg = `✗ Not sent: ${String(r.text || r.outcome).replace(/\.$/, "")}.`
+    else if (op.kind === "answer") S.cards = S.cards.filter((c) => c.id !== op.id)
+    else S.tasks = S.tasks.map((t) => (t.id === op.id ? { ...t, done: true } : t))
+    redraw()
+    void refresh()
+  })())
+}
+function undo() {
+  const op = [...S.ops].reverse().find((o) => !o.sent)
+  if (!op) { S.msg = "Nothing to undo."; return }
+  clearTimeout(op.timer)
+  S.ops = S.ops.filter((o) => o !== op)
+  Object.assign(S, { msg: "Undone.", leaving: null })
+}
+let quitting = false
+async function quit() {          // what still waits is sent first (15 s at most), then the terminal is given back
+  if (quitting) return
+  quitting = true
+  if (ken && S.ops.length) { S.msg = "Sending what waits…"; redraw(); await Promise.race([Promise.allSettled(S.ops.map(send)), Bun.sleep(15_000)]) }
+  rend?.destroy()
+  process.exit(0)
+}
+const toChat = (card: Card | null) => { S.view = "chat"; S.card = card; S.scroll = 0; S.note = ""; if (card) S.draft = "" }
+function answerCard(card: Card, i: number) {
+  const shown = cards(), idx = shown.indexOf(card), text = card.did[i], last = shown.length === 1
+  later({ kind: "answer", id: card.id, yes: i === 0, label: card.row })
+  S.msg = `✓ ${last ? `${text} All clear.` : text}`
+  S.leaving = { card, text, idx, at: Date.now() }
+  fx.glad = Date.now() + (last ? 1600 : 900)
+}
+function conKey(k: string) {
+  const { card, task, items } = current()
+  switch (k) {
+    case "j": case "ArrowDown": S.sel = Math.min(items.length - 1, S.sel + 1); fx.glance = Date.now() + 450; break
+    case "k": case "ArrowUp": S.sel = Math.max(0, S.sel - 1); fx.glance = Date.now() + 450; break
+    case "Enter": case " ": S.open = !S.open; break
+    case "Escape": S.open = false; break
+    case "Tab": toChat(null); break
+    case "?": S.screen = "help"; break
+    case "z": undo(); break
+    case "q": void quit(); break
+    case "x":
+      if (!task) { S.msg = "Put the cursor on a commitment to mark it done."; break }
+      if (task.done) {
+        const op = S.ops.find((o) => o.kind === "done" && o.id === task.id && !o.sent)
+        if (op) { clearTimeout(op.timer); S.ops = S.ops.filter((o) => o !== op); S.msg = `"${task.title}" is open again.` }
+        else S.msg = "This one is done. Ken cannot open it again from here."
+        break
+      }
+      later({ kind: "done", id: task.id, label: task.title })
+      S.msg = `✓ Done: "${task.title}".`
+      break
+    case "y": case "n":
+      if (!card) { S.msg = cards().length ? "Put the cursor on a card to answer it." : "Nothing waits for you."; break }
+      answerCard(card, k === "y" ? 0 : 1); break
+    case "d":
+      if (!card) { S.msg = "Put the cursor on a card first."; break }
+      toChat(card); break
+    default:
+      if (k.length !== 1) return false
+      S.msg = "Press tab to talk to Ken."
+  }
+  return true
+}
+
+// ---- the chat. Ken Cloud's Ask (the web app's chat) is an owner-only HTTP route that an OAuth token cannot reach,
+// so a question is answered from the MCP reads (who_is, find) with no model, and anything else goes to `tell`: Ken's
+// reader of free text answers it and writes what it says, through cards where it must ----
+const QUESTION = /\?\s*$|^(who|what|when|where|which|why|how|is|are|am|do|does|did|can|could|should|will|would|was|were|have|has)\b/i
+const SECRET = /\b(password|passwd|api[ _-]?key)\b|\bsk-[a-z0-9-]{8,}/i
+const REFUSE = "Ken refused this text: it holds a password or a key. Nothing was saved. Take the secret out, then send again."
+const when = (t: Task) => (t.day === 99 ? "no date" : t.due ? `due ${long(t.day)}` : `${long(t.day)} at ${t.time}, ${t.min} min`)
+function found(r: any): Block[] {
+  const ts = (r.tasks || []).filter((t: any) => t.status !== "dropped").map((t: any) => taskOf(t, t.status === "done"))
+  const b = r.beliefs?.[0], out: Block[] = []
+  if (b) out.push({ kind: "answer", title: `${b.name}: ${b.note ?? JSON.stringify(b.fields)}`, src: [`from your records, updated ${ago(b.updated)}`] })
+  if (ts.length === 1 && !b) out.push({ kind: "answer", title: `${ts[0].title}: ${when(ts[0])}.`, src: ts[0].from ? [`from ${ts[0].from}`] : [] })
+  else if (ts.length) out.push({ kind: "ken", title: `${ts.length} commitment${ts.length > 1 ? "s" : ""} match`, rows: ts.slice(0, 5) })
+  if (!out.length && r.events?.length) out.push({ kind: "answer", title: r.events[0].what, src: [ago(r.events[0].when)] })
+  return out.length ? out : [{ kind: "say", text: "Ken found nothing for that." }]
+}
+async function reply(text: string, c: Card | null): Promise<Block[]> {
+  if (c) {          // discuss: your words go to Ken with the card; the card waits for your y or n
+    const r = await ken!.call("tell", { text: `About the card "${c.row}" from ${c.from}: ${text}`, source: SOURCE, provenance: "user" }, 120_000)
+    void refresh()
+    return [{ kind: "card", card: c, you: text, answer: r.outcome === "secret_blocked" ? REFUSE : r.text || "Ken has no answer to that." }]
+  }
+  const who = text.match(/^who(?:'s| is| are)\s+(.+?)[?.!\s]*$/i)
+  if (who) {
+    const r = await ken!.call("who_is", { name: who[1] })
+    if (!r.known) return [{ kind: "say", text: `Ken has no record of ${who[1]}.${r.similar?.length ? ` Close: ${r.similar.join(", ")}.` : ""}` }]
+    return [{ kind: "answer", title: `${r.name}: ${r.note ?? JSON.stringify(r.fields)}`, src: [`from ${[source(r.evidence), r.updated && ago(r.updated)].filter(Boolean).join(", ")}`] }]
+  }
+  if (QUESTION.test(text)) return found(await ken!.call("find", { query: text }))
+  const r = await ken!.call("tell", { text, source: SOURCE, provenance: "user" }, 120_000)
+  if (r.outcome === "secret_blocked") { S.draft = text; return [{ kind: "error", text: REFUSE }] }
+  if (r.cards?.length) { const one = await ken!.call("card", { card_id: r.cards[0] }); if (one.status === "open") S.ask = cardOf(one) }
+  void refresh()
+  return r.text ? [{ kind: "say", text: r.text }] : []
+}
+async function submit() {
+  const text = S.draft.trim(), c = S.card
+  if (!text || S.looking) return
+  S.draft = ""; S.scroll = 0
+  if (SECRET.test(text)) { S.chat.push({ kind: "error", text: REFUSE }); S.draft = text; return }
+  if (!c) S.chat.push({ kind: "you", text })
+  Object.assign(S, { card: null, looking: true })
+  redraw()
+  let got: Block[]
+  try { got = await reply(text, c) } catch {
+    got = [{ kind: "error", text: "Could not reach Ken: nothing was sent. Your text is still in the input. Press enter to try again." }]
+    Object.assign(S, { draft: text, card: c, offline: S.offline || hhmm() })
+  }
+  S.looking = false
+  for (const b of got) S.chat.push({ ...b, born: Date.now() })
+  redraw()
+}
+function chatKey(k: string) {
+  if (k === "Escape" || k === "Tab") { Object.assign(S, { view: "console", scroll: 0, note: "" }); if (S.card) Object.assign(S, { card: null, draft: "" }); return true }
+  if (S.ask && !S.draft && (k === "y" || k === "n")) {
+    const c = S.ask, i = k === "y" ? 0 : 1
+    later({ kind: "answer", id: c.id, yes: i === 0, label: c.row })
+    S.chat.push({ kind: "card", card: c, answer: c.did[i] })
+    S.ask = null
+    return true
+  }
+  if (k === "PageUp") { S.scroll += 8; return true }
+  if (k === "PageDown") { S.scroll = Math.max(0, S.scroll - 8); return true }
+  if (k === "Enter") { void submit(); return true }
+  if (k === "Backspace") { S.draft = S.draft.slice(0, -1); return true }
+  if (k.length === 1) { S.draft += k; return true }
+  return false
+}
+const helpKey = (k: string) => { if (k === "Escape" || k === "?" || k === "q") S.screen = null; return true }
+
+// ---- the data: read at the start, every 30 s and after each write ----
+let polling = false
+async function refresh() {
+  if (!ken || polling) return
+  polling = true
+  try {
+    const d = await load(ken), t = Date.now(), first = !S.synced
+    const had = new Set(S.cards.map((c) => c.id)), was = current(), at = was.card?.id ?? was.task?.id
+    const fresh = first ? [] : d.cards.filter((c) => !had.has(c.id))
+    const gone = S.cards.filter((c) => !d.cards.some((x) => x.id === c.id))
+    for (const c of fresh) c.born = t
+    const seen = new Set(S.lately.map((a) => a.at + a.who + a.text))
+    S.lately = d.lately.map((a) => (first || seen.has(a.at + a.who + a.text) ? a : { ...a, born: t }))
+    Object.assign(S, { tasks: d.tasks, cards: d.cards, synced: hhmm(), offline: "" })
+    const { items, rs } = current(), i = items.findIndex((n) => (rs[n].card?.id ?? rs[n].task?.id) === at)
+    if (i >= 0) S.sel = i                                   // the cursor stays on its row
+    if (fresh.length) {
+      const c = fresh[fresh.length - 1], text = gone.some((g) => g.from === c.from && g.tag === c.tag) ? `${c.from} replaced its card with a newer one` : `New card from ${c.from}`
+      if (S.view === "chat") S.note = `${text} · tab to see it`
+      else S.msg = `● ${text}.`
+      fx.look = t + 900
+    }
+  } catch { S.offline ||= hhmm() }
+  polling = false
+  redraw()
+}
+let again = () => {}
+async function start(connect: (ui: Ui) => Promise<Ken>, open: (url: string) => Promise<boolean>) {
+  const ui: Ui = {
+    screen: (s, url) => {
+      Object.assign(S, { screen: s, link: "" })
+      if (url) { S.url = url; void open(url).then((ok) => { S.link = ok ? "" : url; redraw() }) }
+      if (s === "signedin") fx.glad = Date.now() + 1600
+      redraw()
+    },
+    again: () => new Promise<void>((r) => { again = r }),
+  }
+  fx.wake = Date.now() + 450
+  for (;;) {
+    try { ken = await connect(ui); break } catch { Object.assign(S, { screen: "connecting", failed: true }); redraw(); await Bun.sleep(5000) }
+  }
+  const signed = S.screen === "signedin"
+  await refresh()
+  if (signed) await Bun.sleep(1600)
+  S.screen = null
+  redraw()
+}
+export async function openBrowser(url: string) {
+  try { return (await Bun.spawn([process.platform === "darwin" ? "open" : "xdg-open", url], { stdout: "ignore", stderr: "ignore" }).exited) === 0 } catch { return false }
+}
+
+// ---- motion: one clock drives it all, and none of it runs when the system asks for reduced motion ----
+const still = process.env.KEN_STILL === "1" || (process.platform === "darwin"
+  && Bun.spawnSync(["defaults", "read", "com.apple.universalaccess", "reduceMotion"], { stderr: "ignore" }).stdout.toString().trim() === "1")
+let blinkAt = Date.now() + 2500
+function tick() {
+  const t = Date.now(), d = t - blinkAt
+  let f = "open"
+  if (!still) {
+    if (t < fx.wake) f = t < fx.wake - 150 ? "closed" : "half"
+    else if (S.looking || ["connecting", "signin", "signedout"].includes(S.screen!)) f = ["left", "open", "right", "open"][Math.floor(t / 200) % 4]
+    else if (t < fx.glad) f = "glad"
+    else if (t < fx.look) f = "right"
+    else if (t < fx.glance || (S.view === "chat" && S.draft && !S.screen)) f = "down"
+    else if (d >= 0 && d < 280) f = ["half", "closed", "closed", "half"][Math.floor(d / 70)]
+    else if (d >= 280) blinkAt = t + 3000 + Math.random() * 3000
+  }
+  const busy = !still && ((S.leaving && t - S.leaving.at < 1000) || [...S.cards, ...S.lately].some((x) => x.born && t - x.born < 2100)
+    || (S.view === "chat" && S.chat.some((b) => b.born && t - b.born < 3000)))
+  if (f !== eye || busy) { eye = f; redraw() }
+}
+
+// ---- drawing the cells. OpenTUI 0.9.7 leaks native memory on each draw of a <span> (about 5 KB each; 540 MB an hour
+// when the eye blinked in a line of spans), so a line is one StyledText, and it draws again only when its parts change ----
+const rgb = new Map<string, RGBA>(), c = (hex: string) => rgb.get(hex) ?? rgb.set(hex, RGBA.fromHex(hex)).get(hex)!
+const col = (x: string) => c(x === "B" ? T.acc : T.ink)
+function chunk(p: P): TextChunk {
+  if ("px" in p) {
+    const [a, b] = p.px
+    if (a === ".") return { __isChunk: true, text: "▄", fg: col(b) }
+    if (b === "." || a === b) return { __isChunk: true, text: a === b ? "█" : "▀", fg: col(a) }
+    return { __isChunk: true, text: "▀", fg: col(a), bg: col(b) }
+  }
+  let fg: string | undefined, bg: string | undefined, attributes = 0
+  for (const k of (p[1] || "").split(" ")) {
+    if (k === "b" || k === "ab" || /^c\d$/.test(k)) attributes |= TextAttributes.BOLD
+    if (k === "d") attributes |= TextAttributes.DIM
+    if (k === "a" || k === "ab") fg = T.acc
+    if (k === "r") fg = T.red
+    if (k === "band" || k === "glow") bg = T[k]
+    if (k === "cur") attributes |= TextAttributes.INVERSE
+    if (/^c\d$/.test(k)) fg = T.t[+k[1]]
+  }
+  return { __isChunk: true, text: p[0], fg: fg && c(fg), bg: bg && c(bg), attributes }
+}
+const Line = memo(({ ps }: { ps: L; k: string }) => <text content={new StyledText((ps.length ? ps : [[" "]] as L).map(chunk))} />, (a, b) => a.k === b.k)
+let rend: { destroy: () => void } | null = null
+const NAMES: Record<string, string> = { up: "ArrowUp", down: "ArrowDown", return: "Enter", enter: "Enter", linefeed: "Enter", escape: "Escape",
+  tab: "Tab", backspace: "Backspace", pageup: "PageUp", pagedown: "PageDown", space: " " }
+
+export function App({ connect, open }: { connect: (ui: Ui) => Promise<Ken>; open: (url: string) => Promise<boolean> }) {
+  const { width: W, height: H } = useTerminalDimensions()
+  const [, setN] = useState(0)
+  rend = useRenderer()
+  redraw = () => setN((n) => n + 1)
+  useEffect(() => {
+    void start(connect, open)
+    const a = setInterval(tick, 35), b = setInterval(refresh, 30_000)
+    return () => { clearInterval(a); clearInterval(b) }
+  }, [])
+  useKeyboard((e) => {
+    if (e.ctrl && e.name === "c") return void quit()
+    if (e.ctrl || e.meta) return
+    const k = NAMES[e.name] ?? (e.sequence.length === 1 && e.sequence >= " " ? e.sequence : "")
+    if (!k) return
+    if (["signin", "signedout"].includes(S.screen!)) { if (k === "Enter" && S.url) void open(S.url); return }
+    if (S.screen === "expired") { if (k === "Enter") again(); return }
+    if (S.screen === "connecting" || S.screen === "signedin") return
+    if ((S.screen === "help" ? helpKey : S.view === "console" ? conKey : chatKey)(k)) redraw()
+  })
+  usePaste((e) => { if (S.view === "chat" && !S.screen) { S.draft += new TextDecoder().decode(e.bytes).replace(/\s+/g, " "); redraw() } })
+  const lines = screen(W, H)
+  while (lines.length < H) lines.push([])
+  return <box flexDirection="column">{lines.slice(0, H).map((l, i) => { const f = cutParts([["  "], ...l], W - 2); return <Line key={i} k={JSON.stringify(f)} ps={f} /> })}</box>
+}
+export { S, refresh }
+
+if (import.meta.main) {
+  const renderer = await createCliRenderer({ exitOnCtrlC: false })
+  T = (await renderer.waitForThemeMode(300)) === "light" ? LIGHT : DARK
+  createRoot(renderer).render(<App connect={session} open={openBrowser} />)
+}

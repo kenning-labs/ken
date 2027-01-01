@@ -1,0 +1,32 @@
+   ▄▄▀▀▀▀▄▄    ken
+  █   ██   █   Sign in to your Ken.
+   ▀▀▄▄▄▄▀▀
+
+  No browser opened. Open this link, then click Approve
+  there:
+  https://api.kenninglabs.com/authorize?response_type=code
+  &client_id=7f3c9a&code_challenge=Hq2x&state=4b1e
+
+  ◆ Waiting for you to approve…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  enter open the browser again   ctrl+c quit

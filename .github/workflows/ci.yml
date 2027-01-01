@@ -71,6 +71,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+      - uses: oven-sh/setup-bun@v2       # one hook test runs the terminal app (tui/) against the engine
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile
+        working-directory: tui
       - run: pip install -e '.[dev,mcp]'
       - run: python -m pytest -q
       - run: python -m ruff check .

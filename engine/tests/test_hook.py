@@ -1,12 +1,16 @@
 """`ken hook`: Claude Code hooks in one opted-in project, and the sync runner they start.
 
-No real Claude Code: a fake `claude` on PATH records how it was called and answers as `claude -p` does.
+No real Claude Code: a fake `claude` on PATH records how it was called and answers as `claude -p` does. No real
+`ken-tui` either: a fake one records its arguments, and the one test that runs the app runs it from tui/ against a
+local engine.
 """
 import asyncio
 import io
 import json
 import os
 import re
+import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +24,14 @@ from ken.engine import Engine
 from ken.memory import store
 
 SID = "6f1c2a0e-1111-4222-8333-444455556666"
+_TUI = hook.tui
+TUI_DIR = Path(__file__).resolve().parents[2] / "tui"
+
+
+@pytest.fixture(autouse=True)
+def _no_app(monkeypatch):
+    """The local engine path, unless a test sets `hook.tui`: an app that is installed on this machine is never run."""
+    monkeypatch.setattr(hook, "tui", lambda: None)
 
 
 def _settings(folder: Path, name: str = "settings.local.json") -> dict:
@@ -401,3 +413,138 @@ async def test_the_ask_back_runs_through_the_real_tell(tmp_path, monkeypatch):
     assert "Is “Mira” the same person as “Mira Osei”?" in ask["prompt"] and "1 question(s), answered: released" in line
     assert [c["card_id"] for c in await mcp_server.pending_cards()] == [card_id]   # the owner's card now
 
+
+
+# ── the sync through ken-tui (Ken Cloud) ─────────────────────────────────────────────
+
+def _fake_tui(tmp_path, monkeypatch, fails=""):
+    """A fake `ken-tui`: it records its arguments and answers `call tell` and `call clarify` as the app does."""
+    calls = tmp_path / "tui-calls.jsonl"
+    fake = tmp_path / "ken-tui"
+    fake.write_text(f"""#!/usr/bin/env python3
+import json, sys
+with open({str(calls)!r}, "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+if {fails!r}:
+    print("ken-tui call: " + {fails!r}, file=sys.stderr)
+    sys.exit(1)
+if sys.argv[2] == "tell":
+    print(json.dumps({{"outcome": "pending", "cards": ["c1"], "questions": [
+        {{"card_id": "c1", "question": "Is Mira the same person as Mira Osei?", "answers": ["same", "different", "unknown"]}}]}}))
+else:
+    print(json.dumps({{"outcome": "collapsed", "cards": []}}))
+""")
+    fake.chmod(0o755)
+    monkeypatch.setattr(hook, "tui", lambda: str(fake))
+    return lambda: [json.loads(ln) for ln in calls.read_text().splitlines()] if calls.exists() else []
+
+
+def test_the_app_is_found_next_to_the_package_else_on_path(tmp_path, monkeypatch):
+    pkg, bin_dir = tmp_path / "ken", tmp_path / "bin"
+    pkg.mkdir()
+    bin_dir.mkdir()
+    monkeypatch.setattr(hook, "__file__", str(pkg / "hook.py"))
+    monkeypatch.setenv("PATH", str(bin_dir))
+    assert _TUI() is None
+    for app in (bin_dir / "ken-tui", pkg / "ken-tui"):
+        app.write_text("#!/bin/sh\n")
+        app.chmod(0o755)
+        assert _TUI() == str(app)
+
+
+def test_with_the_app_the_report_and_the_answers_go_through_ken_tui_call(tmp_path, monkeypatch, capsys):
+    _ready(tmp_path, monkeypatch)
+    _fake_claude(tmp_path, monkeypatch, report="Mira reviewed the TUI layout.")
+    calls = _fake_tui(tmp_path, monkeypatch)
+    assert hook.main("sync", SID) == 0
+    tell, clarify = calls()
+    assert tell[:2] == ["call", "tell"] and json.loads(tell[2]) == {"text": "Mira reviewed the TUI layout.",
+                                                                   "source": "claude-code:proj"}
+    assert clarify[:2] == ["call", "clarify"] and json.loads(clarify[2]) == {"card_id": "c1", "answer": "same"}
+    line = capsys.readouterr().out                               # what the hooks log gets
+    assert "pending; 1 card(s); 1 question(s), answered: collapsed; via ken-tui" in line
+    assert not (tmp_path / "ken.db").exists()                    # the local engine is not used
+    st = hook.load(SID)
+    assert st["synced_turn"] == 2 and st["report"] == "Mira reviewed the TUI layout."
+
+
+def test_with_the_app_a_report_that_holds_a_secret_never_leaves_this_machine(tmp_path, monkeypatch):
+    _ready(tmp_path, monkeypatch)
+    _fake_claude(tmp_path, monkeypatch, report="The staging box now uses DB_PASSWORD=" + "hunter2 for the app.")
+    calls = _fake_tui(tmp_path, monkeypatch)
+    assert hook.sync(SID).startswith("secret_blocked") and calls() == []
+    assert "report" not in hook.load(SID)
+
+
+def test_with_the_app_signed_out_the_sync_fails_and_tries_again_in_an_hour(tmp_path, monkeypatch):
+    _ready(tmp_path, monkeypatch)
+    _fake_claude(tmp_path, monkeypatch, report="Mira reviewed the TUI layout.")
+    _fake_tui(tmp_path, monkeypatch, fails="Run ken-tui and sign in first")
+    with pytest.raises(RuntimeError, match="ken-tui call: Run ken-tui and sign in first"):
+        hook.sync(SID)
+    st = hook.load(SID)
+    assert "sign in first" in st["error"] and st["retry_at"] > hook._now() and "synced_turn" not in st
+
+
+def _port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.mark.skipif(not shutil.which("bun") or not (TUI_DIR / "node_modules").is_dir(),
+                    reason="needs bun and tui/node_modules (cd tui && bun install)")
+async def test_a_sync_through_the_real_app_reaches_an_engine_over_http(tmp_path, monkeypatch):
+    """The app from tui/ (`bun ken.tsx call`) with KEN_URL + KEN_TOKEN, against an engine's MCP server over HTTP on a
+    temp database: the report goes in with `tell`, Ken asks back, and the fork's answer goes in with `clarify`."""
+    _ready(tmp_path, monkeypatch)
+    calls = _fake_claude(tmp_path, monkeypatch, report="Mira reviewed the TUI layout.", unknown=True)
+    port = _port()
+    (tmp_path / "config.yaml").write_text(f"http:\n  host: 127.0.0.1\n  port: {port}\n")
+    await db.init_db()
+    await store.upsert_structured(StructuredEntry(id="people.mira_osei", kind="people.mira_osei", subject="Mira Osei",
+                                                  content="designer", evidence=[Evidence(ref="m0", source="user")],
+                                                  provenance=Provenance.USER_STATED, updated_at=1), change_note="t")
+    made = await asyncio.to_thread(subprocess.run, [sys.executable, "-m", "ken", "token", "add", "hooks", "--rights",
+                                                    "read,propose"], capture_output=True, text=True, check=True)
+    monkeypatch.setenv("KEN_TOKEN", made.stdout.strip().splitlines()[-1])
+    monkeypatch.setenv("KEN_URL", f"http://127.0.0.1:{port}/mcp")
+    app = tmp_path / "ken-tui"
+    app.write_text(f'#!/bin/sh\nexec {shutil.which("bun")} {TUI_DIR / "ken.tsx"} "$@"\n')
+    app.chmod(0o755)
+    monkeypatch.setattr(hook, "tui", lambda: str(app))
+    server = await asyncio.create_subprocess_exec(sys.executable, "-m", "ken.mcp_server", "--http",
+                                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    eng = Engine()
+    eng.llm = Reporter()
+
+    async def keep(proposal, *, message, existing):
+        return _judge.keep()
+    eng.judge = keep
+    done = asyncio.Event()
+
+    async def pump():
+        while not done.is_set():
+            await eng.pump_inbox()
+            await asyncio.sleep(0.05)
+    pumping = asyncio.create_task(pump())
+    try:
+        for _ in range(100):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            await asyncio.sleep(0.1)
+        line = await asyncio.to_thread(hook.sync, SID)
+    finally:
+        done.set()
+        await pumping
+        server.terminate()
+        await server.wait()
+    (card_id,) = re.findall(r"- card (\S+):", calls()[-1]["prompt"])
+    assert "1 question(s), answered: released" in line and line.endswith("via ken-tui")
+    async with db.get_db() as c:
+        told = await (await c.execute("SELECT text, meta FROM inbox WHERE kind = ?",
+                                      (ActionKind.MESSAGE.value,))).fetchone()
+    assert told["text"] == "(via claude-code:proj) Mira reviewed the TUI layout."
+    assert json.loads(told["meta"])["source"] == "claude-code:proj"
+    assert [c["card_id"] for c in await mcp_server.pending_cards()] == [card_id]   # answered: now the owner's card

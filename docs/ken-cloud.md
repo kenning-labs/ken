@@ -26,6 +26,30 @@ https://api.kenninglabs.com/mcp
 Then, in Claude, say **"set up my world"**. Your AI reads what it can already see and proposes your
 people and projects. You say yes or no.
 
+## The terminal app and the Claude Code hooks
+
+The terminal app (`ken-tui`) shows your cards, today, the next 7 days and what your agents did, and it has a chat
+with Ken. The hooks send Ken a short report of each Claude Code session in a project folder. Both run on your own
+Mac and talk to your Ken Cloud: they keep no data of their own. Do these steps on each Mac (Apple Silicon):
+
+```
+brew install pipx python@3.12 oven-sh/bun/bun
+pipx ensurepath
+pipx install --python python3.12 'git+https://github.com/kenning-labs/ken.git#subdirectory=engine'
+git clone https://github.com/kenning-labs/ken ~/src/ken
+cd ~/src/ken/tui && bun install --frozen-lockfile && bun build --compile ken.tsx --outfile ~/.local/bin/ken-tui
+```
+
+1. Run `ken-tui` (or a bare `ken`). Your browser opens on Ken Cloud: click **Approve**. The sign-in goes into this
+   Mac's Keychain. Do this at the Mac's own screen: the browser must be on the same machine.
+2. For each project: `ken hook install <project folder>`, then restart the Claude Code sessions in that folder.
+3. After the first report, `~/.ken/hooks/hooks.log` says `via ken-tui`.
+
+`pipx` gives you the `ken` command (the hooks need it); it runs no engine on your Mac. The one-file `ken-tui` also
+runs on another Apple Silicon Mac when you copy it to a folder on its PATH. There is no release download yet. Keys,
+the sign-in over SSH and `ken-tui call`: [tui/README.md](../tui/README.md). The hooks in detail:
+[reference](reference.md).
+
 ## What changes when we host it
 
 - **Where your ledger lives:** a 1 GB disk attached only to your machine, in Frankfurt (EU).

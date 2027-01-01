@@ -45,10 +45,14 @@ redirect to `127.0.0.1` on this Mac) and keeps them in the macOS Keychain, item 
 To sign out, remove "Ken terminal" in Settings of the Ken app, or delete the Keychain item.
 
 The sign-in needs a browser on the same machine. When no browser opens, the app shows the link: open it on this
-machine. Over SSH, use a token instead:
+machine. Sign in one time at the machine's own screen: later runs over SSH use the token in the Keychain (the
+Keychain must be unlocked). Or use a token from Settings. The shared address `https://api.kenninglabs.com/mcp`
+takes only the sign-in, so use your private MCP address, the one that Settings shows (`.../u/<your id>/mcp`).
+`read -rs` keeps the token out of your shell history:
 
 ```
-KEN_URL=https://api.kenninglabs.com/mcp KEN_TOKEN=<a token from Settings> ken-tui
+read -rs KEN_TOKEN; export KEN_TOKEN KEN_URL='<your MCP address from Settings>'
+ken-tui
 ```
 
 `KEN_URL` and `KEN_TOKEN` also point the app at a local engine (`ken-mcp --http`).

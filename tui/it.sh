@@ -4,7 +4,8 @@
 # commitments and one card, answers the card, marks a commitment done and reads both results from the database. Then
 # `ken-tui call` with no KEN_URL and no KEN_TOKEN: it finds the engine in the temp Ken home (config.yaml: http). Then,
 # on macOS, the sign-in: OAuth against a fake gateway in front of the same engine, with a test Keychain item that it
-# deletes at the end. Nothing here reaches Ken Cloud.
+# deletes at the end. Last, the console by its keys in OpenTUI's test renderer: done, done with a note, drop with a
+# reason and undo, each read back from the database. Nothing here reaches Ken Cloud.
 #   PYTHON=<a python with the engine's dependencies> tui/it.sh      (default: python3)
 set -euo pipefail
 TUI=$(cd "$(dirname "$0")" && pwd)
@@ -16,7 +17,8 @@ export KEN_HOME=$TMP PYTHONPATH=$(dirname "$TUI")/engine/src
 PORT=$($PY -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 # the owner's token, as `ken init` writes it: the app finds the engine with it when no KEN_URL or KEN_TOKEN is set
 export OWNER_TOKEN=$($PY -c 'import secrets; print(secrets.token_urlsafe(32))')
-printf 'http:\n  host: 127.0.0.1\n  port: %s\n  token: %s\n' "$PORT" "$OWNER_TOKEN" > "$TMP/config.yaml"
+# rate_per_minute: this run makes in 2 minutes the calls of an hour of use
+printf 'http:\n  host: 127.0.0.1\n  port: %s\n  token: %s\n  rate_per_minute: 1000\n' "$PORT" "$OWNER_TOKEN" > "$TMP/config.yaml"
 $PY -m ken init-db > /dev/null
 token() { $PY -m ken token add "$1" --rights "$2" | tail -1; }    # shown once: it stays in this shell's environment
 # the app signs in as the owner, who may write as the owner (as-owner); hq is an agent whose writes are cards

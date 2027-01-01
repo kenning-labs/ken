@@ -2,31 +2,31 @@
   █   ██   █   Fri 1 Jan · synced 14:20
    ▀▀▄▄▄▄▀▀
 
-  Waits for you  2
-    ▎ dreamer · Update person
-    ▎ ✓ Updated Artem.
-  › ▎ grok-bot · Save idea                                                                                       12:41
-    ▎ Save this idea? Agents that forget their own promises
-    ▎ hq · Reschedule?                                                                                           14:02
-    ▎ Move this task? Build head of content → Mon 10am
-
-  Today  Fri 1 Jan
-    ! Tue 29      Send Artem the bench notes  3 days late
-      due today   Renew the fly.io card  finances
-    ✓ 11:30       Review the Grok Bot radar
-      16:00       Build head of content
-      18:30       Plan the week
-
-  Next 7 days
-      Sat 2 11:00 Dentist check-up
-      due Mon 4   Tax return draft  finances
-      Wed 6 09:30 Record the Ken TUI demo
-
-  Lately
-    14:02  hq        asked: Move this task? Build head of content → Mon 10am
-    13:10  hq        added "Record the Ken TUI demo"
-    12:41  grok-bot  asked: Save this idea? Agents that forget their own promises
-
-
+  Waits for you  2                                              │ ▎ grok-bot · Save idea                         12:41
+    ▎ dreamer · Update person                                   │ ▎ Save this idea?
+    ▎ ✓ Updated Artem.                                          │
+  › ▎ grok-bot · Save idea                                12:41 │ Proposed
+    ▎ Save this idea? Agents that forget their own promises     │ Agents that forget their own promises
+    ▎ hq · Reschedule?                                    14:02 │
+    ▎ Move this task? Build head of content → Mon 10am          │ from the Grok app
+                                                                │
+  Today  Fri 1 Jan                                              │ If yes: Ken saves the idea. If no: Nothing is saved;
+    ! Tue 29      Send Artem the bench notes  3 days late       │ grok-bot is told.
+      due today   Renew the fly.io card  finances               │
+    ✓ 11:30       Review the Grok Bot radar                     │
+      16:00       Build head of content                         │
+      18:30       Plan the week                                 │
+                                                                │
+  Next 7 days                                                   │
+      Sat 2 11:00 Dentist check-up                              │
+      due Mon 4   Tax return draft  finances                    │
+      Wed 6 09:30 Record the Ken TUI demo                       │
+                                                                │
+  Lately                                                        │
+    14:02  hq        asked: Move this task? Build head of cont… │
+    13:10  hq        added "Record the Ken TUI demo"            │
+    12:41  grok-bot  asked: Save this idea? Agents that forget… │
+                                                                │
+                                                                │ y Yes, save it   n No, skip it   d discuss
   ✓ Updated Artem.   z undo
-  y Yes, save it   n No, skip it   d discuss   tab chat   enter details   ? keys   j k move   q quit
+  tab chat   j k move   ? keys   q quit

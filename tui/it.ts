@@ -6,6 +6,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { createTestRenderer } from "@opentui/core/testing"
+import { createRoot } from "@opentui/react"
+import { createElement } from "react"
 
 const { KEN_URL, KEN_TOKEN, HQ_TOKEN, OWNER_TOKEN, KEN_HOME, KEN_DB } = process.env as Record<string, string>
 const db = new Database(KEN_DB)          // read only by this script; the engine writes it (WAL)
@@ -167,6 +170,67 @@ if (process.platform === "darwin") {
   check(inBare(home(), oauth.where) === null, "where: the sign-in is gone, so no Ken")
   gw.stop(true)
 }
+
+// ---- 4. the console on this engine, by its keys (OpenTUI's test renderer, 60 columns): x with no question, x with a
+// note while a new card arrives, ⌫ with a reason, and z before the 5 s are over. Last: sections 2 and 3 count the open
+// commitments ----
+process.env.KEN_STILL = "1"
+const app = await import("./ken.tsx")
+const S = app.S
+const today = data.clock().slice(0, 10)
+const seed = async (text: string, deadline = today) => {
+  await ken.call("add_task", { text, deadline, source: data.SOURCE, provenance: "user" })
+  return row("SELECT id FROM tasks WHERE text = ?", text).id as string
+}
+const plants = await seed("Water the plants", "")
+await ken.call("schedule_task", { task_id: plants, start: `${today}T00:01`, minutes: 30, source: data.SOURCE, provenance: "user" })
+const deck = await seed("Send Mira the deck"), flyers = await seed("Print the old flyers"), receipts = await seed("Keep the receipts")
+const tr = await createTestRenderer({ width: 60, height: 32 })
+// the renderer catches an error and keeps the process alive: a section that stops half way fails, and does not hang
+setTimeout(() => { console.log("FAIL the console section did not finish in 90 s"); process.exit(1) }, 90_000).unref()
+createRoot(tr.renderer).render(createElement(app.App, { connect: async () => ken, open: async () => false }))
+for (let i = 0; i < 100 && (S.screen !== null || !S.synced); i++) await Bun.sleep(50)
+const key = async (k: string) => { tr.mockInput.pressKey(k as any); await Bun.sleep(20); await tr.renderOnce() }
+const type = async (s: string) => { for (const c of s) await key(c) }
+const shown = () => tr.captureCharFrame()
+const pick = async (title: string) => {          // the cursor to the commitment's row: the row with ›
+  for (let i = 0; i < 12; i++) await key("k")
+  for (let i = 0; i < 12 && !shown().split("\n").some((l) => l.includes("› ") && l.includes(title)); i++) await key("j")
+}
+await pick("Water the plants"); await key("x")
+check(!S.close && S.msg === '✓ Done: "Water the plants".', `x on your own commitment with no deadline: done at once, no question (${S.msg})`)
+await pick("Send Mira the deck"); await key("x")
+check(S.close?.kind === "done" && shown().includes("Ken asks because it had a"), "x on a commitment with a deadline: Ken asks what came of it, and why")
+await type("sent. she wants a call")
+await as(hq, "reschedule_task", { task_id: build, deadline: "2030-02-04T10:00", source: "session hq" })
+await app.refresh()                             // a new card comes in while the line is open
+await type(" on friday")                        // its "n" and "y" are text, not answers
+check(S.cards.length === 1 && S.close?.task.id === deck && S.close.text === "sent. she wants a call on friday" && shown().includes("on friday"),
+  `a new card while the line is open: the line stays on its commitment, with the text (${S.close?.text})`)
+await key("\r")
+check(S.ops.every((o) => o.kind !== "answer"), "the letters typed in the line answered no card")
+await pick("Print the old flyers"); await key("\x7f")
+check(S.close?.kind === "drop" && shown().includes("Why?"), "⌫: Ken asks why")
+await type("the event moved online"); await key("\r")
+await pick("Keep the receipts"); await key("x"); await key("\r"); await key("z")
+check(S.msg === "Undone.", `z before the 5 s are over: ${S.msg}`)
+const status = (id: string) => row("SELECT status FROM tasks WHERE id = ?", id).status
+check([plants, deck, flyers, receipts].every((id) => status(id) === "open"), "nothing is sent before the 5 s are over")
+const note = () => row("SELECT text FROM inbox WHERE kind = 'message' AND json_extract(meta, '$.task_id') = ?", deck)
+for (let i = 0; i < 60 && !(status(plants) === "done" && status(deck) === "done" && status(flyers) === "dropped" && note()); i++) await Bun.sleep(250)
+check(status(plants) === "done", "db: done, with no note")
+check(status(deck) === "done" && note()?.text.includes("sent. she wants a call on friday"), `db: done, and the note reached the engine as a tell with its task_id (${note()?.text})`)
+check(row("SELECT drop_reason FROM tasks WHERE id = ?", flyers).drop_reason === "the event moved online", "db: dropped, with the reason")
+await Bun.sleep(1500)                           // past the 5 s of the undone one too
+check(status(receipts) === "open" && !row("SELECT 1 AS x FROM inbox WHERE kind = 'tool' AND text LIKE ?", `%${receipts}%`), "db: the undone one never reached the engine")
+for (let i = 0; i < 40 && S.msg.includes("reads your note"); i++) await Bun.sleep(250)
+check(!S.tasks.some((t) => t.id === flyers || t.id === deck), `the app reads again after the writes (${S.msg})`)
+await pick("Keep the receipts"); await key("\x7f"); await type("no")
+await ken.call("complete_task", { task_id: receipts, source: "session hq", provenance: "user" })
+await app.refresh(); await app.refresh()        // the second: a read that started before the write ends first
+check(!S.close && S.msg === '"Keep the receipts" was closed elsewhere. Nothing was sent.', `closed elsewhere while its line is open: the line goes (${S.msg})`)
+tr.renderer.destroy()
+
 for (const h of homes) rmSync(h, { recursive: true, force: true })
 console.log(failed ? `it.sh: ${failed} failed` : "it.sh: all passed")
 process.exit(failed ? 1 : 0)

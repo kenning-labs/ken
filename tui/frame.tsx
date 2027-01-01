@@ -1,6 +1,6 @@
 // One frame of the app on the sample data (sample.json), as text, in OpenTUI's test renderer:
 //   bun frame.tsx W H [key...]
-// keys: j k y n d x z ? space tab esc enter up down pgup pgdn, type:<text> (_ types a space), wait (1 s); a state first: @empty (a new Ken),
+// keys: j k y n d x z ? space tab esc enter bs (backspace) up down pgup pgdn, type:<text> (_ types a space), wait (1 s); a state first: @empty (a new Ken),
 // @connecting, @signin, @signedout, @expired, @nobrowser (sign-in when no browser opens), @offline (the reads fail),
 // @none (no Ken found)
 import { createTestRenderer } from "@opentui/core/testing"
@@ -32,7 +32,7 @@ await Bun.sleep(150)
 await t.renderOnce()
 if (state === "@offline") { offline = true; await refresh() }
 const press = (k: string) => {
-  const named: Record<string, string> = { enter: "\r", esc: "\x1b", tab: "\t", space: " ", up: "ARROW_UP", down: "ARROW_DOWN", pgup: "\x1b[5~", pgdn: "\x1b[6~" }
+  const named: Record<string, string> = { enter: "\r", esc: "\x1b", tab: "\t", space: " ", bs: "\x7f", up: "ARROW_UP", down: "ARROW_DOWN", pgup: "\x1b[5~", pgdn: "\x1b[6~" }
   t.mockInput.pressKey((named[k] ?? k) as any)
 }
 for (const k of keys) {

@@ -1,0 +1,32 @@
+   ▄▄▀▀▀▀▄▄    ken                                                                                       console  chat
+  █   ██   █   Fri 1 Jan · synced 14:20
+   ▀▀▄▄▄▄▀▀
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────╮
+  │ Build head of content                                                    │
+  │                                                                          │
+  │ Slot      today 16:00, 60 min                                            │
+  │ Project   Personal brand                                                 │
+  │ Owner     you                                                            │
+  │ From      session hq, Mon 28 Dec                                         │
+  │ Last      hq asks to move it, 14:02                                      │
+  │                                                                          │
+  │ Move it, split it, hand it to an agent: Ken acts on your words.          │
+  ╰──────────────────────────────────────────────────────────────────────────╯
+
+   › move it to monday 10
+  enter send   esc back to the console

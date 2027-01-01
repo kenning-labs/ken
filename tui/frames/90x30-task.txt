@@ -2,29 +2,29 @@
   █   ██   █   Fri 1 Jan · synced 14:20
    ▀▀▄▄▄▄▀▀
 
-    ↑ more above
-    ▎ Update what Ken knows about Artem? Advisor at Kenning Labs
-    ▎ grok-bot · Save idea                                                         12:41
-    ▎ Save this idea? Agents that forget their own promises
-    ▎ hq · Reschedule?                                                             14:02
-    ▎ Move this task? Build head of content → Mon 10am
-
-  Today  Fri 1 Jan
-  › ! Tue 29      Send Artem the bench notes  3 days late
-    ╭──────────────────────────────────────────────────────────────────────────╮
-    │ Send Artem the bench notes                                               │
-    │                                                                          │
-    │ Deadline  Tue 29 Dec                                                     │
-    │ Project   Ken                                                            │
-    │ Owner     you                                                            │
-    │ From      Ken chat, Tue 22 Dec                                           │
-    ╰──────────────────────────────────────────────────────────────────────────╯
-      due today   Renew the fly.io card  finances
-    ✓ 11:30       Review the Grok Bot radar
-      16:00       Build head of content
-      18:30       Plan the week
-
-  Next 7 days
-      Sat 2 11:00 Dentist check-up
-    ↓ more below
-  x done   tab chat   enter hide   ? keys   j k move   q quit
+  Waits for you  3                              │ Send Artem the bench notes
+    ▎ dreamer · Update person             02:10 │
+    ▎ Update what Ken knows about Artem? Advis… │ Deadline  Tue 29 Dec, 3 days late
+    ▎ grok-bot · Save idea                12:41 │ Project   Ken
+    ▎ Save this idea? Agents that forget their… │ Owner     you
+    ▎ hq · Reschedule?                    14:02 │ From      Ken chat, Tue 22 Dec
+    ▎ Move this task? Build head of content →…  │
+                                                │
+  Today  Fri 1 Jan                              │
+  › ! Tue 29      Send Artem the…  3 days late  │
+      due today   Renew the fly.io…  finances   │
+    ✓ 11:30       Review the Grok Bot radar     │
+      16:00       Build head of content         │
+      18:30       Plan the week                 │
+                                                │
+  Next 7 days                                   │
+      Sat 2 11:00 Dentist check-up              │
+      due Mon 4   Tax return draft  finances    │
+      Wed 6 09:30 Record the Ken TUI demo       │
+                                                │
+  Lately                                        │
+    14:02  hq        asked: Move this task? Bu… │
+    13:10  hq        added "Record the Ken TUI… │
+    12:41  grok-bot  asked: Save this idea? Ag… │
+                                                │ x done   ⌫ drop   d discuss
+  tab chat   j k move   ? keys   q quit

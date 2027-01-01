@@ -29,4 +29,4 @@
 
 
 
-  tab chat   ? keys   j k move   q quit
+  tab chat   j k move   ? keys   q quit

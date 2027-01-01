@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- The terminal app: the details of the selected row are always in one place, and you can close a commitment.
+  - Wide (88 columns or more), the details are the right column, from the top. Narrow, they are a block at the
+    bottom, above the keys. Only the content follows the cursor. The keys for that row end the details. `enter`
+    no longer opens or hides them, and the footer shows only `tab`, `j k`, `?` and `q`.
+  - `x` marks a commitment done at once when nothing can change. When another person or an agent owns it, an agent
+    added it, or it has a deadline, one line asks "What came of it?" and says why (`enter` skips). The note goes
+    to Ken as `tell` with the commitment's `task_id`, after `complete_task`. When Ken adds a commitment from the
+    note, the message line names it.
+  - `⌫` (Backspace or Delete) drops a commitment. One line asks "Why?", and `discard_task` keeps the reason.
+  - `d` on a commitment opens the chat with the commitment in a box. Your words go to `tell` with its `task_id`.
+  - A done or a drop waits 5 seconds, as an answer does: `z` takes it back. When a new read shows that the
+    commitment of an open line was closed elsewhere, the line goes, and nothing is sent.
+  - Lately also shows what Ken itself changed.
+
 - Local Ken is the default setup: the engine, `ken-mcp --http` and the terminal app run on your own machine, with
   no sign-in. The README and `docs/install.md` now show only this install (uv or pipx with the `[mcp]` extra,
   `ken init`, `ken service install`, then `ken`). `docs/ken-cloud.md` stays.

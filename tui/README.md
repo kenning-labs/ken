@@ -29,15 +29,25 @@ Or, with no build: `bun tui/ken.tsx`.
 |---|---|---|
 | `j` `k`, arrows | move | |
 | `y` `n` | answer the card | answer Ken's question |
-| `d` | talk to Ken about the card | |
+| `d` | talk to Ken about the card or the commitment | |
 | `x` | mark the commitment done | |
+| `⌫` (Backspace or Delete) | drop the commitment | |
 | `z` | undo, for 5 seconds | |
-| `enter` | details | send |
+| `enter` | | send |
 | `tab` | chat | console |
 | `?` | all keys | |
 | `q`, `ctrl+c` | quit | quit (`ctrl+c`) |
 
-The app sends an answer or a "done" 5 seconds after the key, so `z` can stop it. On quit, it sends what still waits.
+The details of the selected row are always in one place: the right column when the window has 88 columns or more,
+else a block at the bottom. The keys for that row end it.
+
+`x` marks a commitment done at once, unless the answer can change something: another person or an agent owns it,
+an agent added it, or it has a deadline. Then one line asks "What came of it?" and says why. `enter` with no text
+skips it. A note goes to Ken as a report on that commitment (`tell` with its `task_id`), so Ken can add the next
+step or move a date. `⌫` always asks "Why?", and Ken keeps the reason with the commitment (`discard_task`).
+
+The app sends an answer, a "done" or a "drop" 5 seconds after the key, so `z` can stop it. On quit, it sends what
+still waits.
 
 ## Where the app finds Ken
 
@@ -107,11 +117,12 @@ that needs your yes comes back as a card in the chat.
 ```
 tui/check.sh              # the frame tests: each state at 90×30, 120×32 and 60×32 against frames/
 tui/check.sh --update     # store the frames again; read the diff before a commit
-bun tui/frame.tsx 90 30 j j enter     # one frame, after these keys (see frame.tsx for the keys and the states)
+bun tui/frame.tsx 90 30 j j j x       # one frame, after these keys (see frame.tsx for the keys and the states)
 PYTHON=engine/.venv/bin/python tui/it.sh   # a local engine on a temp database, then the OAuth sign-in against a fake gateway
 ```
 
-`it.sh` also checks the order in which the app finds Ken, and runs `ken-tui call` with only a temp Ken home (no
+`it.sh` also presses the console's keys against the engine: `x` with no question, `x` with a note, `⌫` with a
+reason and `z`. It checks the order in which the app finds Ken, and runs `ken-tui call` with only a temp Ken home (no
 `KEN_URL`, no `KEN_TOKEN`) against the local engine. It runs `ken-tui call` from two processes at once after the
 access token ends: one refresh, and one valid sign-in in the Keychain item.
 

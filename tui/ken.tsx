@@ -60,10 +60,11 @@ function box(lines: L[], bw: number): L[] {
   const iw = bw - 4
   return [[[`╭${"─".repeat(bw - 2)}╮`, "d"]], ...lines.map((l): L => { const c = cutParts(l, iw); return [["│ ", "d"], ...c, [" ".repeat(Math.max(0, iw - len(c)))], [" │", "d"]] }), [[`╰${"─".repeat(bw - 2)}╯`, "d"]]]
 }
-function cardBox(c: Card, w: number, mode: string) {          // mode: "" (console), "discuss" (your words go to Ken), "ask" (Ken asks in the chat)
-  const bw = Math.min(w, 76), iw = bw - 4, f = face(c.from), q = wrap(c.q, iw - 2)
+function cardLines(c: Card, iw: number, mode: string) {          // mode: "pane" (the details pane), "discuss" (your words go to Ken), "ask" (Ken asks in the chat)
+  const f = face(c.from), q = wrap(c.q, iw - 2)
   const lines: L[] = [spread([...f[0], [" "], [c.from, tc(c.from)], [` · ${c.tag}`, "d"]], [[c.at, "d"]], iw), [...f[1], [" "], [q[0], "b"]], ...q.slice(1).map((l): L => [["  "], [l, "b"]]), []]
-  if (c.now && c.prop) {
+  if (c.now && c.prop && iw < 50) lines.push([["Now", "d"]], ...wrap(c.now, iw).map((l): L => [[l]]), [["Proposed", "d"]], ...wrap(c.prop, iw).map((l): L => [[l, "a"]]))
+  else if (c.now && c.prop) {
     const cw = Math.floor((iw - 4) / 2), a = wrap(c.now, cw), b = wrap(c.prop, cw)
     lines.push([["Now".padEnd(cw), "d"], ["  → ", "d"], ["Proposed", "d"]])
     for (let i = 0; i < Math.max(a.length, b.length); i++) lines.push([[(a[i] || "").padEnd(cw)], ["    "], [b[i] || "", "a"]])
@@ -71,17 +72,23 @@ function cardBox(c: Card, w: number, mode: string) {          // mode: "" (conso
   ;(c.fields || []).forEach(([k, v]) => wrap(v, iw - 10).forEach((l, i) => lines.push([[(i ? "" : k).padEnd(10), "d"], [l]])))
   if (c.why || c.src) lines.push([], ...(c.why ? wrap(c.why, iw) : []).map((l): L => [[l, "d"]]), ...(c.src ? wrap(`from ${c.src}`, iw) : []).map((l): L => [[l, "d"]]))
   lines.push([])
-  lines.push(mode === "discuss" ? [["Your words go to Ken with this card; the card stays until you answer it.", "d"]]
-    : [["y", "b"], [` ${c.yes}`], ["   n", "b"], [` ${c.no}`], ...(mode ? [] : [["   d", "b"], [" discuss", "d"]] as L)])
+  if (mode === "discuss") lines.push([["Your words go to Ken with this card; the card stays until you answer it.", "d"]])
+  else if (mode === "ask") lines.push([["y", "b"], [` ${c.yes}`], ["   n", "b"], [` ${c.no}`]])
   lines.push(...wrap(`If yes: ${c.ifYes}. If no: ${c.ifNo}.`, iw).map((l): L => [[l, "d"]]))
-  return box(lines, bw)
+  return lines
 }
-const taskBox = (t: Task, w: number) => box([[[t.title, "b"]], [], ...[[t.due ? "Deadline" : "Slot", t.day === 99 ? "no date" : t.due ? long(t.day) : `${long(t.day)} ${t.time}, ${t.min} min`],
-  ["Project", t.project], ["Owner", t.owner || "you"], ...(t.from ? [["From", t.from]] : []), ...(t.last ? [["Last", t.last]] : [])].flatMap(([k, v]) => wrap(v, Math.min(w, 76) - 14).map((l, i): L => [[(i ? "" : k).padEnd(10), "d"], [l]]))], Math.min(w, 76))
+const cardBox = (c: Card, w: number, mode: string) => box(cardLines(c, Math.min(w, 76) - 4, mode), Math.min(w, 76))
 const late = (t: Task) => !t.done && t.late !== undefined
+const lateText = (t: Task) => (t.late ? `${t.late} day${t.late > 1 ? "s" : ""} late` : "late")
+const taskLines = (t: Task, w: number) => [[[t.done ? "✓ " : "", "a"], [t.title, t.done ? "d" : "b"]], [], ...[[t.due ? "Deadline" : "Slot", t.day === 99 ? "no date"
+  : t.due ? `${long(t.day)}${late(t) ? `, ${lateText(t)}` : ""}` : `${long(t.day)} ${t.time}, ${t.min} min`], ["Project", t.project], ["Owner", t.owner || "you"],
+  ...(t.from ? [["From", t.from]] : []), ...(t.last ? [["Last", t.last]] : [])].flatMap(([k, v]) => wrap(v, w - 10).map((l, i): L => [[(i ? "" : k).padEnd(10), "d"], [l, k === "Deadline" && late(t) ? "r" : ""]]))] as L[]
+// done asks "what came of it?" only when the answer can change something: another person or an agent owns it, an
+// agent added it, or it has a deadline. tasks() has no field for a person it only names, so that one does not ask
+const whyAsk = (t: Task) => (t.owner ? `${t.owner} owns it` : t.added ? `${t.added} added it` : t.deadline ? "it had a deadline" : "")
 function taskLine(t: Task, today: boolean, on: boolean, w: number): L {
   const when = late(t) ? short(t.day) : t.day === 99 ? "no date" : t.due ? (today && t.day === 0 ? "due today" : `due ${short(t.day)}`) : today && t.day === 0 ? t.time! : `${short(t.day)} ${t.time}`
-  const tail = [late(t) ? (t.late ? `${t.late} day${t.late > 1 ? "s" : ""} late` : "late") : "", t.owner || ""].filter(Boolean).join(" · ")
+  const tail = [late(t) ? lateText(t) : "", t.owner || ""].filter(Boolean).join(" · ")
   const mark = t.done ? "✓" : late(t) ? "!" : " "
   return [[on ? "› " : "  ", "a"], [`${mark} `, late(t) ? "b" : ""], [when.padEnd(12), "d"],
     [cut(t.title, w - 17 - (tail ? tail.length + 2 : 0)), on ? "b" : t.done ? "d" : ""], ...(tail ? [[`  ${tail}`, t.owner && !late(t) ? tc(t.owner) : "d"] as P] : [])]
@@ -91,18 +98,20 @@ const todayOf = (ts: Task[]) => ts.filter((t) => late(t) || t.day === 0).sort((a
 const weekOf = (ts: Task[]) => ts.filter((t) => !t.done && t.day >= 1 && t.day <= 7).sort(order)
 
 // ---- state: the console and the chat share it ----
-// An answer or a "done" waits 5 s before it is sent: z takes it back until then (the engine has no undo). On quit, what
-// still waits is sent.
-type Op = { kind: "answer" | "done"; id: string; yes?: boolean; label: string; timer?: ReturnType<typeof setTimeout>; sent?: Promise<void> }
+// An answer, a "done" or a "drop" waits 5 s before it is sent: z takes it back until then (the engine has no undo). On
+// quit, what still waits is sent. note: what came of a done commitment, or why it was dropped
+type Op = { kind: "answer" | "done" | "drop"; id: string; yes?: boolean; label: string; note?: string; timer?: ReturnType<typeof setTimeout>; sent?: Promise<void> }
 type Block = { kind: string; text?: string; title?: string; rows?: Task[]; note?: string; src?: string[]; card?: Card; you?: string; answer?: string; dim?: number; born?: number }
-const blank = () => ({ tasks: [] as Task[], cards: [] as Card[], lately: [] as Act[], ops: [] as Op[], view: "console", sel: 0, open: false, msg: "",
+// close: the one-line question when you close a commitment (x, ⌫); about: the commitment you discuss in the chat (d)
+const blank = () => ({ tasks: [] as Task[], cards: [] as Card[], lately: [] as Act[], ops: [] as Op[], view: "console", sel: 0, msg: "",
+  close: null as { kind: "done" | "drop"; task: Task; text: string } | null, about: null as Task | null,
   chat: [] as Block[], draft: "", card: null as Card | null, ask: null as Card | null, looking: false, screen: "connecting" as string | null,
   offline: "", note: "", scroll: 0, leaving: null as any, synced: "", url: "", link: "", failed: false })
 let S = blank(), eye = "open", ken: Ken | null = null, redraw = () => {}
 const WAIT = 5000
 const waiting = (kind: string, id: string) => S.ops.some((o) => o.kind === kind && o.id === id)
 const cards = () => S.cards.filter((c) => !waiting("answer", c.id))
-const tasks = () => S.tasks.map((t) => (waiting("done", t.id) ? { ...t, done: true } : t))
+const tasks = () => S.tasks.filter((t) => !waiting("drop", t.id)).map((t) => (waiting("done", t.id) ? { ...t, done: true } : t))
 function rows() {
   const sec = (head: L, items: any[], none?: string) => [{ head }, ...(items.length ? items : [{ none }]), { blank: 1 }]
   const leaving = S.leaving && Date.now() - S.leaving.at < 900 ? S.leaving : null, cs: any[] = cards().map((card) => ({ card }))
@@ -141,21 +150,39 @@ function msgLine(): L {
   if (!cls) return [[m, "d"]]
   return [[k, cls], [m.slice(2), k === "✗ " ? "r" : ""], ...(k === "✓ " && S.ops.some((o) => !o.sent) ? [["   z", "b"], [" undo", "d"]] as L : [])]
 }
+function paneOf(card: Card | null, task: Task | null, w: number): { body: L[]; keys: string[][] } {          // the details of the selected row, and its keys
+  const c = S.close
+  if (c) {
+    const done = c.kind === "done"
+    return { body: [[[done ? "Done: " : "Drop "], [`"${c.task.title}"`, "b"], [done ? "" : "?"]], [], [[done ? "What came of it?" : "Why?"], ["  enter to skip", "d"]],
+      band([[" › ", "a"], [c.text.slice(-(w - 4))], [" ", "cur"], ...(c.text ? [] : [[done ? " sent, a date moved, a new step…" : " not needed, done elsewhere…", "d"] as P])], w), [],
+      ...wrap(done ? `Ken asks because ${whyAsk(c.task)}. Your note can add the next step or change a date or a person.` : "Ken keeps the reason with the commitment.", w).map((l): L => [[l, "d"]])],
+      keys: [["enter", done ? "done" : "drop"], ["esc", done ? "cancel" : "keep it"]] }
+  }
+  if (card) return { body: cardLines(card, w, "pane"), keys: [["y", card.yes], ["n", card.no], ["d", "discuss"]] }
+  if (task) return { body: taskLines(task, w), keys: task.done ? (waiting("done", task.id) ? [["x", "open again"]] : []) : [["x", "done"], ["⌫", "drop"], ["d", "discuss"]] }
+  return { body: [[["Nothing to show.", "d"]]], keys: [] }
+}
 function consoleScreen(W: number, H: number) {
   const hd = header(W), inner = W - 4
   const { rs, cur, card, task } = current()
-  const bar = card ? [["y", card.yes], ["n", card.no], ["d", "discuss"]] : task ? (task.done ? (waiting("done", task.id) ? [["x", "open again"]] : []) : [["x", "done"]]) : []
-  const foot = [...(S.msg ? [msgLine()] : []), fitKeys([...bar, ["tab", "chat"], ...(cur >= 0 ? [["enter", S.open ? "hide" : "details"]] : []), ["?", "keys"], ["j k", "move"], ["q", "quit"]], inner)]
+  const foot = [...(S.msg ? [msgLine()] : []), fitKeys([["tab", "chat"], ["j k", "move"], ["?", "keys"], ["q", "quit"]], inner)]
   const room = Math.max(4, H - 1 - hd.length - foot.length)
   if (!cards().length && !S.tasks.length)
     return stack(H, [...hd, [], [["Ken is empty.", "b"]], [], [["Press tab and tell Ken what you are working on.", "d"]], [["Cards from your agents wait here.", "d"]]], foot)
-  const wide = W >= 110, open = S.open && cur >= 0
-  const width = (r: any) => (r.card ? r.card.row.length + 11 : r.task ? r.task.title.length + 30 : r.act ? r.act.text.length + 20 : 0)
-  const listW = wide && open ? Math.min(Math.max(44, ...rs.map(width)), inner - 50) : inner
-  const det = (w: number) => (card ? cardBox(card, w, "") : task ? taskBox(task, w) : [])
+  // the details of the selected row, always in one place: wide, the right column from the top; narrow, a block at the
+  // bottom. Only the content follows the cursor, and the keys for the row end it
+  const wide = W >= 88, paneW = wide ? Math.min(56, Math.max(38, Math.floor(inner * 0.45))) : inner - 2, listW = wide ? inner - paneW - 3 : inner
+  const p = paneOf(card, task, paneW), pk: L[] = p.keys.length ? [[], fitKeys(p.keys, paneW)] : []
+  const paneH = wide ? room : Math.min(14, Math.max(8, Math.floor(room * 0.45))), bodyH = paneH - (wide ? 0 : 1) - pk.length
+  const pb = p.body.slice(0, bodyH)
+  if (p.body.length > bodyH) pb[bodyH - 1] = [["…", "d"]]
+  const ind = (l: L): L => (wide ? l : [["  "], ...l])
+  const pane: L[] = [...(wide ? [] : [[["─".repeat(inner), "d"]] as L]), ...pb.map(ind), ...Array(Math.max(0, bodyH - pb.length)).fill([]), ...pk.map(ind)]
+  const listH = wide ? room : room - pane.length
   const lines: L[] = []
   let curLine = 0
-  const tight = rs.reduce((n, r) => n + (r.card || r.leaving ? 2 : 1), 0) > room          // short of room: drop the gaps between sections
+  const tight = rs.reduce((n, r) => n + (r.card || r.leaving ? 2 : 1), 0) > listH          // short of room: drop the gaps between sections
   rs.forEach((r, i) => {
     const on = i === cur
     if (on) curLine = lines.length
@@ -172,17 +199,14 @@ function consoleScreen(W: number, H: number) {
       const l2: L = [["  "], ...f[1], [" "], [cut(r.card.row, listW - 4), on ? "b" : ""]]
       lines.push(k ? band(l1, listW, k) : l1, k ? band(l2, listW, k) : l2)
     } else lines.push(on ? band(taskLine(r.task, r.today, on, listW), listW) : taskLine(r.task, r.today, on, listW))
-    if (on && open && !wide) lines.push(...det(inner - 2).map((p): L => [["  "], ...p]))
   })
-  const top = Math.max(0, Math.min(curLine - Math.floor(room / 3), lines.length - room))
-  const shown = lines.slice(top, top + room)
+  const top = Math.max(0, Math.min(curLine - Math.floor(listH / 3), lines.length - listH))
+  const shown = lines.slice(top, top + listH)
   if (top > 0) shown[0] = [["  ↑ more above", "d"]]
-  if (top + room < lines.length) shown[shown.length - 1] = [["  ↓ more below", "d"]]
-  const pane = open && wide ? det(inner - listW - 2) : [], pTop = Math.max(0, Math.min(curLine - top, room - pane.length)), body: L[] = []
-  for (let i = 0; i < room; i++) {
-    const l = shown[i] || [], p = pane[i - pTop]
-    body.push(p ? [...l, [" ".repeat(Math.max(0, listW - len(l)))], ["  "], ...p] : l)
-  }
+  if (top + listH < lines.length) shown[shown.length - 1] = [["  ↓ more below", "d"]]
+  const body: L[] = []
+  if (wide) for (let i = 0; i < room; i++) { const l = cutParts(shown[i] || [], listW); body.push([...l, [" ".repeat(Math.max(0, listW - len(l)))], [" │ ", "d"], ...(pane[i] || [])]) }
+  else body.push(...shown, ...Array(Math.max(0, listH - shown.length)).fill([]), ...pane)
   return [...hd, [], ...body, ...foot]
 }
 function draw(b: Block, w: number): L[] {
@@ -197,7 +221,7 @@ function draw(b: Block, w: number): L[] {
   if (b.kind === "error") return wrap(b.text!, w - 2).map((l, i): L => [[i ? "  " : "✗ ", "r"], [l]])
   return wrap(b.text!, w - 2).map((l, i): L => [[i ? "  " : "• ", i ? "" : "a"], [l, b.dim ? "d" : ""]])
 }
-const placeholder = () => (S.card ? "Your words about this card" : S.ask ? "Press y or n, or type" : "Tell Ken something, or ask")
+const placeholder = () => (S.card ? "Your words about this card" : S.about ? `Your words about "${cut(S.about.title, 30)}"` : S.ask ? "Press y or n, or type" : "Tell Ken something, or ask")
 function inputLines(w: number): L[] {
   if (!S.draft) return [band([[" › ", "a"], [" ", "cur"], [` ${placeholder()}`, "d"]], w)]
   const last = wrap(S.draft, w - 4).slice(-4)
@@ -205,16 +229,18 @@ function inputLines(w: number): L[] {
 }
 function chatScreen(W: number, H: number) {
   const hd = header(W), w = W - 4, inp = inputLines(w), room = Math.max(3, H - 3 - hd.length - inp.length), lines: L[] = []
-  const bs = S.chat.length || S.card || S.ask ? S.chat : [{ kind: "say", dim: 1, text: "Talk to Ken in plain words. Try: remind me to call the bank on monday · when is my dentist appointment · artem is an advisor now · who is artem" }]
+  const bs = S.chat.length || S.card || S.about || S.ask ? S.chat : [{ kind: "say", dim: 1, text: "Talk to Ken in plain words. Try: remind me to call the bank on monday · when is my dentist appointment · artem is an advisor now · who is artem" }]
   bs.forEach((b, i) => { if (i) lines.push([]); lines.push(...reveal(draw(b, w), b.born)) })
-  const prompt = S.card ? cardBox(S.card, w, "discuss") : S.ask ? cardBox(S.ask, w, "ask") : null
+  const prompt = S.card ? cardBox(S.card, w, "discuss")
+    : S.about ? box([...taskLines(S.about, Math.min(w, 76) - 4), [], ...wrap("Move it, split it, hand it to an agent: Ken acts on your words.", Math.min(w, 76) - 4).map((l): L => [[l, "d"]])], Math.min(w, 76))
+    : S.ask ? cardBox(S.ask, w, "ask") : null
   if (prompt) { if (lines.length) lines.push([]); lines.push(...prompt) }
   if (S.looking) lines.push([], [["◆ ", "a"], ["Ken is looking…", "d"]])
   S.scroll = Math.min(S.scroll, Math.max(0, lines.length - room))
   const end = lines.length - S.scroll, shown = lines.slice(Math.max(0, end - room), end)
   if (end > room) shown[0] = [["  ↑ earlier · pgup", "d"]]
   if (S.scroll) shown[shown.length - 1] = [["  ↓ newer · pgdn", "d"]]
-  const pairs = S.card ? [["enter", "send to Ken"], ["esc", "back to the card list"]] : S.ask && !S.draft ? [["y n", "answer"], ["enter", "send"], ["tab", "console"]] : [["enter", "send"], ["tab", "console"]]
+  const pairs = S.card ? [["enter", "send to Ken"], ["esc", "back to the card list"]] : S.about ? [["enter", "send"], ["esc", "back to the console"]] : S.ask && !S.draft ? [["y n", "answer"], ["enter", "send"], ["tab", "console"]] : [["enter", "send"], ["tab", "console"]]
   return [...hd, [], ...Array(Math.max(0, room - shown.length)).fill([]), ...shown, S.note ? [["● ", "a"], [S.note, "d"]] : [], ...inp, fitKeys(pairs, w)]
 }
 function reveal(ls: L[], born?: number) {          // Ken's reply streams in at 250 characters a second
@@ -244,8 +270,8 @@ function noneScreen(W: number, H: number) {          // no local engine, no KEN_
 }
 function helpScreen(W: number, H: number) {
   const row = (k: string, v: string): L => [["  "], [k.padEnd(12), "b"], [v, "d"]]
-  return stack(H, [...header(W), [], [["Console", "b"]], row("↑ ↓  j k", "move"), row("y  n", "answer the card, as in the web app"), row("d", "discuss it: talk to Ken about it, in the chat"),
-    row("x", "mark done"), row("z", "undo, for 5 seconds"), row("enter", "details"), row("tab", "chat"), row("q", "quit"), [],
+  return stack(H, [...header(W), [], [["Console", "b"]], row("↑ ↓  j k", "move"), row("y  n", "answer the card, as in the web app"), row("d", "discuss the card or the commitment in the chat"),
+    row("x", "done; Ken asks what came of it when it matters"), row("⌫", "drop: Ken asks why"), row("z", "undo"), row("tab", "chat"), row("q", "quit"), [],
     [["Chat", "b"]], row("enter", "send"), row("y  n", "answer Ken's question, when it asks one"), row("pgup pgdn", "scroll"), row("tab", "console"), [],
     [["ctrl+c quits from anywhere.", "d"]]], [[], keys([["esc", "close"]])])
 }
@@ -266,18 +292,40 @@ function send(op: Op) {
   clearTimeout(op.timer)
   return (op.sent ??= (async () => {
     let r: any = null
+    const mine = { task_id: op.id, source: SOURCE, provenance: "user" }
     try {
       r = op.kind === "answer" ? await ken!.call("answer", { card_id: op.id, approved: op.yes })
-        : await ken!.call("complete_task", { task_id: op.id, source: SOURCE, provenance: "user" })
+        : op.kind === "drop" ? await ken!.call("discard_task", { ...mine, reason: op.note })
+        : await ken!.call("complete_task", mine)
     } catch { /* offline: r stays null */ }
     S.ops = S.ops.filter((o) => o !== op)
     if (!r) { S.offline ||= hhmm(); S.msg = op.kind === "answer" ? "✗ Not sent: Ken is offline. The card is still here." : `✗ Not sent: Ken is offline. "${op.label}" is still open.` }
     else if (REFUSED.has(r.outcome)) S.msg = `✗ Not sent: ${String(r.text || r.outcome).replace(/\.$/, "")}.`
     else if (op.kind === "answer") S.cards = S.cards.filter((c) => c.id !== op.id)
-    else S.tasks = S.tasks.map((t) => (t.id === op.id ? { ...t, done: true } : t))
+    else if (op.kind === "drop") S.tasks = S.tasks.filter((t) => t.id !== op.id)
+    else {
+      S.tasks = S.tasks.map((t) => (t.id === op.id ? { ...t, done: true } : t))
+      if (op.note) await noted(op)
+    }
     redraw()
     void refresh()
   })())
+}
+// the note on a done commitment goes to Ken's reader as a report on it. The commitment is closed by now, so the text
+// names it. Then a fresh read shows what Ken wrote from it
+async function noted(op: Op) {
+  const had = new Set(S.tasks.map((t) => t.id))
+  S.msg = `✓ Done: "${op.label}". Ken reads your note…`
+  redraw()
+  let r: any = null
+  try { r = await ken!.call("tell", { text: `I marked "${op.label}" done. ${op.note}`, source: SOURCE, provenance: "user", task_id: op.id }, 120_000) } catch {}
+  await polling
+  await refresh()
+  const added = r?.result?.some((x: any) => x.tool === "add_task" && x.outcome === "task") && S.tasks.find((t) => !had.has(t.id))
+  if (!r) { S.offline ||= hhmm(); S.msg = `✗ Done: "${op.label}". Your note was not sent: Ken is offline.` }
+  else if (added) S.msg = `✓ Done. Ken added "${added.title}", ${added.day === 99 ? "no date" : long(added.day)}.`
+  else S.msg = `✓ Done: "${op.label}". ${r.outcome === "no_model" ? "Ken has no model, so it did not read your note."
+    : r.outcome === "queued" ? "Ken reads your note soon." : REFUSED.has(r.outcome) ? "Ken refused your note." : "Ken read your note."}`
 }
 function undo() {
   const op = [...S.ops].reverse().find((o) => !o.sent)
@@ -294,7 +342,7 @@ async function quit() {          // what still waits is sent first (15 s at most
   rend?.destroy()
   process.exit(0)
 }
-const toChat = (card: Card | null) => { S.view = "chat"; S.card = card; S.scroll = 0; S.note = ""; if (card) S.draft = "" }
+const toChat = (card: Card | null, about: Task | null = null) => { S.view = "chat"; S.card = card; S.about = about; S.scroll = 0; S.note = ""; if (card || about) S.draft = "" }
 function answerCard(card: Card, i: number) {
   const shown = cards(), idx = shown.indexOf(card), text = card.did[i], last = shown.length === 1
   later({ kind: "answer", id: card.id, yes: i === 0, label: card.row })
@@ -304,11 +352,22 @@ function answerCard(card: Card, i: number) {
 }
 function conKey(k: string) {
   const { card, task, items } = current()
+  if (S.close) {          // the one-line question when you close a commitment: enter sends, esc goes back
+    const c = S.close
+    if (k === "Escape") { S.close = null; S.msg = c.kind === "done" ? "Not done: nothing changed." : `"${c.task.title}" stays.` }
+    else if (k === "Enter") {
+      const note = c.text.trim().replace(/[.!?]$/, "")
+      S.close = null
+      later({ kind: c.kind, id: c.task.id, label: c.task.title, note })
+      S.msg = c.kind === "done" ? `✓ Done: "${c.task.title}".` : `✓ Dropped "${c.task.title}"${note ? `: ${note}` : ""}.`
+    } else if (k === "Backspace") c.text = c.text.slice(0, -1)
+    else if (k.length === 1) c.text += k
+    else return false
+    return true
+  }
   switch (k) {
     case "j": case "ArrowDown": S.sel = Math.min(items.length - 1, S.sel + 1); fx.glance = Date.now() + 450; break
     case "k": case "ArrowUp": S.sel = Math.max(0, S.sel - 1); fx.glance = Date.now() + 450; break
-    case "Enter": case " ": S.open = !S.open; break
-    case "Escape": S.open = false; break
     case "Tab": toChat(null); break
     case "?": S.screen = "help"; break
     case "z": undo(); break
@@ -321,15 +380,22 @@ function conKey(k: string) {
         else S.msg = "This one is done. Ken cannot open it again from here."
         break
       }
+      if (whyAsk(task)) { S.close = { kind: "done", task, text: "" }; S.msg = ""; break }
       later({ kind: "done", id: task.id, label: task.title })
       S.msg = `✓ Done: "${task.title}".`
       break
+    case "Backspace": case "Delete":
+      if (!task) { S.msg = "Put the cursor on a commitment to drop it."; break }
+      if (task.done) { S.msg = "This one is done already."; break }
+      S.close = { kind: "drop", task, text: "" }; S.msg = ""; break
     case "y": case "n":
       if (!card) { S.msg = cards().length ? "Put the cursor on a card to answer it." : "Nothing waits for you."; break }
       answerCard(card, k === "y" ? 0 : 1); break
     case "d":
-      if (!card) { S.msg = "Put the cursor on a card first."; break }
-      toChat(card); break
+      if (card) toChat(card)
+      else if (task) toChat(null, task)
+      else S.msg = "Put the cursor on a card or a commitment first."
+      break
     default:
       if (k.length !== 1) return false
       S.msg = "Press tab to talk to Ken."
@@ -353,44 +419,44 @@ function found(r: any): Block[] {
   if (!out.length && r.events?.length) out.push({ kind: "answer", title: r.events[0].what, src: [ago(r.events[0].when)] })
   return out.length ? out : [{ kind: "say", text: "Ken found nothing for that." }]
 }
-async function reply(text: string, c: Card | null): Promise<Block[]> {
+async function reply(text: string, c: Card | null, about: Task | null): Promise<Block[]> {
   if (c) {          // discuss: your words go to Ken with the card; the card waits for your y or n
     const r = await ken!.call("tell", { text: `About the card "${c.row}" from ${c.from}: ${text}`, source: SOURCE, provenance: "user" }, 120_000)
     void refresh()
     return [{ kind: "card", card: c, you: text, answer: r.outcome === "secret_blocked" ? REFUSE : r.text || "Ken has no answer to that." }]
   }
-  const who = text.match(/^who(?:'s| is| are)\s+(.+?)[?.!\s]*$/i)
+  const who = !about && text.match(/^who(?:'s| is| are)\s+(.+?)[?.!\s]*$/i)          // about a commitment: all of it goes to tell
   if (who) {
     const r = await ken!.call("who_is", { name: who[1] })
     if (!r.known) return [{ kind: "say", text: `Ken has no record of ${who[1]}.${r.similar?.length ? ` Close: ${r.similar.join(", ")}.` : ""}` }]
     return [{ kind: "answer", title: `${r.name}: ${r.note ?? JSON.stringify(r.fields)}`, src: [`from ${[source(r.evidence), r.updated && ago(r.updated)].filter(Boolean).join(", ")}`] }]
   }
-  if (QUESTION.test(text)) return found(await ken!.call("find", { query: text }))
-  const r = await ken!.call("tell", { text, source: SOURCE, provenance: "user" }, 120_000)
+  if (!about && QUESTION.test(text)) return found(await ken!.call("find", { query: text }))
+  const r = await ken!.call("tell", { text, source: SOURCE, provenance: "user", ...(about ? { task_id: about.id } : {}) }, 120_000)
   if (r.outcome === "secret_blocked") { S.draft = text; return [{ kind: "error", text: REFUSE }] }
   if (r.cards?.length) { const one = await ken!.call("card", { card_id: r.cards[0] }); if (one.status === "open") S.ask = cardOf(one) }
   void refresh()
   return r.text ? [{ kind: "say", text: r.text }] : []
 }
 async function submit() {
-  const text = S.draft.trim(), c = S.card
+  const text = S.draft.trim(), c = S.card, about = S.about
   if (!text || S.looking) return
   S.draft = ""; S.scroll = 0
   if (SECRET.test(text)) { S.chat.push({ kind: "error", text: REFUSE }); S.draft = text; return }
   if (!c) S.chat.push({ kind: "you", text })
-  Object.assign(S, { card: null, looking: true })
+  Object.assign(S, { card: null, about: null, looking: true })
   redraw()
   let got: Block[]
-  try { got = await reply(text, c) } catch {
+  try { got = await reply(text, c, about) } catch {
     got = [{ kind: "error", text: "Could not reach Ken: nothing was sent. Your text is still in the input. Press enter to try again." }]
-    Object.assign(S, { draft: text, card: c, offline: S.offline || hhmm() })
+    Object.assign(S, { draft: text, card: c, about, offline: S.offline || hhmm() })
   }
   S.looking = false
   for (const b of got) S.chat.push({ ...b, born: Date.now() })
   redraw()
 }
 function chatKey(k: string) {
-  if (k === "Escape" || k === "Tab") { Object.assign(S, { view: "console", scroll: 0, note: "" }); if (S.card) Object.assign(S, { card: null, draft: "" }); return true }
+  if (k === "Escape" || k === "Tab") { Object.assign(S, { view: "console", scroll: 0, note: "" }); if (S.card || S.about) Object.assign(S, { card: null, about: null, draft: "" }); return true }
   if (S.ask && !S.draft && (k === "y" || k === "n")) {
     const c = S.ask, i = k === "y" ? 0 : 1
     later({ kind: "answer", id: c.id, yes: i === 0, label: c.row })
@@ -408,12 +474,14 @@ function chatKey(k: string) {
 const helpKey = (k: string) => { if (k === "Escape" || k === "?" || k === "q") S.screen = null; return true }
 
 // ---- the data: read at the start, every 30 s and after each write ----
-let polling = false
-async function refresh() {
-  if (!ken || polling) return
-  polling = true
+let polling: Promise<void> | null = null          // the read in flight
+function refresh(): Promise<void> {
+  if (!ken) return Promise.resolve()
+  return (polling ??= read().finally(() => { polling = null }))
+}
+async function read() {
   try {
-    const d = await load(ken), t = Date.now(), first = !S.synced
+    const d = await load(ken!), t = Date.now(), first = !S.synced
     const had = new Set(S.cards.map((c) => c.id)), was = current(), at = was.card?.id ?? was.task?.id
     const fresh = first ? [] : d.cards.filter((c) => !had.has(c.id))
     const gone = S.cards.filter((c) => !d.cards.some((x) => x.id === c.id))
@@ -421,6 +489,11 @@ async function refresh() {
     const seen = new Set(S.lately.map((a) => a.at + a.who + a.text))
     S.lately = d.lately.map((a) => (first || seen.has(a.at + a.who + a.text) ? a : { ...a, born: t }))
     Object.assign(S, { tasks: d.tasks, cards: d.cards, synced: hhmm(), offline: "" })
+    if (S.close) {          // the open question follows its commitment by id, never the cursor
+      const t = d.tasks.find((x) => x.id === S.close!.task.id && !x.done)
+      if (t) S.close.task = t
+      else { S.msg = `"${S.close.task.title}" was closed elsewhere. Nothing was sent.`; S.close = null }
+    }
     const { items, rs } = current(), i = items.findIndex((n) => (rs[n].card?.id ?? rs[n].task?.id) === at)
     if (i >= 0) S.sel = i                                   // the cursor stays on its row
     if (fresh.length) {
@@ -430,7 +503,6 @@ async function refresh() {
       fx.look = t + 900
     }
   } catch { S.offline ||= hhmm() }
-  polling = false
   redraw()
 }
 let again = () => {}
@@ -470,7 +542,7 @@ function tick() {
     else if (S.looking || ["connecting", "signin", "signedout"].includes(S.screen!)) f = ["left", "open", "right", "open"][Math.floor(t / 200) % 4]
     else if (t < fx.glad) f = "glad"
     else if (t < fx.look) f = "right"
-    else if (t < fx.glance || (S.view === "chat" && S.draft && !S.screen)) f = "down"
+    else if (t < fx.glance || (!S.screen && (S.view === "chat" ? S.draft : S.close?.text))) f = "down"
     else if (d >= 0 && d < 280) f = ["half", "closed", "closed", "half"][Math.floor(d / 70)]
     else if (d >= 280) blinkAt = t + 3000 + Math.random() * 3000
   }
@@ -505,7 +577,7 @@ function chunk(p: P): TextChunk {
 const Line = memo(({ ps }: { ps: L; k: string }) => <text content={new StyledText((ps.length ? ps : [[" "]] as L).map(chunk))} />, (a, b) => a.k === b.k)
 let rend: { destroy: () => void } | null = null
 const NAMES: Record<string, string> = { up: "ArrowUp", down: "ArrowDown", return: "Enter", enter: "Enter", linefeed: "Enter", escape: "Escape",
-  tab: "Tab", backspace: "Backspace", pageup: "PageUp", pagedown: "PageDown", space: " " }
+  tab: "Tab", backspace: "Backspace", delete: "Delete", pageup: "PageUp", pagedown: "PageDown", space: " " }
 
 export function App({ connect, open }: { connect: (ui: Ui) => Promise<Ken>; open: (url: string) => Promise<boolean> }) {
   const { width: W, height: H } = useTerminalDimensions()
@@ -527,7 +599,13 @@ export function App({ connect, open }: { connect: (ui: Ui) => Promise<Ken>; open
     if (["connecting", "signedin", "none"].includes(S.screen!)) return
     if ((S.screen === "help" ? helpKey : S.view === "console" ? conKey : chatKey)(k)) redraw()
   })
-  usePaste((e) => { if (S.view === "chat" && !S.screen) { S.draft += new TextDecoder().decode(e.bytes).replace(/\s+/g, " "); redraw() } })
+  usePaste((e) => {
+    const s = new TextDecoder().decode(e.bytes).replace(/\s+/g, " ")
+    if (S.screen) return
+    if (S.view === "chat") S.draft += s
+    else if (S.close) S.close.text += s
+    redraw()
+  })
   const lines = screen(W, H)
   while (lines.length < H) lines.push([])
   return <box flexDirection="column">{lines.slice(0, H).map((l, i) => { const f = cutParts([["  "], ...l], W - 2); return <Line key={i} k={JSON.stringify(f)} ps={f} /> })}</box>

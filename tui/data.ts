@@ -30,8 +30,10 @@ export const hhmm = () => clock().slice(11, 16)
 export const ago = (iso: string) => (off(iso) === 0 && iso.length > 10 ? iso.slice(11, 16) : long(off(iso)))   // today: the time
 
 // ---- the rows the screens draw ----
+// due: the row shows the deadline (no slot); deadline: it has one at all; added: the agent or source that added it,
+// when that was not you
 export type Task = { id: string; title: string; day: number; time?: string; min?: number; due?: boolean; late?: number
-  project: string; owner?: string; from: string; last?: string; done?: boolean }
+  project: string; owner?: string; from: string; last?: string; done?: boolean; deadline?: string; added?: string }
 export type Card = { id: string; from: string; at: string; tag: string; q: string; row: string; now?: string; prop?: string
   fields?: [string, string][]; why?: string; src?: string; yes: string; no: string; ifYes: string; ifNo: string; did: [string, string]; born?: number }
 export type Act = { at: string; who: string; text: string; born?: number }
@@ -39,14 +41,19 @@ export type Act = { at: string; who: string; text: string; born?: number }
 const isUrl = (s: string) => /^https?:\/\//.test(s || "")
 export const source = (ev: any[] = []) => ev.map((e) => (isUrl(e.ref) ? e.ref : e.source)).find((s) => s && !s.startsWith("mcp:"))
 const dot = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`)
+// the source tags of your own writes: the web app's chat, this app, and the engine's default for your words.
+// ponytail: a tag is a proxy for who added it; the task's provenance on the tasks() row, if a tag ever misleads
+const OWN = new Set(["user", "Ken chat", SOURCE])
 
 export function task(r: any, done = false): Task {
   const late = r.lane === "overdue" && r.deadline                  // only a deadline can be late
   const slot = !late && r.slot?.start
   const at = slot ? r.slot.start : r.deadline
+  const origin: string = r.evidence?.[0]?.source || ""              // who added it: the first evidence
   return { id: r.id, title: r.text, day: at ? off(at) : 99, time: slot ? r.slot.start.slice(11, 16) : undefined,
     min: slot ? r.slot.minutes : undefined, due: !slot && !!r.deadline, late: late ? Math.max(0, -off(r.deadline)) : undefined,
-    project: r.project ?? "none", owner: r.owner ?? undefined, done,
+    project: r.project ?? "none", owner: r.owner ?? undefined, done, deadline: r.deadline ?? undefined,
+    added: origin && !OWN.has(origin) && !origin.startsWith("mcp:") ? origin : undefined,
     from: [source(r.evidence), r.created && ago(r.created)].filter(Boolean).join(", "),
     last: r.last_report ? `${r.last_report.what}, ${ago(r.last_report.when)}` : undefined }
 }
@@ -67,9 +74,10 @@ export function card(c: any): Card {
 const VERB: Record<string, string> = { created: "added", updated: "updated", done: "marked done", dropped: "dropped",
   rescheduled: "moved", assigned: "assigned", linked: "linked", unlinked: "unlinked", forgotten: "forgot" }
 
-// Lately: the agents' last 3 actions today, newest first: their changes, and the cards they raised
+// Lately: the last 3 actions today of your agents and of Ken itself, newest first: their changes, and the cards the agents raised
 export function lately(changes: any[], cards: any[]): Act[] {
-  const acts = [...changes.filter((r) => r.by === "agent" && VERB[r.change]).map((r) => ({ at: r.at, who: r.who || "an agent", text: `${VERB[r.change]} "${r.entry}"` })),
+  const acts = [...changes.filter((r) => ["agent", "ken"].includes(r.by) && VERB[r.change])
+      .map((r) => ({ at: r.at, who: r.by === "ken" ? "Ken" : r.who || "an agent", text: `${VERB[r.change]} "${r.entry}"` })),
     ...cards.filter((c) => !["ken", "owner"].includes(c.who) && off(c.at) === 0).map((c) => ({ at: c.at, who: who(c), text: `asked: ${card(c).row}` }))]
   return acts.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3).map((a) => ({ ...a, at: a.at.slice(11, 16) }))
 }

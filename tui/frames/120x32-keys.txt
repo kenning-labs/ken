@@ -5,10 +5,10 @@
   Console
     ↑ ↓  j k    move
     y  n        answer the card, as in the web app
-    d           discuss it: talk to Ken about it, in the chat
-    x           mark done
-    z           undo, for 5 seconds
-    enter       details
+    d           discuss the card or the commitment in the chat
+    x           done; Ken asks what came of it when it matters
+    ⌫           drop: Ken asks why
+    z           undo
     tab         chat
     q           quit
 

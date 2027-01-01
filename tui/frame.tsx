@@ -2,7 +2,8 @@
 //   bun frame.tsx W H [key...]
 // keys: j k y n d x z ? space tab esc enter bs (backspace) up down pgup pgdn, type:<text> (_ types a space), wait (1 s); a state first: @empty (a new Ken),
 // @connecting, @signin, @signedout, @expired, @nobrowser (sign-in when no browser opens), @offline (the reads fail),
-// @none (no Ken found)
+// @none (no Ken found), @ask (the owner's token: Ask answers at once, from sample.json turns.answers by the words;
+// other words: Ken refuses the POST), @asking (Ask: a turn that works until esc stops it)
 import { createTestRenderer } from "@opentui/core/testing"
 import { createRoot } from "@opentui/react"
 import { mkdtempSync, rmSync } from "node:fs"
@@ -24,11 +25,14 @@ const fake: Ken = {
     if (offline) throw new Error("offline")
     return (state === "@empty" ? sample.empty[tool] : undefined) ?? sample[tool] ?? { outcome: "applied" }
   },
+  ...(["@ask", "@asking"].includes(state) ? { turns: async (path: string, body?: any) => (path.endsWith("/stop") ? sample.turns.stopped
+    : state === "@asking" ? sample.turns.working : sample.turns.answers[body?.text]
+    ?? (() => { throw Object.assign(new Error("Ask needs a model: set llm in config.yaml"), { said: true }) })()) } : {}),
 }
 const connect = async (ui: Ui): Promise<Ken> => {
   if (["@signin", "@signedout", "@expired", "@nobrowser"].includes(state)) ui.screen(state === "@nobrowser" ? "signin" : state.slice(1) as any, link)
   if (state === "@none") ui.screen("none")
-  return ["", "@empty", "@offline"].includes(state) ? fake : new Promise(() => {})          // the other states never connect
+  return ["", "@empty", "@offline", "@ask", "@asking"].includes(state) ? fake : new Promise(() => {})          // the other states never connect
 }
 const t = await createTestRenderer({ width: Number(w ?? 90), height: Number(h ?? 30) })
 createRoot(t.renderer).render(<App connect={connect} open={async () => state !== "@nobrowser"} />)

@@ -34,6 +34,7 @@ Or, with no build: `bun tui/ken.tsx`.
 | `⌫` (Backspace or Delete) | drop the commitment | |
 | `z` | undo, for 5 seconds | |
 | `enter` | | send |
+| `esc` | | stop Ken while it answers |
 | `tab` | chat | console |
 | `?` | all keys | |
 | `q`, `ctrl+c` | quit | quit (`ctrl+c`) |
@@ -111,9 +112,21 @@ that fails does not delete the stored sign-in.
 
 ## The chat
 
-Ken Cloud's Ask (the chat of the web app) is not open to an OAuth token. So a question ("when is…", "who is…") is
-answered from `find` and `who_is`, with no model. Other text goes to `tell`: Ken's reader takes it in, and a change
-that needs your yes comes back as a card in the chat.
+With the Ken on this machine (the owner's token, `http.token`), every message goes to Ask, Ken's own chat: a model
+loop over all of Ken's tools, as you. The app starts a turn (`POST /turns`) and reads it about once a second (`GET
+/turns/{id}`), in one thread, `tui`, so Ken keeps the talk. While Ken works, one dim line shows its step, for example
+"Reading your commitments…". `esc` stops the turn (`POST /turns/{id}/stop`). A turn takes 30 to 90 seconds; after 3
+minutes the app stops it and says so.
+
+The answer shows Ken's words, one dim line for each write of the turn, and the rows of a table, a group, a person or
+an entry. Another message type shows its words only. A card that the turn raised asks y or n in the chat. `d` on a
+card sends your words with its `card_id` (the card's own thread). `d` on a commitment sends them with its title and
+id. When Ken refuses a message, the chat shows why, and your text stays in the input.
+
+Ask answers only the owner's token: the app asks `GET /threads` once when it connects. With any other token (the Ken
+Cloud sign-in, a token from Settings), a question ("when is…", "who is…") is answered from `find` and `who_is`, with
+no model. Other text goes to `tell`: Ken's reader takes it in, and a change that needs your yes comes back as a card
+in the chat.
 
 ## Test
 
@@ -125,8 +138,11 @@ PYTHON=engine/.venv/bin/python tui/it.sh   # a local engine on a temp database, 
 ```
 
 `it.sh` also presses the console's keys against the engine: `x` with no question, `x` with a note, `⌫` with a
-reason and `z`. It checks the order in which the app finds Ken, and runs `ken-tui call` with only a temp Ken home (no
+reason and `z`. Last, it talks to Ask with the owner's token, on the fake model of the engine's Ask tests (`FakeLLM`
+in `engine/tests/test_ask.py`), so its Python needs the engine's dev dependencies: a question reaches `/turns`, the
+answer keeps its list, `esc` stops a turn, a card that a turn raised asks y or n, and `d` sends the card's
+`card_id`. It checks the order in which the app finds Ken, and runs `ken-tui call` with only a temp Ken home (no
 `KEN_URL`, no `KEN_TOKEN`) against the local engine. It runs `ken-tui call` from two processes at once after the
 access token ends: one refresh, and one valid sign-in in the Keychain item.
 
-No test uses a model or Ken Cloud. `it.sh` makes a test Keychain item and deletes it at the end.
+No test uses a real model or Ken Cloud. `it.sh` makes a test Keychain item and deletes it at the end.

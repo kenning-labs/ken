@@ -20,11 +20,11 @@
 
 
 
-
-
    › remind me to call the bank on monday
 
   • Added "Call the bank" to your list for Mon 4 Jan.
+
+    It has no deadline: tell Ken one if the bank needs it by then.
 
    ›   Tell Ken something, or ask
   enter send   tab console

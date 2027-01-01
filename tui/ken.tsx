@@ -46,12 +46,20 @@ function cutParts(ps: L, w: number): L {
 }
 const spread = (l: L, r: L, w: number): L => (len(l) + len(r) + 1 <= w ? [...l, [" ".repeat(w - len(l) - len(r))], ...r] : cutParts(l, w))
 const band = (ps: L, w: number, k = "band"): L => { const c = cutParts(ps, w).map((p): P => ("px" in p ? p : [p[0], `${p[1] || ""} ${k}`])); return [...c, [" ".repeat(Math.max(0, w - len(c))), k]] }
-const wrap = (s: string, w: number) => s.split(" ").reduce((o: string[], word) => {
+const words = (s: string, w: number) => s.split(" ").reduce((o: string[], word) => {
   const last = o[o.length - 1]
   if (last !== undefined && last.length + 1 + word.length <= w) o[o.length - 1] = last ? `${last} ${word}` : word
   else o.push(word)
   return o
 }, [""]).filter((l, i) => l || i)
+// a text as rows of w: each of its lines on rows of its own (blank lines: one empty row), and a list line ("- ", "1. ")
+// or an indented one keeps its indent on the rows it wraps to
+const wrap = (s: string, w: number) => s.split("\n").flatMap((line, i, all) => {
+  if (!line.trim()) return i && all[i - 1].trim() ? [""] : []
+  const lead = line.match(/^\s*(?:(?:[-*•]|\d+[.)])\s+)?/)![0], pad = " ".repeat(lead.length)
+  const ws = words(line.slice(lead.length), Math.max(8, w - lead.length))
+  return (ws.length ? ws : [""]).map((l, j) => (j ? pad : lead) + l)          // "- " alone (a draft): the row stays
+})
 const cut = (t: string, w: number) => (t.length <= w ? t : t.slice(0, Math.max(1, w - 1)).trimEnd() + "…")
 const keys = (pairs: string[][]): L => pairs.flatMap(([k, v], i): L => [[i ? "   " : ""], [k, "b"], [` ${v}`, "d"]])
 const fitKeys = (pairs: string[][], w: number) => { let p = pairs; while (p.length > 1 && len(keys(p)) > w) p = p.slice(0, -1); return keys(p) }
@@ -99,11 +107,13 @@ const weekOf = (ts: Task[]) => ts.filter((t) => !t.done && t.day >= 1 && t.day <
 // An answer, a "done" or a "drop" waits 5 s before it is sent: z takes it back until then (the engine has no undo). On
 // quit, what still waits is sent. note: what came of a done commitment, or why it was dropped
 type Op = { kind: "answer" | "done" | "drop"; id: string; yes?: boolean; label: string; note?: string; timer?: ReturnType<typeof setTimeout>; sent?: Promise<void> }
+// src: dim lines under a block (where an answer comes from; what Ken wrote in an Ask turn)
 type Block = { kind: string; text?: string; title?: string; rows?: Task[]; note?: string; src?: string[]; card?: Card; you?: string; answer?: string; dim?: number; born?: number }
 // close: the one-line question when you close a commitment (x, ⌫); about: the commitment you discuss in the chat (d)
 const blank = () => ({ tasks: [] as Task[], cards: [] as Card[], lately: [] as Act[], ops: [] as Op[], view: "console", sel: 0, msg: "",
   close: null as { kind: "done" | "drop"; task: Task; text: string } | null, about: null as Task | null,
   chat: [] as Block[], draft: "", card: null as Card | null, ask: null as Card | null, looking: false, screen: "connecting" as string | null,
+  turn: null as { step: string; stop: boolean } | null,          // an Ask turn at work: its step now; esc asked to stop it
   offline: "", note: "", scroll: 0, leaving: null as any, synced: "", url: "", link: "", failed: false })
 let S = blank(), eye = "open", ken: Ken | null = null, redraw = () => {}
 const WAIT = 5000
@@ -207,14 +217,15 @@ function consoleScreen(W: number, H: number) {
 function draw(b: Block, w: number): L[] {
   const body = (s: string, c: string) => wrap(s, w - 3).map((l): L => [["   "], [l, c]])
   const tree = (s: string, c: string) => wrap(s, w - 5).map((l, i): L => [[i ? "     " : "   └ ", "d"], [l, c]])
-  const head = (t: string, dim?: boolean): L => [["•", dim ? "d" : "a"], [` ${t}`, dim ? "d" : "b"]]
+  const head = (t: string) => wrap(t, w - 2).map((l, i): L => [[i ? " " : "•", "a"], [` ${l}`, "b"]])
   const list = (ts: Task[]) => ts.map((t): L => [[" "], ...taskLine(t, false, false, w - 1)])
+  const src = (b.src || []).flatMap((s) => tree(s, "d"))
   if (b.kind === "you") return wrap(b.text!, w - 4).map((l, i) => band([[i ? "   " : " › ", "d"], [l]], w))
-  if (b.kind === "ken") return [head(b.title!), ...list(b.rows!), ...(b.note ? tree(b.note, "d") : [])]
-  if (b.kind === "answer") return [head(b.title!), ...(b.src || []).flatMap((s) => tree(s, "d"))]
-  if (b.kind === "card") return [[["•", "d"], [" "], [b.card!.from, tc(b.card!.from)], [` · ${b.card!.tag}`, "d"]], ...body(b.card!.row, "d"), ...(b.you ? [[["   › ", "d"], [cut(b.you, w - 5)]] as L] : []), ...tree(b.answer!, "")]
-  if (b.kind === "error") return wrap(b.text!, w - 2).map((l, i): L => [[i ? "  " : "✗ ", "r"], [l]])
-  return wrap(b.text!, w - 2).map((l, i): L => [[i ? "  " : "• ", i ? "" : "a"], [l, b.dim ? "d" : ""]])
+  if (b.kind === "ken") return [...head(b.title!), ...list(b.rows!), ...(b.note ? tree(b.note, "d") : [])]
+  if (b.kind === "answer") return [...head(b.title!), ...src]
+  if (b.kind === "card") return [[["•", "d"], [" "], [b.card!.from, tc(b.card!.from)], [` · ${b.card!.tag}`, "d"]], ...body(b.card!.row, "d"), ...(b.you ? [[["   › ", "d"], [cut(b.you, w - 5)]] as L] : []), ...tree(b.answer!, ""), ...src]
+  if (b.kind === "error") return [...wrap(b.text!, w - 2).map((l, i): L => [[i ? "  " : "✗ ", "r"], [l]]), ...src]
+  return [...wrap(b.text!, w - 2).map((l, i): L => [[i ? "  " : "• ", i ? "" : "a"], [l, b.dim ? "d" : ""]]), ...src]
 }
 const placeholder = () => (S.card ? "Your words about this card" : S.about ? `Your words about "${cut(S.about.title, 30)}"` : S.ask ? "Press y or n, or type" : "Tell Ken something, or ask")
 function inputLines(w: number): L[] {
@@ -230,12 +241,12 @@ function chatScreen(W: number, H: number) {
     : S.about ? box([...taskLines(S.about, Math.min(w, 76) - 4), [], ...wrap("Move it, split it, hand it to an agent: Ken acts on your words.", Math.min(w, 76) - 4).map((l): L => [[l, "d"]])], Math.min(w, 76))
     : S.ask ? cardBox(S.ask, w, "ask") : null
   if (prompt) { if (lines.length) lines.push([]); lines.push(...prompt) }
-  if (S.looking) lines.push([], [["◆ ", "a"], ["Ken is looking…", "d"]])
+  if (S.looking) lines.push([], [["◆ ", "a"], [`${S.turn?.step || "Ken is looking"}…`, "d"]])          // an Ask turn: its step now
   S.scroll = Math.min(S.scroll, Math.max(0, lines.length - room))
   const end = lines.length - S.scroll, shown = lines.slice(Math.max(0, end - room), end)
   if (end > room) shown[0] = [["  ↑ earlier · pgup", "d"]]
   if (S.scroll) shown[shown.length - 1] = [["  ↓ newer · pgdn", "d"]]
-  const pairs = S.card ? [["enter", "send to Ken"], ["esc", "back to the card list"]] : S.about ? [["enter", "send"], ["esc", "back to the console"]] : S.ask && !S.draft ? [["y n", "answer"], ["enter", "send"], ["tab", "console"]] : [["enter", "send"], ["tab", "console"]]
+  const pairs = S.turn ? [["esc", "stop"], ["tab", "console"]] : S.card ? [["enter", "send to Ken"], ["esc", "back to the card list"]] : S.about ? [["enter", "send"], ["esc", "back to the console"]] : S.ask && !S.draft ? [["y n", "answer"], ["enter", "send"], ["tab", "console"]] : [["enter", "send"], ["tab", "console"]]
   return [...hd, [], ...Array(Math.max(0, room - shown.length)).fill([]), ...shown, S.note ? [["● ", "a"], [S.note, "d"]] : [], ...inp, fitKeys(pairs, w)]
 }
 function reveal(ls: L[], born?: number) {          // Ken's reply streams in at 250 characters a second
@@ -398,9 +409,10 @@ function conKey(k: string) {
   return true
 }
 
-// ---- the chat. Ken Cloud's Ask (the web app's chat) is an owner-only HTTP route that an OAuth token cannot reach,
-// so a question is answered from the MCP reads (who_is, find) with no model, and anything else goes to `tell`: Ken's
-// reader of free text answers it and writes what it says, through cards where it must ----
+// ---- the chat. With the owner's token (the local engine) every message goes to Ask (asked, below). Ask is an
+// owner-only HTTP route that an OAuth token cannot reach, so with any other token a question is answered from the MCP
+// reads (who_is, find) with no model, and anything else goes to `tell`: Ken's reader of free text answers it and
+// writes what it says, through cards where it must ----
 const QUESTION = /\?\s*$|^(who|what|when|where|which|why|how|is|are|am|do|does|did|can|could|should|will|would|was|were|have|has)\b/i
 const SECRET = /\b(password|passwd|api[ _-]?key)\b|\bsk-[a-z0-9-]{8,}/i
 const REFUSE = "Ken refused this text: it holds a password or a key. Nothing was saved. Take the secret out, then send again."
@@ -433,6 +445,55 @@ async function reply(text: string, c: Card | null, about: Task | null): Promise<
   void refresh()
   return r.text ? [{ kind: "say", text: r.text }] : []
 }
+// Ask (engine ask.py): a model loop over all of Ken's tools, as the owner. POST starts a turn, GET shows its steps so
+// far and then the answer, stop ends it. One thread for this app, so Ken keeps the talk; a card's talk is its own
+const THREAD = "tui", ASK_WAIT = 180_000
+let wake = () => {}
+const nap = () => new Promise<void>((r) => { wake = r; setTimeout(r, 1000) })
+async function asked(text: string, c: Card | null, about: Task | null): Promise<Block[]> {
+  const had = new Set(S.cards.map((x) => x.id)), end = Date.now() + ASK_WAIT, run = { step: "", stop: false }
+  let t = await ken!.turns!("turns", c ? { text, card_id: c.id }          // a failed POST throws: the text goes back to the input
+    : { text: about ? `About the commitment "${about.title}" (${about.id}): ${text}` : text, thread: THREAD })
+  S.turn = run
+  try {
+    while (t.status === "working") {
+      const late = Date.now() > end
+      if (run.stop || late) { t = { ...(await ken!.turns!(`turns/${t.turn_id}/stop`, {})), late }; break }
+      run.step = t.steps?.at(-1)?.title || ""
+      redraw()
+      await nap()
+      if (!run.stop) t = await ken!.turns!(`turns/${t.turn_id}`).catch(() => t)          // a lost poll: again in a second
+    }
+  } catch { return [{ kind: "error", text: "Lost Ken while it answered. Look at what it did before you ask again." }] }
+  finally { S.turn = null }
+  if (t.steps?.some((s: any) => s.write)) {          // a write may have raised a card: the first new one asks here, y or n
+    await polling
+    await refresh()
+    S.ask = S.cards.find((x) => !had.has(x.id)) || S.ask
+  } else void refresh()
+  return turnBlocks(t, c, text)
+}
+// the answer: its words (lead, then the paragraphs), what it wrote, then the rows of its message type when the chat
+// has a block for it. A type new to this app shows its words only: they always carry the answer
+function turnBlocks(t: any, c: Card | null, you: string): Block[] {
+  const src = (t.steps || []).filter((s: any) => s.write && s.text).map((s: any) => s.text)
+  const text = t.late && t.status === "stopped" ? `Ken did not answer in ${ASK_WAIT / 60_000} minutes, so the app stopped it.`
+    : [t.lead, ...(t.more || [])].filter(Boolean).join("\n\n")
+  const kind = t.status === "done" || (t.status === "stopped" && !t.late) ? "say" : "error"
+  return [c ? { kind: "card", card: c, you, answer: text, src } : { kind, text, src, dim: t.status === "stopped" ? 1 : 0 },
+    ...(t.status === "done" && t.data ? element(t.type, t.data) : [])]
+}
+function element(type: string, d: any): Block[] {
+  const n = (k: number) => `${k} commitment${k === 1 ? "" : "s"}`
+  const rows = (rs: any[]) => rs.map((r) => taskOf({ ...r, text: r.status === "dropped" ? `${r.name} (dropped)` : r.name }, !!r.status && r.status !== "open"))
+  const list = (title: string, rs: any[]): Block => ({ kind: "ken", title, rows: rows(rs) })
+  const said = (e: any) => (e.note ? `${e.name}: ${e.note}` : e.name)
+  if (type === "table" && d.of === "commitments") return [list(n(d.rows.length), d.rows)]
+  if (type === "group") return d.groups.map((g: any) => list(`${g.key ?? `no ${d.by}`} · ${n(g.rows.length)}`, g.rows))
+  if (type === "person") return [{ kind: "answer", title: said(d) }, ...(d.commitments?.length ? [list(n(d.commitments.length), d.commitments)] : [])]
+  if (type === "entry") return [{ kind: "answer", title: said(d), src: d.updated ? [`updated ${ago(d.updated)}${d.by ? ` by ${d.by}` : ""}`] : [] }]
+  return []
+}
 async function submit() {
   const text = S.draft.trim(), c = S.card, about = S.about
   if (!text || S.looking) return
@@ -442,15 +503,17 @@ async function submit() {
   Object.assign(S, { card: null, about: null, looking: true })
   redraw()
   let got: Block[]
-  try { got = await reply(text, c, about) } catch {
-    got = [{ kind: "error", text: "Could not reach Ken: nothing was sent. Your text is still in the input. Press enter to try again." }]
-    Object.assign(S, { draft: text, card: c, about, offline: S.offline || hhmm() })
+  try { got = await (ken!.turns ? asked : reply)(text, c, about) } catch (e: any) {          // e.said: Ken answered, with why not
+    got = [{ kind: "error", text: e?.said ? `Not sent: ${String(e.message).replace(/\.$/, "")}. Your text is still in the input.`
+      : "Could not reach Ken: nothing was sent. Your text is still in the input. Press enter to try again." }]
+    Object.assign(S, { draft: text, card: c, about, offline: e?.said ? S.offline : S.offline || hhmm() })
   }
   S.looking = false
   for (const b of got) S.chat.push({ ...b, born: Date.now() })
   redraw()
 }
 function chatKey(k: string) {
+  if (k === "Escape" && S.turn) { if (!S.turn.stop) { Object.assign(S.turn, { stop: true, step: "Stopping" }); wake() } return true }
   if (k === "Escape" || k === "Tab") { Object.assign(S, { view: "console", scroll: 0, note: "" }); if (S.card || S.about) Object.assign(S, { card: null, about: null, draft: "" }); return true }
   if (S.ask && !S.draft && (k === "y" || k === "n")) {
     const c = S.ask, i = k === "y" ? 0 : 1
@@ -567,7 +630,8 @@ function chunk(p: P): TextChunk {
     if (k === "cur") attributes |= TextAttributes.INVERSE
     if (/^c\d$/.test(k)) fg = T.t[+k[1]]
   }
-  return { __isChunk: true, text: p[0], fg: fg && c(fg), bg: bg && c(bg), attributes }
+  // a row is one line: a line break in its text would start a new line at column 0 and cover the row below
+  return { __isChunk: true, text: p[0].replace(/[\r\n\t]/g, " "), fg: fg && c(fg), bg: bg && c(bg), attributes }
 }
 const Line = memo(({ ps }: { ps: L; k: string }) => <text content={new StyledText((ps.length ? ps : [[" "]] as L).map(chunk))} />, (a, b) => a.k === b.k)
 let rend: { destroy: () => void } | null = null
@@ -611,5 +675,5 @@ if (import.meta.main) {
   if (process.argv[2] === "call") process.exit(await callCli(process.argv.slice(3)))
   const renderer = await createCliRenderer({ exitOnCtrlC: false })
   T = (await renderer.waitForThemeMode(300)) === "light" ? LIGHT : DARK
-  createRoot(renderer).render(<App connect={session} open={openBrowser} />)
+  createRoot(renderer).render(<App connect={(ui) => session(ui, true)} open={openBrowser} />)
 }

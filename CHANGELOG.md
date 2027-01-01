@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Local Ken is the default setup: the engine, `ken-mcp --http` and the terminal app run on your own machine, with
+  no sign-in. The README and `docs/install.md` now show only this install (uv or pipx with the `[mcp]` extra,
+  `ken init`, `ken service install`, then `ken`). `docs/ken-cloud.md` stays.
+  - `ken-tui` and `ken-tui call` (what the Claude Code hooks run) find Ken in this order: `KEN_URL` or `KEN_TOKEN`
+    in the environment; the local engine of the Ken home (`KEN_HOME`, else `~/.ken`: `http.host`, `http.port` and
+    `http.token` in `config.yaml`; a host of `*` or `0.0.0.0` means `127.0.0.1`); the Ken Cloud sign-in in the
+    Keychain. With none, the app shows how to set Ken up (`ken init`) and does not open the browser, and
+    `ken-tui call` writes "No Ken found: run ken init first" and exits 1. To sign in to Ken Cloud the first time,
+    start the app with `KEN_URL=https://api.kenninglabs.com/mcp`.
+  - `ken service install` also keeps `ken-mcp --http` running when `config.yaml` has an `http` section: a second
+    launchd job (`com.kenninglabs.ken-mcp`, log `logs/mcp.log`) or systemd unit (`ken-mcp.service`). It refuses
+    while a `ken-mcp --http` that you started by hand holds the port. `ken service uninstall` removes both jobs.
+  - `ken init` writes an `http` section into a new `config.yaml`: `127.0.0.1:8765` with a new random owner token,
+    which it never prints. A config with no `http` section gets it added at the end; the rest of the file stays.
+    So the web UI now asks once for `http.token`.
 - The Claude Code hooks send their reports to Ken Cloud. When the runner finds `ken-tui` (next to the `ken` package,
   or on PATH), each sync runs `ken-tui call tell` and `ken-tui call clarify` with the app's Ken Cloud sign-in. With
   no `ken-tui`, a sync goes to the engine on this machine, as before. Each line of `hooks.log` says which way the

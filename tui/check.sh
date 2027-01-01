@@ -27,6 +27,7 @@ STATES=(
   "nobrowser @nobrowser"
   "signedout @signedout"
   "expired @expired"
+  "none @none"
 )
 fail=0
 for size in 90x30 120x32 60x32; do

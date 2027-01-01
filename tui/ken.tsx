@@ -1,7 +1,7 @@
 // The Ken terminal app: a console (the cards that wait, today, the next 7 days, what your agents did) and a chat with
 // Ken, on one state. The screens, the copy, the keys and the motion follow the approved preview ("Ken TUI preview").
 //   bun ken.tsx      (or the compiled `ken-tui`; `ken` with no arguments on a terminal starts it)      ctrl+c quits
-//   ken-tui call <tool> '<json args>'      one MCP call with the stored sign-in, no screen (data.ts: callCli)
+//   ken-tui call <tool> '<json args>'      one MCP call to the Ken that data.ts where() finds, no screen (callCli)
 import { createCliRenderer, RGBA, StyledText, type TextChunk, TextAttributes } from "@opentui/core"
 import { createRoot, useKeyboard, usePaste, useRenderer, useTerminalDimensions } from "@opentui/react"
 import { memo, useEffect, useState } from "react"
@@ -236,6 +236,12 @@ function signinScreen(W: number, H: number) {
   const body = S.screen === "expired" ? warn : [...warn, ...link, [], [["◆ ", "a"], ["Waiting for you to approve…", "d"]]]
   return stack(H, [...top, ...body], [fitKeys(S.screen === "expired" ? [["enter", "sign in again"], ["ctrl+c", "quit"]] : [["enter", "open the browser again"], ["ctrl+c", "quit"]], W - 4)])
 }
+function noneScreen(W: number, H: number) {          // no local engine, no KEN_URL, no sign-in: how to set Ken up
+  const said = (s: string, c = "") => wrap(s, W - 4).map((l): L => [[l, c]])
+  return stack(H, [...header(W, [[["ken", "b"]], [["No Ken found on this machine.", "d"]], []], false), [],
+    ...said("Set up Ken here. In another terminal, run:"), [["  "], ["ken init", "b"]], [], ...said("This app then finds Ken.", "d")],
+  [keys([["ctrl+c", "quit"]])])
+}
 function helpScreen(W: number, H: number) {
   const row = (k: string, v: string): L => [["  "], [k.padEnd(12), "b"], [v, "d"]]
   return stack(H, [...header(W), [], [["Console", "b"]], row("↑ ↓  j k", "move"), row("y  n", "answer the card, as in the web app"), row("d", "discuss it: talk to Ken about it, in the chat"),
@@ -246,6 +252,7 @@ function helpScreen(W: number, H: number) {
 function screen(W: number, H: number): L[] {
   if (W < 50 || H < 16) return stack(H, [...Array(Math.floor(H / 2) - 1).fill([]), [["Make the window bigger.", "b"]], [[`Ken needs 50 × 16. This one is ${W} × ${H}.`, "d"]]], [])
   if (["signin", "signedin", "expired", "signedout"].includes(S.screen!)) return signinScreen(W, H)
+  if (S.screen === "none") return noneScreen(W, H)
   if (S.screen === "connecting") return stack(H, header(W, [[["ken", "b"]], S.failed ? [["Cannot reach Ken", "r"], [" · retrying", "d"]] : [["Connecting to Ken…", "d"]], []], false), [keys([["ctrl+c", "quit"]])])
   if (S.screen === "help") return helpScreen(W, H)
   return (S.view === "console" ? consoleScreen : chatScreen)(W, H)
@@ -517,7 +524,7 @@ export function App({ connect, open }: { connect: (ui: Ui) => Promise<Ken>; open
     if (!k) return
     if (["signin", "signedout"].includes(S.screen!)) { if (k === "Enter" && S.url) void open(S.url); return }
     if (S.screen === "expired") { if (k === "Enter") again(); return }
-    if (S.screen === "connecting" || S.screen === "signedin") return
+    if (["connecting", "signedin", "none"].includes(S.screen!)) return
     if ((S.screen === "help" ? helpKey : S.view === "console" ? conKey : chatKey)(k)) redraw()
   })
   usePaste((e) => { if (S.view === "chat" && !S.screen) { S.draft += new TextDecoder().decode(e.bytes).replace(/\s+/g, " "); redraw() } })

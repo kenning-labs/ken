@@ -1,7 +1,8 @@
 // One frame of the app on the sample data (sample.json), as text, in OpenTUI's test renderer:
 //   bun frame.tsx W H [key...]
 // keys: j k y n d x z ? space tab esc enter up down pgup pgdn, type:<text> (_ types a space), wait (1 s); a state first: @empty (a new Ken),
-// @connecting, @signin, @signedout, @expired, @nobrowser (sign-in when no browser opens), @offline (the reads fail)
+// @connecting, @signin, @signedout, @expired, @nobrowser (sign-in when no browser opens), @offline (the reads fail),
+// @none (no Ken found)
 import { createTestRenderer } from "@opentui/core/testing"
 import { createRoot } from "@opentui/react"
 import type { Ken, Ui } from "./data.ts"
@@ -22,6 +23,7 @@ const fake: Ken = {
 }
 const connect = async (ui: Ui): Promise<Ken> => {
   if (["@signin", "@signedout", "@expired", "@nobrowser"].includes(state)) ui.screen(state === "@nobrowser" ? "signin" : state.slice(1) as any, link)
+  if (state === "@none") ui.screen("none")
   return ["", "@empty", "@offline"].includes(state) ? fake : new Promise(() => {})          // the other states never connect
 }
 const t = await createTestRenderer({ width: Number(w ?? 90), height: Number(h ?? 30) })

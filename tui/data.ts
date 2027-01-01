@@ -1,13 +1,14 @@
-// Ken over MCP for the terminal app: the session (OAuth 2.1 sign-in, or KEN_URL + KEN_TOKEN), the dates, and the
-// engine's rows in the shape the screens draw. Only existing MCP tools (engine/src/ken/mcp_server.py).
+// Ken over MCP for the terminal app: the session (the local engine, KEN_URL + KEN_TOKEN, or the OAuth 2.1 sign-in to
+// Ken Cloud), the dates, and the engine's rows in the shape the screens draw. Only existing MCP tools
+// (engine/src/ken/mcp_server.py).
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
-import { mkdirSync, rmSync, statSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
-export const KEN_URL = process.env.KEN_URL || "https://api.kenninglabs.com/mcp"
+export const KEN_URL = process.env.KEN_URL || "https://api.kenninglabs.com/mcp"     // the OAuth sign-in's address
 export const SOURCE = "Ken terminal"          // one source tag for every write of this app
 
 // ---- dates: local wall clock, as the engine writes them ("2027-01-01T14:20"); KEN_NOW fixes it for tests ----
@@ -73,10 +74,26 @@ export function lately(changes: any[], cards: any[]): Act[] {
   return acts.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3).map((a) => ({ ...a, at: a.at.slice(11, 16) }))
 }
 
+// ---- where Ken is, in this order: KEN_URL or KEN_TOKEN from the environment; the local engine of the Ken home
+// (KEN_HOME, else ~/.ken: the `http` section of its config.yaml); the Keychain sign-in to Ken Cloud. null: none ----
+export type Where = { url: string; token?: string; oauth?: boolean }
+export function where(): Where | null {
+  const { KEN_URL: url, KEN_TOKEN: token } = process.env
+  if (url || token) return token ? { url: KEN_URL, token } : { url: KEN_URL, oauth: true }
+  let http: any
+  try { http = (Bun.YAML.parse(readFileSync(join(process.env.KEN_HOME || join(homedir(), ".ken"), "config.yaml"), "utf8")) as any)?.http } catch {}
+  if (http && typeof http === "object") {
+    const host = [undefined, null, "", "*", "0.0.0.0", "::"].includes(http.host) ? "127.0.0.1" : String(http.host)   // bind-all: this machine
+    return { url: `http://${host.includes(":") ? `[${host}]` : host}:${http.port ?? 8765}/mcp`, token: http.token ? String(http.token) : undefined }
+  }
+  return keychain.read().tokens ? { url: KEN_URL, oauth: true } : null
+}
+
 // ---- the session ----
 export type Ken = { call: (tool: string, args?: object, timeout?: number) => Promise<any> }
-// the sign-in screens: screen() with the authorize link opens the browser on it; again() waits for enter
-export type Ui = { screen: (s: "signin" | "signedout" | "expired" | "signedin", url?: string) => void; again: () => Promise<void> }
+// the sign-in screens: screen() with the authorize link opens the browser on it; again() waits for enter. "none":
+// no Ken found, the screen that says how to set it up
+export type Ui = { screen: (s: "signin" | "signedout" | "expired" | "signedin" | "none", url?: string) => void; again: () => Promise<void> }
 
 export async function load(ken: Ken) {
   const [t, c, ch] = await Promise.all([ken.call("tasks"), ken.call("cards"), ken.call("changes")])
@@ -86,13 +103,14 @@ export async function load(ken: Ken) {
 }
 
 export async function session(ui: Ui): Promise<Ken> {
-  let client: Client | null = null, signing: Promise<void> | null = null
-  const token = process.env.KEN_TOKEN, auth = token ? null : oauth(ui)
+  let client: Client | null = null, signing: Promise<void> | null = null, at = where()
+  if (!at) { ui.screen("none"); while (!(at = where())) await Bun.sleep(2000) }      // found once `ken init` ran
+  const { url, token } = at, auth = at.oauth ? oauth(ui) : null
   const connect = async () => {
     client?.close().catch(() => {})
     client = new Client({ name: "ken-tui", version: "1" })
-    await client.connect(new StreamableHTTPClientTransport(new URL(KEN_URL), token
-      ? { requestInit: { headers: { Authorization: `Bearer ${token}` } } } : { authProvider: auth!.provider, fetch: auth!.fetch }))
+    await client.connect(new StreamableHTTPClientTransport(new URL(url), auth ? { authProvider: auth.provider, fetch: auth.fetch }
+      : { requestInit: { headers: token ? { Authorization: `Bearer ${token}` } : {} } }))
   }
   const signIn = () => (signing ??= auth!.signIn(connect).finally(() => { signing = null }))
   const once = async (tool: string, args: object, timeout: number) => {
@@ -131,15 +149,16 @@ export async function session(ui: Ui): Promise<Ken> {
   return { call }
 }
 
-// `ken-tui call <tool> '<json args>'`: one MCP call with the stored sign-in (or KEN_URL + KEN_TOKEN), for scripts such
-// as the Claude Code hooks (`ken hook`). It prints the JSON result. A failure is one line on stderr and exit 1. It
-// never signs in and never prints a token
+// `ken-tui call <tool> '<json args>'`: one MCP call to Ken where where() finds it, for scripts such as the Claude
+// Code hooks (`ken hook`). It prints the JSON result. A failure is one line on stderr and exit 1. It never signs in
+// and never prints a token
 export async function callCli([tool, args = "{}"]: string[]) {
   try {
     if (!tool) throw new Error("usage: ken-tui call <tool> '<json args>'")
     const no = () => { throw new Error("Run ken-tui and sign in first") }
-    const a = JSON.parse(args)
-    if (!process.env.KEN_TOKEN && !keychain.read().tokens) no()
+    const a = JSON.parse(args), at = where()
+    if (!at) throw new Error("No Ken found: run ken init first")
+    if (at.oauth && !keychain.read().tokens) no()
     const ken = await session({ screen: no, again: async () => {} })
     console.log(JSON.stringify(await ken.call(tool, a, 150_000)))
     return 0
@@ -154,9 +173,11 @@ export async function callCli([tool, args = "{}"]: string[]) {
 const ITEM = "ken-tui", ACCOUNT = new URL(KEN_URL).host
 type Saved = { client?: any; tokens?: any }
 export const keychain = {
-  read(): Saved {
-    const r = Bun.spawnSync(["security", "find-generic-password", "-s", ITEM, "-a", ACCOUNT, "-w"], { stderr: "ignore" })
-    try { return r.exitCode === 0 ? JSON.parse(r.stdout.toString()) : {} } catch { return {} }
+  read(): Saved {          // no `security` (Linux): no sign-in
+    try {
+      const r = Bun.spawnSync(["security", "find-generic-password", "-s", ITEM, "-a", ACCOUNT, "-w"], { stderr: "ignore" })
+      return r.exitCode === 0 ? JSON.parse(r.stdout.toString()) : {}
+    } catch { return {} }
   },
   write(s: Saved) {     // the secret goes in on stdin, in hex: never in an argument that `ps` shows
     const hex = Buffer.from(JSON.stringify(s)).toString("hex")

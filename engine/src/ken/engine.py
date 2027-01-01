@@ -273,6 +273,7 @@ class Engine:
             self._last_sched_min = now_min
             await self._run_maintainer(now)
             await self._run_dreamer(now)
+            await self._release_held()
 
     async def _run_maintainer(self, now: int) -> None:
         """The daily maintenance pass (stale-task cards); one failure never aborts the tick."""
@@ -281,6 +282,13 @@ class Engine:
             await maintain.run_scheduled(now)
         except Exception as exc:  # noqa: BLE001 — audited, never fatal
             await self._audit("maintain_error", "maintainer", repr(exc))
+
+    async def _release_held(self) -> None:
+        """The held cards whose agent did not answer in time go to the owner's outbox (ask-back); never fatal."""
+        try:
+            await gate.release_expired()
+        except Exception as exc:  # noqa: BLE001 — audited, never fatal
+            await self._audit("release_error", "gate", repr(exc))
 
     async def _run_dreamer(self, now: int) -> None:
         """Start the Dreamer's night when it is due (it runs in the background); never fatal."""

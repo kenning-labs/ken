@@ -70,9 +70,11 @@ to tell you correctly what was saved.
 A card from an agent's write that asks a question (is "Lucas" the same person as "Lucas Tallyhouse"?
 which value is true now?) goes to that agent first: the write's answer has `questions`, and the agent
 answers each with `clarify`. You see the card only when the agent cannot answer (`unknown`, or no
-answer in 10 minutes), or when it still needs your yes. A newer card from the same agent and the same
+answer in 10 minutes), or when it still needs your yes; until then no list shows it and a tap on it does
+nothing. An agent's `same` closes the card only when its note is exactly the note Ken holds. A newer card
+from the same agent and the same
 `source` withdraws the older open card that the judge names as the same commitment or event, so one
-session's repeated reports leave one card, not a pile.
+session's repeated reports leave one card, not a pile: the old card loses its Yes and No.
 
 A write that holds a secret (an API key, a password, a card number) returns `secret_blocked`, and
 Ken keeps nothing and sends nothing to a model.

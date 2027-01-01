@@ -207,9 +207,10 @@ async def _post(kind: ActionKind, text: str, *, meta: dict | None = None,
                     body["cards"] = await gate.cards_for(action_id, bus.MAIN)
                 return body
         await asyncio.sleep(0.4)
-    cards = await gate.cards_for(action_id, bus.MAIN)
-    if cards:
-        return {"text": CARD_RAISED, "outcome": "pending", "cards": cards, "result": []}
+    cards, questions = await gate.cards_for(action_id, bus.MAIN), await gate.questions_for(action_id)
+    if cards or questions:
+        return {"text": CARD_RAISED, "outcome": "pending", "cards": cards, "result": [],
+                **({"questions": questions} if questions else {})}
     # the action stays in the inbox and applies when the engine gets to it: report it as
     # queued, never as a failure, so a client does not retry it into a duplicate
     return {"text": QUEUED if db.engine_is_running() else QUEUED_NO_ENGINE,
@@ -451,8 +452,7 @@ async def pending_digest(channel: str | None = None) -> str:
     return "\n".join(out)
 
 
-# a card that waits for its agent's answer first (ask-back, gate.clarify) is not the owner's yet
-_SHOWN = " AND (held_until IS NULL OR held_until <= ?)"
+_SHOWN = gate.SHOWN     # a card held for its agent's answer first (ask-back, gate.clarify) is not the owner's yet
 
 
 async def pending_count(conversation_id: str = bus.MAIN) -> int:
@@ -1598,6 +1598,7 @@ async def inbox_apply(item_id: str, add: str | None = None) -> str:
             await decide(card_id, False)
         mine = []
     if theirs:
+        await gate.release(theirs)                      # a card held for its agent's answer: the owner's now, to clear
         return json.dumps({"outcome": "blocked", "text": f"a card about {rec['name']} waits in Ken wants to check: "
                                                          "answer it first, then apply this fix"
                                                          + (". Your wording is kept for then." if add is not None else "")})

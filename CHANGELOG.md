@@ -7,14 +7,18 @@
   - A newer card from the same agent and the same `source` withdraws the older open card that it repeats.
     For a commitment or an event, the judge names the older card (one judge call, only when that source has an
     open card of that type). A card on the same record was replaced before too; now each withdrawn card has an
-    audit row `card_withdrawn` that names the new card and why. A tap on a withdrawn card does nothing.
+    audit row `card_withdrawn` that names the new card and why. A tap on a withdrawn card does nothing, and its
+    outbox entry gets a new version with no Yes or No (`withdrawn`, `replaced_by`).
   - Ask-back: a card that asks a question (is "Lucas" the same person as "Lucas Tallyhouse"? which value is true
     now?) from an agent's write goes to that agent first. The write's answer has `questions`: the card id, the
     question and the answers it takes. The new MCP tool `clarify(card_id, answer)` answers one. `unknown` shows
-    the card to you now. `same` with nothing new closes it; `old` withdraws the agent's own card. Any other
-    answer shows you the card with what the agent said, or a plain "Save" card in its place (`different`).
-  - You see such a card 10 minutes after the write (`gate.ASK_BACK_MS`) when the agent does not answer. Your own
-    words (the web UI, Ask, a token with `provenance: "user"`) ask you at once, as before.
+    the card to you now. `same` closes it only when the note is exactly the note the record holds; `old`
+    withdraws the agent's own card. Any other answer shows you the card with what the agent said, or a plain
+    "Save" card in its place (`different`).
+  - While the agent can answer, the card is not in the outbox, not in your lists and not in the write's `cards`,
+    and a tap on it does nothing. You see it 10 minutes after the write (`gate.ASK_BACK_MS`) when the agent does
+    not answer, or at once when you apply an Inbox fix on its record. Your own words (the web UI, Ask, a token
+    with `provenance: "user"`) ask you at once, as before.
   - Database: a new column `pending.held_until`, added at the start.
 
 - New agents from a card: an agent proposes a new agent, you answer one card, and the agent that proposed it

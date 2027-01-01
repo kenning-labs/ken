@@ -111,6 +111,8 @@ async def test_a_reasked_card_stays_the_agents_and_no_means_not_same(tmp_path):
     finally:
         gate._ACTION.reset(tok)
     first = await _only_ask()
+    assert await gate.resolve(first, approved=False, conversation_id=bus.MAIN) == "no_pending"  # held for agent A
+    await gate.release([first])                                                      # the hold ends: the owner's card
     assert await gate.resolve(first, approved=False, conversation_id=bus.MAIN) == "reasked"   # the user's tap
     second = await _only_ask()
     async with db.get_db() as c:

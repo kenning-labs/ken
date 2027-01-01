@@ -506,6 +506,8 @@ async def init_db() -> None:
         # who RAISED the card: the channel of the first call (mcp:agent:<name>, mcp:user…), set once,
         # carried to a re-asked card, never moved by a second caller. The privacy key of events(answers).
         await _add_column(conn, "pending", "raised_by", "TEXT")
+        # a question for the agent that raised the card first (ask-back): the owner sees it after this time
+        await _add_column(conn, "pending", "held_until", "INTEGER")
         await _add_column(conn, "inbox", "meta", "TEXT")          # json: task_id / provenance / source
         await _add_column(conn, "inbox", "principal", "TEXT")     # who sent it (principals.py); NULL on old rows
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_inbox_id ON inbox(id)")            # raise-time channel lookup

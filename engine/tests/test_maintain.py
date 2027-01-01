@@ -168,7 +168,8 @@ async def test_a_done_card_supersedes_an_open_still_real_card_and_a_no_does_not_
     assert done["loop_cards"] == 1 and done["stale_cards"] == 0
     asks = await _asks()
     open_ids = {r["ask_id"] for r in await _pending()}
-    assert len(asks) == 2 and len(open_ids) == 1                                # the old card was withdrawn
+    assert len({a.id for a in asks}) == 2 and len(open_ids) == 1                # the old card was withdrawn:
+    assert [a.actions for a in asks if a.id not in open_ids][-1] == []          # its last version has no Yes or No
     (card,) = [a for a in asks if a.id in open_ids]
     assert card.body["title"] == "Mark done?"
     async with db.get_db() as c:

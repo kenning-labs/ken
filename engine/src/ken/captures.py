@@ -677,6 +677,12 @@ class Captures:
                               "collapsed": f"the kind '{one}' is already defined like this — nothing to change"}
                              .get(out, OUTCOME.get(out, "couldn't propose that")), out)
 
+    async def clarify(self, card_id: str, answer: str) -> CaptureResult:
+        """Answer a question Ken held for this caller (ask-back): an identity card (same | different | unknown) or
+        a conflict (new | old | unknown). What the owner must still approve stays a card."""
+        out, text = await self.ctx.propose.clarify(str(card_id or "").strip(), str(answer or ""))
+        return CaptureResult(text, out)
+
     async def propose_agent(self, name: str, rights=None, why: str = "", platform: str = "", commitments=None) -> CaptureResult:
         """Propose a new agent: a principal with its own name, `rights` and `platform`, and up to AGENT_FIRST first
         commitments. Always a card, whoever asks: a trust setting never applies it. Each right must be one the caller

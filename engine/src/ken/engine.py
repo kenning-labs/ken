@@ -110,7 +110,7 @@ class Engine:
     # the typed writes an interface may post without a model turn: one capture each
     _TOOLS = frozenset({"add_task", "complete_task", "discard_task", "reschedule_task", "log_event",
                         "remember", "forget", "hydrate", "schedule_task", "assign_task", "link_tasks", "define_kind",
-                        "save_kind", "propose_agent"})  # save_kind: the owner's route only (PUT /kinds), no MCP tool
+                        "save_kind", "propose_agent", "clarify"})  # save_kind: the owner's route only (PUT /kinds), no MCP tool
 
     async def _dispatch_tool(self, action) -> None:
         """A typed write from an interface (the MCP tools): `{"tool": name, "args": {…}}` in
@@ -189,6 +189,8 @@ class Engine:
         body = {"reply_to": action_id, "text": text, "outcome": outcome,
                 "cards": await gate.cards_for(action_id, cid),
                 "result": [{"tool": tool, "outcome": outcome, "text": text}] if tool else []}
+        if questions := await gate.questions_for(action_id):   # ask-back: what waits for this caller's answer
+            body["questions"] = questions
         if via:
             body["via"] = via
         if extra:
@@ -216,6 +218,8 @@ class Engine:
         # for the answer to ITS message can tell it from any other post
         body = {**(out.body or {}), "text": out.text, "reply_to": action.id,
                 "cards": await gate.cards_for(action.id, cid)}
+        if questions := await gate.questions_for(action.id):   # ask-back: what waits for this caller's answer
+            body["questions"] = questions
         if out.error:
             body["type"] = "error"   # a loud failure — the interface flags it (▲)
         await bus.append_renderable(Renderable(
@@ -269,6 +273,7 @@ class Engine:
             self._last_sched_min = now_min
             await self._run_maintainer(now)
             await self._run_dreamer(now)
+            await self._release_held()
 
     async def _run_maintainer(self, now: int) -> None:
         """The daily maintenance pass (stale-task cards); one failure never aborts the tick."""
@@ -277,6 +282,13 @@ class Engine:
             await maintain.run_scheduled(now)
         except Exception as exc:  # noqa: BLE001 — audited, never fatal
             await self._audit("maintain_error", "maintainer", repr(exc))
+
+    async def _release_held(self) -> None:
+        """The held cards whose agent did not answer in time go to the owner's outbox (ask-back); never fatal."""
+        try:
+            await gate.release_expired()
+        except Exception as exc:  # noqa: BLE001 — audited, never fatal
+            await self._audit("release_error", "gate", repr(exc))
 
     async def _run_dreamer(self, now: int) -> None:
         """Start the Dreamer's night when it is due (it runs in the background); never fatal."""

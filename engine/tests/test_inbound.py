@@ -565,6 +565,11 @@ async def test_remember_ken_gtm_next_to_ken_is_a_new_project_not_the_same_name(t
     await gate.resolve(card["card_id"], approved=False, conversation_id=bus.MAIN)
     # the same name in other letters still asks, in project words, and says why
     body = await _typed_as_agent(eng, "remember", {"kind": "project", "name": "Ken's", "note": "the engine, AGPL"})
+    # an agent's words: the question goes to the agent first (ask-back), and the owner sees it once it says unknown
+    assert await mcp_server.pending_cards() == []
+    (q,) = body["questions"]
+    assert q["question"] == "Is \u201cKen s\u201d the same project as \u201cKen\u201d?" and q["answers"] == ["same", "different", "unknown"]
+    assert (await _typed_as_agent(eng, "clarify", {"card_id": q["card_id"], "answer": "unknown"}))["outcome"] == "released"
     (card,) = await mcp_server.pending_cards()
     assert card["kind"] == "identity:projects.ken:projects.ken_s" and "(the same name)" in card["note"]
     assert card["show"]["question"] == "Same project as Ken?"

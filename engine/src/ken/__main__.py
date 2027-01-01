@@ -16,6 +16,7 @@
   ken eval            the card scoreboard: approve rate per author + card type, and ignored cards
   ken eval reconcile|context|durable   the gated evals
   ken status          the engine's heartbeat and the memory counts
+  ken hook install|uninstall FOLDER   Claude Code hooks in one project: its sessions sync a short report to Ken
 
 There is no terminal UI: the interfaces are the MCP server (`ken-mcp`) and any client
 that reads the outbox and writes the inbox. Everything shares one SQLite file (~/.ken/ken.db).
@@ -714,6 +715,11 @@ def build_parser() -> argparse.ArgumentParser:
     evalp.add_argument("--cases", help="a cases .jsonl (default: evals/<suite>.jsonl in the repo)")
     evalp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
 
+    hookp = sub.add_parser("hook", help="Claude Code hooks in one project folder: install | uninstall FOLDER "
+                                         "(stop, precompact, wait, sync: what the hooks run)")
+    hookp.add_argument("action", choices=["install", "uninstall", "stop", "precompact", "wait", "sync"])
+    hookp.add_argument("arg", nargs="?", default="", help="install, uninstall: the project folder; wait, sync: a session id")
+
     for name, help_ in (("status", "engine heartbeat, memory counts"),
                         ("activity", "what changed, newest first")):
         p = sub.add_parser(name, help=help_)
@@ -733,6 +739,10 @@ def main() -> None:
     if args.cmd == "cards":
         _cmd_cards()
         return
+
+    if args.cmd == "hook":
+        from . import hook
+        raise SystemExit(hook.main(args.action, args.arg))
 
     if args.cmd == "decide":
         _cmd_decide(args.card_id, args.answer, args.edited)

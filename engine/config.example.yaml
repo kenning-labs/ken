@@ -70,6 +70,12 @@ llm:
 #     reasoning_effort: "max"
 
 
+# Claude Code hooks (`ken hook install <project folder>`): a session in that folder syncs a short report to
+# Ken after 30 minutes with no turn, at least every hour while it works, and before it compacts. A headless
+# fork of the session writes the report (`claude -p --resume <id> --fork-session`), on this model.
+# hook:
+#   model: "sonnet"
+
 # The MCP server over HTTP (`ken-mcp --http`) — for the Claude app connector, another
 # machine's Claude Code, or an agent of your own. The token that authenticates a call sets
 # how much its writes are trusted: `token` is YOURS (writes may carry your provenance);

@@ -146,6 +146,25 @@ ken decide <id> yes    # or: no
 [ntfy](https://ntfy.sh) topic. Set `push.url` in the config and run `ken push` each morning from
 cron or launchd. Nothing waiting means nothing sent. Try it with `ken push --dry-run`.
 
+## Claude Code keeps Ken current
+
+Your Claude Code sessions in one project can report to Ken on their own. Opt in one folder at a time:
+
+```bash
+ken hook install ~/code/my-project     # writes the hooks into my-project/.claude/settings.json
+ken hook uninstall ~/code/my-project   # takes them out again
+```
+
+A session in that folder then sends Ken a short report after 30 minutes with no turn, at least every hour
+while it works, and before it compacts. A headless fork of the session writes the report
+(`claude -p --resume <id> --fork-session --no-session-persistence`, with no tools and no MCP servers):
+your open session gets no extra turn, and the fork leaves no session file. Ken gets only that report, as
+`tell` with the source `claude-code:<folder name>`: never the session log, a tool's output or a file. When
+Ken asks back about the report (`questions`), a second fork answers them with `clarify`. The runner reaches
+the engine on this machine through the Ken home, as `ken decide` does; it keeps no token in a file. Each sync
+costs one fork of the session (two when Ken asks back), on `hook.model` (default `sonnet`). The timer of each
+session and its last report are in `~/.ken/hooks/`, and the log of each sync is `~/.ken/hooks/hooks.log`.
+
 ## Settings
 
 Every setting, with a comment for each, is in

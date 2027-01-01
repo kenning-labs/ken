@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Claude Code keeps Ken current: `ken hook install <project folder>`.
+  - It writes a Stop and a PreCompact hook into that folder's `.claude/settings.json`. It changes no other
+    setting or hook, and it refuses no folder, a missing folder, the home folder (its settings are global) and a
+    settings file that is not valid JSON. `ken hook uninstall <folder>` takes the hooks out.
+  - A session in that folder sends Ken a short report after 30 minutes with no turn, at least every hour while it
+    works, and before it compacts. The Stop hook only moves the session's timer; one waiter per session does the
+    rest and stops after an idle sync.
+  - A headless fork of the session writes the report: `claude -p --resume <id> --fork-session
+    --no-session-persistence`, with no tools and no MCP servers, on `hook.model` (default `sonnet`). Your open
+    session gets no turn, and the fork leaves no session file. The fork's own hooks do nothing (`KEN_SYNC=1`).
+  - Ken gets only the report, as `tell` with the source `claude-code:<folder name>`: never the session log, a
+    tool's output or a file. When the answer has `questions`, a second fork answers them with `clarify`. A fork
+    that finds nothing new sends nothing.
+  - The runner reaches the engine on this machine through the Ken home, as `ken decide` does, and keeps no token
+    in a file. The timers and the last report of each session are in `~/.ken/hooks/`; `hooks.log` has one line per
+    sync (the outcome and the card count, never the report).
+
 - Fewer cards from an agent's reports: one card per thing from one source, and the agent answers Ken's
   questions before you see them.
   - A newer card from the same agent and the same `source` withdraws the older open card that it repeats.

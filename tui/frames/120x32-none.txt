@@ -1,0 +1,32 @@
+   ▄▄▀▀▀▀▄▄    ken
+  █   ██   █   No Ken found on this machine.
+   ▀▀▄▄▄▄▀▀
+
+  Set up Ken here. In another terminal, run:
+    ken init
+
+  This app then finds Ken.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ctrl+c quit

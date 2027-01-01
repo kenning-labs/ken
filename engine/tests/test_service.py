@@ -3,6 +3,7 @@ real launchctl/systemctl: every external command goes through `service._run`."""
 from __future__ import annotations
 
 import plistlib
+import socket
 import subprocess
 import sys
 
@@ -10,6 +11,8 @@ import pytest
 
 from ken import __main__ as cli
 from ken import db, service
+
+_BUSY = service._busy
 
 
 @pytest.fixture
@@ -21,8 +24,9 @@ def env(tmp_path, monkeypatch):
     (ken_home / "config.yaml").write_text("llm: {}\n")
     monkeypatch.setenv("KEN_HOME", str(ken_home))
     monkeypatch.setattr(db, "_DB_PATH", None)
-    monkeypatch.setattr(service.shutil, "which",
-                        lambda name: {"claude": "/opt/claude/bin/claude", "ken": "/opt/uv/bin/ken"}.get(name))
+    monkeypatch.setattr(service.shutil, "which", lambda name: {
+        "claude": "/opt/claude/bin/claude", "ken": "/opt/uv/bin/ken", "ken-mcp": "/opt/uv/bin/ken-mcp"}.get(name))
+    monkeypatch.setattr(service, "_busy", lambda host, port: False)     # never knock on a real port
     calls = []
 
     def fake_run(cmd):
@@ -30,6 +34,10 @@ def env(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(cmd, 0, "", "")
     monkeypatch.setattr(service, "_run", fake_run)
     return {"home": tmp_path / "user", "ken": ken_home, "calls": calls}
+
+
+def _with_http(env, port=8765):
+    (env["ken"] / "config.yaml").write_text(f"llm: {{}}\nhttp:\n  host: 127.0.0.1\n  port: {port}\n  token: t\n")
 
 
 def _mac(monkeypatch):
@@ -72,7 +80,53 @@ def test_mac_uninstall_boots_out_and_removes_the_plist(env, monkeypatch):
     env["calls"].clear()
     assert service.main("uninstall") == 0
     assert not (env["home"] / "Library/LaunchAgents/com.kenninglabs.ken.plist").exists()
-    assert env["calls"] == [["launchctl", "bootout", f"gui/{service.os.getuid()}/com.kenninglabs.ken"]]
+    uid = service.os.getuid()
+    assert env["calls"] == [["launchctl", "bootout", f"gui/{uid}/com.kenninglabs.ken"],
+                            ["launchctl", "bootout", f"gui/{uid}/com.kenninglabs.ken-mcp"]]
+
+
+def test_mac_install_with_http_adds_the_mcp_job(env, monkeypatch, capsys):
+    _mac(monkeypatch)
+    _with_http(env)
+    assert service.main("install") == 0
+    agents = env["home"] / "Library/LaunchAgents"
+    p = plistlib.loads((agents / "com.kenninglabs.ken-mcp.plist").read_bytes())
+    assert p["Label"] == "com.kenninglabs.ken-mcp"
+    assert p["ProgramArguments"] == ["/opt/uv/bin/ken-mcp", "--http"]
+    assert p["RunAtLoad"] is True and p["KeepAlive"] is True
+    assert p["EnvironmentVariables"]["KEN_HOME"] == str(env["ken"].resolve())
+    log = str(env["ken"].resolve() / "logs" / "mcp.log")
+    assert p["StandardOutPath"] == log and p["StandardErrorPath"] == log
+    assert "token" not in str(p) and "t\n" not in (agents / "com.kenninglabs.ken-mcp.plist").read_text()
+    uid = service.os.getuid()
+    assert env["calls"][-2:] == [["launchctl", "bootout", f"gui/{uid}/com.kenninglabs.ken-mcp"],
+                                 ["launchctl", "bootstrap", f"gui/{uid}", str(agents / "com.kenninglabs.ken-mcp.plist")]]
+    assert ["launchctl", "bootstrap", f"gui/{uid}", str(agents / "com.kenninglabs.ken.plist")] in env["calls"]
+    assert "ken-mcp --http runs now" in capsys.readouterr().out
+    env["calls"].clear()
+    assert service.main("uninstall") == 0
+    assert not list(agents.iterdir())
+
+
+def test_without_a_ken_mcp_script_the_mcp_job_runs_this_python(env, monkeypatch):
+    _mac(monkeypatch)
+    _with_http(env)
+    monkeypatch.setattr(service.shutil, "which", lambda name: None)
+    assert service.main("install") == 0
+    p = plistlib.loads((env["home"] / "Library/LaunchAgents/com.kenninglabs.ken-mcp.plist").read_bytes())
+    assert p["ProgramArguments"] == [sys.executable, "-m", "ken.mcp_server", "--http"]
+
+
+def test_install_refuses_while_a_terminal_ken_mcp_holds_the_port(env, monkeypatch, capsys):
+    _mac(monkeypatch)
+    monkeypatch.setattr(service, "_busy", _BUSY)
+    with socket.socket() as s:            # a server on a free port, as `ken-mcp --http` in a terminal
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        _with_http(env, s.getsockname()[1])
+        assert service.main("install") == 2
+    assert "in use" in capsys.readouterr().err
+    assert env["calls"] == [] and not (env["home"] / "Library/LaunchAgents").exists()
 
 
 def test_mac_status_shows_the_pid_and_the_last_log_line(env, monkeypatch, capsys):
@@ -105,7 +159,17 @@ def test_linux_uninstall_disables_and_removes_the_unit(env, monkeypatch):
     assert service.main("uninstall") == 0
     assert not (env["home"] / ".config/systemd/user/ken.service").exists()
     assert env["calls"] == [["systemctl", "--user", "disable", "--now", "ken.service"],
+                            ["systemctl", "--user", "disable", "--now", "ken-mcp.service"],
                             ["systemctl", "--user", "daemon-reload"]]
+
+
+def test_linux_install_with_http_adds_the_mcp_unit(env, monkeypatch):
+    _linux(monkeypatch)
+    _with_http(env)
+    assert service.main("install") == 0
+    unit = (env["home"] / ".config/systemd/user/ken-mcp.service").read_text()
+    assert "ExecStart=/opt/uv/bin/ken-mcp --http" in unit and "Restart=on-failure" in unit
+    assert env["calls"][-1] == ["systemctl", "--user", "enable", "--now", "ken.service", "ken-mcp.service"]
 
 
 def test_install_refuses_before_ken_init(env, monkeypatch, capsys):

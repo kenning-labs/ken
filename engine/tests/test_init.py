@@ -26,6 +26,7 @@ def no_real_service(tmp_path, monkeypatch):
     from ken import service
     monkeypatch.setenv("HOME", str(tmp_path / "user"))
     monkeypatch.setattr(service, "_run", lambda cmd: subprocess.CompletedProcess(cmd, 0, "", ""))
+    monkeypatch.setattr(service, "_busy", lambda host, port: False)     # never knock on a real port
 
 
 def _init(monkeypatch, *flags, claude=None):
@@ -56,10 +57,35 @@ def test_api_key_is_written_but_never_printed(home, monkeypatch, capsys):
 
 def test_existing_config_is_not_overwritten(home, monkeypatch, capsys):
     home.mkdir(mode=0o700)
-    (home / "config.yaml").write_text("llm:\n  api_key: mine\n")
+    (home / "config.yaml").write_text("llm:\n  api_key: mine\nhttp:\n  port: 9000\n")
     assert _init(monkeypatch, "--claude-code", "--no-claude") == 0
-    assert (home / "config.yaml").read_text() == "llm:\n  api_key: mine\n"
+    assert (home / "config.yaml").read_text() == "llm:\n  api_key: mine\nhttp:\n  port: 9000\n"
     assert "already exists" in capsys.readouterr().out
+
+
+def test_a_new_config_gets_the_local_http_server_with_a_random_token(home, monkeypatch, capsys):
+    assert _init(monkeypatch, "--no-model", "--no-claude", "--no-service") == 0
+    http = yaml.safe_load((home / "config.yaml").read_text())["http"]
+    assert http["host"] == "127.0.0.1" and http["port"] == 8765 and len(http["token"]) >= 40
+    out = capsys.readouterr()
+    assert http["token"] not in out.out + out.err
+    assert "127.0.0.1:8765" in out.out and "ken-mcp --http" in out.out
+
+
+def test_an_older_config_without_http_gets_it_added_and_keeps_its_text(home, monkeypatch, capsys):
+    home.mkdir(mode=0o700)
+    (home / "config.yaml").write_text("# mine\nllm:\n  api_key: mine")
+    assert _init(monkeypatch, "--no-claude", "--no-service") == 0
+    text = (home / "config.yaml").read_text()
+    assert text.startswith("# mine\nllm:\n  api_key: mine\n")
+    cfg = yaml.safe_load(text)
+    assert cfg["llm"] == {"api_key": "mine"} and cfg["http"]["host"] == "127.0.0.1"
+    assert stat.S_IMODE((home / "config.yaml").stat().st_mode) == 0o600
+    out = capsys.readouterr()
+    assert cfg["http"]["token"] not in out.out + out.err
+    first = cfg["http"]["token"]
+    assert _init(monkeypatch, "--no-claude", "--no-service") == 0           # a second run keeps that token
+    assert yaml.safe_load((home / "config.yaml").read_text())["http"]["token"] == first
 
 
 def test_no_tty_and_no_flag_exits_with_the_flag_hint(home, monkeypatch, capsys):

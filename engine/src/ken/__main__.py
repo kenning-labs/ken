@@ -28,6 +28,7 @@ import argparse
 import asyncio
 import json
 import os
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -255,6 +256,13 @@ def _ago(at, now: int) -> str:
 
 _EXAMPLE_URL = "https://github.com/kenning-labs/ken/blob/main/engine/config.example.yaml"
 _CONFIG_HEADER = f"# Ken config. More options (tiers, http, push, user): {_EXAMPLE_URL}\n"
+
+
+def _http_section() -> str:
+    """The MCP server over HTTP on this machine only (`ken-mcp --http`, which `ken service install` keeps running):
+    the terminal app and the hooks find it here. The token is new and random, and is never printed."""
+    return yaml.safe_dump({"http": {"host": "127.0.0.1", "port": 8765, "token": secrets.token_urlsafe(32)}},
+                          sort_keys=False)
 
 
 # ---- the `ken init` screens: plain ANSI, no dependency. Color and the spinner only on a real
@@ -573,12 +581,13 @@ def _cmd_init(args) -> int:
     cfg = config.config_path()                                     # creates the 0700 home
     _banner()
     step = _Step("Model")
-    llm = None
+    llm, add_http = None, False
     if cfg.exists():
-        _say("ok", f"{_tilde(cfg)} already exists — left unchanged")
+        _say("ok", f"{_tilde(cfg)} already exists — your settings stay")
         try:
-            have = (yaml.safe_load(cfg.read_text()) or {}).get("llm") or {}
-        except (OSError, yaml.YAMLError):
+            kept = yaml.safe_load(cfg.read_text()) or {}
+            have, add_http = kept.get("llm") or {}, "http" not in kept       # an older config: add the server
+        except (OSError, yaml.YAMLError, AttributeError):
             have = {}
     else:
         try:
@@ -595,12 +604,19 @@ def _cmd_init(args) -> int:
     step.work()
     asyncio.run(db.init_db())                                      # == `ken init-db`
     if llm is not None:
-        config.write_private(cfg, _CONFIG_HEADER + (yaml.safe_dump({"llm": llm}, sort_keys=False) if llm else ""))
+        config.write_private(cfg, _CONFIG_HEADER + (yaml.safe_dump({"llm": llm}, sort_keys=False) if llm else "")
+                             + _http_section())
+    elif add_http:                                                 # append: the file's own text and comments stay
+        text = cfg.read_text()
+        config.write_private(cfg, text + ("\n" if text and not text.endswith("\n") else "") + _http_section())
+    if llm is not None:
         if not llm:
             _say("note", f"no model; to add one later, see {_EXAMPLE_URL}")
         elif llm.get("base_url"):     # another host rarely serves the OpenAI default model names
             _say("note", f"set your models under llm.tiers (fast, reasoning); see {_EXAMPLE_URL}")
     _say("ok", f"initialized {_tilde(db.db_path())}, only you can read it")
+    if llm is not None or add_http:
+        _say("ok", "the terminal app reaches Ken on 127.0.0.1:8765, with a new token in config.yaml")
     step.end()
     step = _Step("Claude Code")
     name, by_hand = _register_claude(args)
@@ -623,7 +639,7 @@ def _summary(running: bool, llm: dict, name: str | None, by_hand: str) -> None:
             ("Data", f"{_tilde(db.db_path().parent)} (only you can read it)"),
             ("Model", _model_label(llm)),
             ("Apps", f"Claude Code → `{name}`" if name else "not connected yet")]
-    steps = [] if running else ["Start the engine: `ken run` (keep it running)."]
+    steps = [] if running else ["Start the engine: `ken run` (keep it running), and `ken-mcp --http` for the terminal app."]
     if name:
         steps.append('In Claude Code, say: "set up my world".'
                      + ("" if name == "ken" else f" (There Ken is the `{name}` server.)"))

@@ -14,14 +14,12 @@
   <a href="https://github.com/kenning-labs/ken/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/kenning-labs/ken/ci.yml?branch=main&style=flat-square&label=CI"></a>
   <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-5A5650?style=flat-square">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-5A5650?style=flat-square"></a>
-  <a href="https://kenninglabs.com/?ref=github"><img alt="Ken Cloud: 7-day free trial" src="https://img.shields.io/badge/Ken%20Cloud-7--day%20free%20trial-2751B8?style=flat-square"></a>
 </p>
 
 <p align="center">
   <a href="#install"><b>Install</b></a> &nbsp;·&nbsp;
   <a href="#what-you-get">What you get</a> &nbsp;·&nbsp;
   <a href="#how-it-works">How it works</a> &nbsp;·&nbsp;
-  <a href="#self-host-or-ken-cloud">Ken Cloud</a> &nbsp;·&nbsp;
   <a href="#benchmark">Benchmark</a> &nbsp;·&nbsp;
   <a href="#faq">FAQ</a>
 </p>
@@ -119,8 +117,8 @@ flowchart LR
 2. It proposes what it learned. The secret filter runs first, then the judge (when you set a
    model). Your own words land at once. A write from an agent token, a change to a record, or a
    conflict becomes a card.
-3. You answer the card on Home, in your chat app, or with `ken decide`. Only your yes changes the
-   ledger.
+3. You answer the card in the terminal app, on Home, in your chat app, or with `ken decide`. Only
+   your yes changes the ledger.
 
 Ken stores and serves. It never acts for you: it sends no email, message or post on your behalf. The full tool
 list and the HTTP routes are in [docs/reference.md](docs/reference.md). How it is built is in
@@ -128,57 +126,68 @@ list and the HTTP routes are in [docs/reference.md](docs/reference.md). How it i
 
 ## Install
 
-Ken is in alpha: expect changes.
+Ken is in alpha: expect changes. Ken runs on your own Mac or Linux machine. It is fully open source
+(AGPL), and your data stays on your machine, in `~/.ken`.
 
-Paste this into Claude Code, Codex, Cursor or any coding agent with a terminal. It installs the
-open-source Ken on your Mac or Linux machine, starts it, connects the agent, and tells you what to do
-next.
+```bash
+git clone --depth 1 https://github.com/kenning-labs/ken ~/src/ken
+uv tool install --force "$HOME/src/ken/engine[mcp]"    # or: pipx install "$HOME/src/ken/engine[mcp]"
+cd ~/src/ken/tui && bun install --frozen-lockfile && bun build --compile ken.tsx --outfile ~/.local/bin/ken-tui && cd -
+ken init                 # the model, your data, Claude Code and the background service
+ken service install      # only if you said no to the background service in ken init
+ken                      # the terminal app
+```
+
+- **The `[mcp]` extra** gives you `ken-mcp`, the MCP server that your apps and the terminal app talk to.
+- **`ken init`** writes `~/.ken/config.yaml`, with an `http` section: `ken-mcp --http` listens only on
+  `127.0.0.1:8765`, with a new random token.
+- **`ken service install`** keeps the engine and `ken-mcp --http` running, now and at every login
+  (launchd on macOS, systemd on Linux).
+- **The terminal app** (`ken-tui`, built with [Bun](https://bun.sh) 1.3 or newer) finds the engine on
+  this machine by itself: no sign-in, no token to copy. A bare `ken` in a terminal opens it. See
+  [tui/README.md](tui/README.md).
+- **Claude Code keeps Ken current:** `ken hook install <project folder>`. Its sessions then send Ken a
+  short report ([how](docs/reference.md#claude-code-keeps-ken-current)).
+
+Every step, the web UI, the update and the uninstall: [docs/install.md](docs/install.md).
+
+<details>
+<summary><b>Or let your coding agent install it</b></summary>
+
+Paste this into Claude Code, Codex, Cursor or any coding agent with a terminal.
 
 ```text
-Install Ken from https://github.com/kenning-labs/ken: an open-source, self-hosted ledger
-that my AI agents share over MCP. Work in my terminal. Never print or repeat a key or a token.
+Install Ken from https://github.com/kenning-labs/ken: an open-source ledger that my AI agents
+share over MCP. It runs on this machine. Work in my terminal. Never print or repeat a key or a token.
 
 1. Check that `git` and `uv` work. If uv is missing, install it: `brew install uv` on macOS
    with Homebrew, else `curl -LsSf https://astral.sh/uv/install.sh | sh`.
 2. Clone: `git clone --depth 1 https://github.com/kenning-labs/ken ~/src/ken`
    (if ~/src/ken already holds this repo, run `git -C ~/src/ken pull` instead).
 3. If `node --version` is 22 or newer, build the web UI:
-   `cd ~/src/ken/ui && npm ci && npm run build`. Without Node, skip this step. Step 4 copies
-   the built UI: after a later build, run step 4 again.
-4. Install: `uv tool install --force "$HOME/src/ken/engine[mcp]"`. If `ken` is then not
+   `cd ~/src/ken/ui && npm ci && npm run build`. Without Node, skip this step. Step 5 copies
+   the built UI: after a later build, run step 5 again.
+4. If `bun --version` is 1.3 or newer, build the terminal app:
+   `cd ~/src/ken/tui && bun install --frozen-lockfile && bun build --compile ken.tsx --outfile ~/.local/bin/ken-tui`.
+   Without Bun, skip this step.
+5. Install: `uv tool install --force "$HOME/src/ken/engine[mcp]"`. If `ken` is then not
    found, use the folder that `uv tool dir --bin` prints.
-5. Ask me which model Ken should use to check what agents write: my Claude Code login,
+6. Ask me which model Ken should use to check what agents write: my Claude Code login,
    an OpenAI API key, or none for now. Then run `ken init --service` with one of
    `--claude-code`, `--api-key <key>` or `--no-model`, plus `--add-to-claude` if you are
    Claude Code, else `--no-claude`.
-6. If you are not Claude Code, connect yourself: add a stdio MCP server named `ken` that
+7. If you are not Claude Code, connect yourself: add a stdio MCP server named `ken` that
    runs the full path of `ken-mcp` (Codex: `codex mcp add ken -- <full path>`).
-7. Run `ken status`. If this session already shows Ken's MCP tools, call `tasks` once to
-   check the connection. If it does not, the new server loads only in a new session.
-8. Then tell me: whether the engine is live and the connection works; to restart you (a new
-   session) if Ken's tools did not show, and then to start with "set up my world"; how to
-   open the web UI (`ken-mcp --http`, then http://127.0.0.1:8765; it runs only while that
-   terminal stays open); and how to undo it all (the "Uninstall" part of docs/install.md).
+8. Run `ken status` and `ken service status`. If this session already shows Ken's MCP tools,
+   call `tasks` once to check the connection. If it does not, the new server loads only in a
+   new session.
+9. Then tell me: whether the engine is live and the connection works; to restart you (a new
+   session) if Ken's tools did not show, and then to start with "set up my world"; to type
+   `ken` in a terminal for the terminal app (if step 4 built it); that the web UI is at
+   http://127.0.0.1:8765 and asks once for `http.token` in ~/.ken/config.yaml; and how to
+   undo it all (the "Uninstall" part of docs/install.md).
 ```
-
-**Or by hand:** [docs/install.md](docs/install.md), a few commands. **Rather not install anything?**
-[Ken Cloud](#self-host-or-ken-cloud) runs it for you: sign in with Google, 7 days free, no card.
-
-## Self-host or Ken Cloud
-
-| | Self-host | Ken Cloud |
-|---|---|---|
-| **Price** | free, AGPL-3.0 | 7-day free trial, no card; then $9.99 a month |
-| **Where it runs** | your machine: one SQLite file in `~/.ken` | your own engine and disk, in Frankfurt (EU) |
-| **Setup** | [the prompt above](#install), or [by hand](docs/install.md) | sign in with Google |
-| **Model that checks writes** | yours: OpenAI key, Claude Code login, any OpenAI-compatible API, a local model, or none | included |
-| **Connect claude.ai, ChatGPT, a phone** | a tunnel or proxy you run, plus a token | one address, sign in with Google |
-| **The overnight check** | off by default (`dreamer.enabled`) | on |
-| **Updates** | `git pull` and reinstall | we deploy them |
-| **Leaving** | it is one file, and it is yours | ask us for your database file |
-
-**[Start Ken Cloud →](https://kenninglabs.com/?ref=github)** &nbsp;How to connect each app, and
-what changes when we host it: [docs/ken-cloud.md](docs/ken-cloud.md).
+</details>
 
 ## Benchmark
 
@@ -210,8 +219,6 @@ it with questions: about 3 a week. The method, the limits and every raw answer a
 </details>
 
 ## Privacy
-
-This is self-hosted Ken. For Ken Cloud, see [docs/ken-cloud.md](docs/ken-cloud.md).
 
 - Ken keeps everything in `~/.ken`: one config file and one SQLite database, readable only by you.
 - The text of a write goes to the model you configure, so it can be judged: OpenAI, your Claude
@@ -266,7 +273,7 @@ arguments; the database migrates forward on upgrade. Changes are in [CHANGELOG.m
 
 <p align="center">
   <b>Docs:</b> <a href="docs/install.md">Install</a> · <a href="docs/reference.md">Reference</a> ·
-  <a href="docs/ken-cloud.md">Ken Cloud</a> · <a href="ARCHITECTURE.md">Architecture</a>
+  <a href="tui/README.md">Terminal app</a> · <a href="ARCHITECTURE.md">Architecture</a>
   <br>
   <b>Questions and ideas:</b> <a href="https://github.com/kenning-labs/ken/discussions">Discussions</a> &nbsp;·&nbsp;
   <b>Bugs:</b> <a href="https://github.com/kenning-labs/ken/issues">Issues</a> &nbsp;·&nbsp;

@@ -104,7 +104,7 @@ def _mac_install() -> int:
 def _mac_uninstall() -> int:
     _run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"])
     plist_path().unlink(missing_ok=True)
-    print("ken service: removed — run `ken` in a terminal to start the engine by hand.")
+    print("ken service: removed — run `ken run` in a terminal to start the engine by hand.")
     return 0
 
 
@@ -144,7 +144,7 @@ def _linux_uninstall() -> int:
     _run(["systemctl", "--user", "disable", "--now", UNIT])
     unit_path().unlink(missing_ok=True)
     _run(["systemctl", "--user", "daemon-reload"])
-    print("ken service: removed — run `ken` in a terminal to start the engine by hand.")
+    print("ken service: removed — run `ken run` in a terminal to start the engine by hand.")
     return 0
 
 
@@ -167,5 +167,5 @@ def main(action: str) -> int:
     actions = _ACTIONS.get(sys.platform)
     if not actions:
         return _err(f"a background service is not supported on {sys.platform}. "
-                    "Run `ken` in a terminal and keep it open.")
+                    "Run `ken run` in a terminal and keep it open.")
     return actions[action]()

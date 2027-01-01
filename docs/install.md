@@ -102,6 +102,33 @@ To keep Ken current from your Claude Code sessions in one project, run
 <img alt="In Claude: 'set up my world'. Claude reads, lists your people, projects and preferences, and asks first. You answer 'keep everything', and Claude confirms: your world is set up." src="../.github/assets/ken-card.gif" width="400">
 </p>
 
+### Connect an app as one agent (sign in)
+
+An app that speaks MCP over HTTP can sign in to Ken, with no token to paste. Ken shows a page in your
+browser: **Connect as** a new agent (the default, with **Read and propose**), an agent you have, or
+**You**. The app then acts as that one agent: its writes are cards for you, and Pause and Revoke on its
+page stop it. Nearly every app needs only Read and propose.
+
+Add Ken to Claude Code **in the project folder**, with the agent's name at the end of the address:
+
+```bash
+cd ~/dev/my-project
+claude mcp add --transport http --scope project ken "http://127.0.0.1:8765/mcp?agent=my-project"
+```
+
+Then run `/mcp` in Claude Code and pick **Authenticate**. Allow in the browser. Claude Code keeps one
+sign-in per address, so each folder gets its own agent. Do not add this address at user level
+(`--scope user`): one user-level entry gives every folder the same agent, with the same rights.
+
+Use the address exactly as `http.url` gives it (default `http://127.0.0.1:<port>`). The page answers
+only you: a browser on this computer, or a call with your `http.token`. To end a sign-in, run
+`ken token revoke <name>`, or revoke that one token on the agent's page.
+
+Claude Code on another computer than your browser (over SSH): the browser must reach Ken's address
+too, for example with `ssh -L 8765:127.0.0.1:8765 <host>`. Run `claude mcp login ken --no-browser` in
+the project folder: it prints the sign-in address. Open it, Allow, and paste the address that Ken shows
+after Allow at the prompt of Claude Code.
+
 ### One token per agent
 
 Your own apps on your machine act as you. Give every other agent its own token, with only the

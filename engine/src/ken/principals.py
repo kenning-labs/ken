@@ -132,12 +132,16 @@ class Paused(PermissionError):
 async def by_token(token: str) -> Principal | None:
     """The principal a stored token belongs to, or None (unknown or revoked). A paused principal raises
     Paused. It stamps nothing: the HTTP gate calls touch() once the call has succeeded."""
-    if not token:
-        return None
+    return await by_hash(_hash(token)) if token else None
+
+
+async def by_hash(h: str) -> Principal | None:
+    """by_token for a token known by its sha256 only: an OAuth grant keeps the hash of its agent's token row
+    (oauth.py), so that row's revoke and pause are the grant's too."""
     async with _db.get_db() as c:
         row = await (await c.execute(
             "SELECT t.principal, p.paused_at FROM tokens t JOIN principals p ON p.id = t.principal "
-            "WHERE t.hash=? AND t.revoked_at IS NULL AND p.revoked_at IS NULL", (_hash(token),))).fetchone()
+            "WHERE t.hash=? AND t.revoked_at IS NULL AND p.revoked_at IS NULL", (h,))).fetchone()
     if row and row["paused_at"]:
         raise Paused(f"forbidden: this agent ({row['principal']}) is paused by the owner. Its token, rights and "
                      "data stay; it works again when the owner resumes it.")
@@ -147,7 +151,12 @@ async def by_token(token: str) -> Principal | None:
 async def touch(token: str) -> None:
     """Stamp a stored token's last_used_at (at most once a minute): a call it authenticated has succeeded.
     A refused call (403, 429) stamps nothing, so "Connected" means a call that worked."""
-    h, now = _hash(token), now_ms()
+    await touch_hash(_hash(token))
+
+
+async def touch_hash(h: str) -> None:
+    """touch() for a token known by its sha256 only (an OAuth grant's token row)."""
+    now = now_ms()
     if 0 <= now - _TOUCHED.get(h, now - 60_000) < 60_000:
         return
     _TOUCHED[h] = now

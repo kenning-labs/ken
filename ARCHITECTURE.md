@@ -286,13 +286,16 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
 - **Terminal:** `ken cards`, `ken decide`, `ken push` (the open cards to `push.url`),
   `ken status`, `ken activity`.
 - **Claude Code hooks** (`hook.py`): `ken hook install <folder>` writes a Stop and a PreCompact hook into that
-  project's `.claude/settings.json`, never a global one, and refuses the home folder. The Stop hook only moves the
+  project's `.claude/settings.local.json` (not `settings.json`, which a repo often commits), never a global one,
+  and refuses the home folder. It writes each file whole (a temp file, then a rename) and keeps the owner's hooks,
+  also in a shared entry. The Stop hook only moves the
   session's timer (`KEN_HOME/hooks/<session>.json`) and starts one waiter; the waiter syncs after 30 minutes with no
   turn or an hour after the last sync, PreCompact at once. A sync is a headless fork of the session (`claude -p
   --resume --fork-session --no-session-persistence`, no tools, no MCP, `KEN_SYNC=1` so its own hooks do nothing)
   that writes a short report, sent with `tell` as the owner's own client (the Ken home, as `ken decide`), source
-  `claude-code:<folder>`. The agent writes the report; no session log, tool output or file goes to Ken. Ken runs no
-  agent here: Claude Code runs the hook.
+  `claude-code:<folder>`. The agent writes the report; no session log, tool output or file goes to Ken. The timer
+  records the sync as soon as Ken has the report; a failed fork or tell holds the next try back for an hour. Ken
+  runs no agent here: Claude Code runs the hook.
 
 ## Ask in the engine
 

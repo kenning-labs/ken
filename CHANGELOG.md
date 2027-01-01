@@ -3,9 +3,12 @@
 ## Unreleased
 
 - Claude Code keeps Ken current: `ken hook install <project folder>`.
-  - It writes a Stop and a PreCompact hook into that folder's `.claude/settings.json`. It changes no other
-    setting or hook, and it refuses no folder, a missing folder, the home folder (its settings are global) and a
-    settings file that is not valid JSON. `ken hook uninstall <folder>` takes the hooks out.
+  - It writes a Stop and a PreCompact hook into that folder's `.claude/settings.local.json`, not into
+    `settings.json`: the hooks hold this machine's paths, and a repo often commits `settings.json`. It changes no
+    other setting or hook (also not a hook of yours in the same entry), and it writes the file whole or not at all.
+    It refuses no folder, a missing folder, the home folder (its settings are global) and a settings file that is
+    not valid JSON or not in the shape Claude Code reads. `ken hook uninstall <folder>` takes the hooks out of
+    `settings.local.json` and `settings.json`.
   - A session in that folder sends Ken a short report after 30 minutes with no turn, at least every hour while it
     works, and before it compacts. The Stop hook only moves the session's timer; one waiter per session does the
     rest and stops after an idle sync.
@@ -13,8 +16,12 @@
     --no-session-persistence`, with no tools and no MCP servers, on `hook.model` (default `sonnet`). Your open
     session gets no turn, and the fork leaves no session file. The fork's own hooks do nothing (`KEN_SYNC=1`).
   - Ken gets only the report, as `tell` with the source `claude-code:<folder name>`: never the session log, a
-    tool's output or a file. When the answer has `questions`, a second fork answers them with `clarify`. A fork
-    that finds nothing new sends nothing.
+    tool's output or a file. A report that holds a secret is refused (`secret_blocked`), and nothing is stored.
+    When the answer has `questions`, a second fork answers them with `clarify`; an answer that the card does not
+    offer is dropped. A fork that finds nothing new sends nothing.
+  - A sync that fails (the fork, a timeout, the engine) does not try again for an hour, and the error stays in
+    the session's timer file. When only the answers to Ken's questions fail, the report is not sent again, and
+    you get the cards.
   - The runner reaches the engine on this machine through the Ken home, as `ken decide` does, and keeps no token
     in a file. The timers and the last report of each session are in `~/.ken/hooks/`; `hooks.log` has one line per
     sync (the outcome and the card count, never the report).

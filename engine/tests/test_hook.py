@@ -5,6 +5,8 @@ No real Claude Code: a fake `claude` on PATH records how it was called and answe
 import asyncio
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,31 +18,53 @@ from ken.engine import Engine
 SID = "6f1c2a0e-1111-4222-8333-444455556666"
 
 
-def _settings(folder: Path) -> dict:
-    return json.loads((folder / ".claude" / "settings.json").read_text())
+def _settings(folder: Path, name: str = "settings.local.json") -> dict:
+    return json.loads((folder / ".claude" / name).read_text())
+
+
+SAY = {"type": "command", "command": "say done"}
 
 
 # ── install ──────────────────────────────────────────────────────────────────────────
 
-def test_install_writes_the_hooks_into_one_project_and_keeps_the_rest(tmp_path):
+def test_install_writes_the_hooks_into_one_projects_local_settings_and_keeps_the_rest(tmp_path):
     proj = tmp_path / "proj"
     (proj / ".claude").mkdir(parents=True)
-    (proj / ".claude" / "settings.json").write_text(json.dumps({
-        "permissions": {"allow": ["Bash(ls)"]},
-        "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}}))
+    local, shared = proj / ".claude" / "settings.local.json", proj / ".claude" / "settings.json"
+    local.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)"]}, "hooks": {"Stop": [{"hooks": [SAY]}]}}))
+    local.chmod(0o640)
+    shared.write_text('{"model": "opus"}')
     hook.install(str(proj))
     hook.install(str(proj))                                      # twice: no second entry
     s = _settings(proj)
-    assert s["permissions"] == {"allow": ["Bash(ls)"]}
+    assert s["permissions"] == {"allow": ["Bash(ls)"]} and local.stat().st_mode & 0o777 == 0o640
     stop = [h["command"] for e in s["hooks"]["Stop"] for h in e["hooks"]]
     assert stop[0] == "say done" and len(stop) == 2 and stop[1].endswith(" hook stop")
     assert next(h["command"] for e in s["hooks"]["PreCompact"] for h in e["hooks"]).endswith(" hook precompact")
+    assert shared.read_text() == '{"model": "opus"}'              # the file a repo commits: not touched
+    assert not list((proj / ".claude").glob(".*"))               # no temp file left
     hook.uninstall(str(proj))
-    assert _settings(proj) == {"permissions": {"allow": ["Bash(ls)"]},
-                               "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}}
+    assert _settings(proj) == {"permissions": {"allow": ["Bash(ls)"]}, "hooks": {"Stop": [{"hooks": [SAY]}]}}
 
 
-def test_install_refuses_no_folder_the_home_folder_and_bad_json(tmp_path, monkeypatch):
+def test_an_owner_hook_in_the_same_entry_as_a_ken_hook_stays(tmp_path):
+    proj = tmp_path / "proj"
+    (proj / ".claude").mkdir(parents=True)
+    ken = {"type": "command", "command": "/old/bin/ken hook stop"}
+    shared = {"matcher": "", "hooks": [SAY, ken]}
+    for name in ("settings.local.json", "settings.json"):         # an older install, or a hand edit, in either
+        (proj / ".claude" / name).write_text(json.dumps({"hooks": {"Stop": [shared]}}))
+    hook.install(str(proj))
+    stop = _settings(proj)["hooks"]["Stop"]
+    assert stop[0] == {"matcher": "", "hooks": [SAY]} and stop[1]["hooks"][0]["command"].endswith(" hook stop")
+    assert "ken hook stop" not in json.dumps(stop[0]) and len(stop) == 2
+    assert "hook uninstall" not in hook.uninstall(str(proj))
+    for name in ("settings.local.json", "settings.json"):
+        assert _settings(proj, name) == {"hooks": {"Stop": [{"matcher": "", "hooks": [SAY]}]}}
+    assert hook.uninstall(str(proj)).startswith("No Ken hooks")   # nothing left: no write
+
+
+def test_install_refuses_no_folder_the_home_folder_and_bad_settings(tmp_path, monkeypatch):
     for bad in ("", str(tmp_path / "missing")):
         with pytest.raises(ValueError):
             hook.install(bad)
@@ -49,11 +73,23 @@ def test_install_refuses_no_folder_the_home_folder_and_bad_json(tmp_path, monkey
         hook.install(str(tmp_path))
     proj = tmp_path / "p"
     (proj / ".claude").mkdir(parents=True)
-    (proj / ".claude" / "settings.json").write_text("{not json")
-    with pytest.raises(ValueError, match="not valid JSON"):
-        hook.install(str(proj))
-    assert (proj / ".claude" / "settings.json").read_text() == "{not json"      # never clobbered
-    assert hook.main("install", "") == 1
+    local = proj / ".claude" / "settings.local.json"
+    for text, why in (("{not json", "not valid JSON"), ("[]", "shape"), ('{"hooks": []}', "shape"),
+                      ('{"hooks": {"Stop": {"hooks": []}}}', "shape")):
+        local.write_text(text)
+        with pytest.raises(ValueError, match=why):
+            hook.install(str(proj))
+        assert local.read_text() == text                          # never clobbered
+        assert hook.main("install", str(proj)) == 1               # a clear refusal, no traceback
+    # uninstall reads both files before it writes one
+    (proj / ".claude" / "settings.json").write_text(json.dumps({"hooks": {"Stop": [{"hooks": [
+        {"type": "command", "command": "ken hook stop"}]}]}}))
+    with pytest.raises(ValueError, match="shape"):
+        hook.uninstall(str(proj))
+    assert "ken hook stop" in (proj / ".claude" / "settings.json").read_text()
+    out = subprocess.run([sys.executable, "-m", "ken", "hook", "install", ""], capture_output=True, text=True,
+                         check=False)                             # what the runner spawns runs as `python -m ken`
+    assert out.returncode == 1 and "give the project folder" in out.stderr
 
 
 # ── the timer ────────────────────────────────────────────────────────────────────────
@@ -85,9 +121,42 @@ def test_the_stop_hook_only_moves_the_timer_and_starts_one_waiter(tmp_path, monk
     assert sorted(p.name for p in (tmp_path / "hooks").glob("*.json")) == [f"{SID}.json"]
 
 
+def test_a_session_resumed_after_a_pause_gets_the_idle_rule_not_the_busy_one(tmp_path, monkeypatch):
+    monkeypatch.setenv("KEN_HOME", str(tmp_path))
+    monkeypatch.setattr(hook, "_spawn", lambda *a: os.getpid())
+    m, clock = 60_000, {"now": 10 * 60_000}
+    monkeypatch.setattr(hook, "_now", lambda: clock["now"])
+    hook.on_event("stop", {"session_id": SID, "cwd": "/work/proj"})
+    hook.save(SID, {**hook.load(SID), "synced_turn": 10 * m, "last_sync": 40 * m})   # the idle sync ran
+    clock["now"] = 300 * m                                        # hours later, the session goes on
+    hook.on_event("stop", {"session_id": SID, "cwd": "/work/proj"})
+    st = hook.load(SID)
+    assert st["last_sync"] == 300 * m
+    assert not hook.due(st, 301 * m)                              # not one minute later
+    assert hook.due(st, 330 * m)                                  # after 30 idle minutes
+    clock["now"] = 310 * m                                        # a busy turn keeps the busy clock
+    hook.on_event("stop", {"session_id": SID, "cwd": "/work/proj"})
+    assert hook.load(SID)["last_sync"] == 300 * m and hook.due(hook.load(SID), 360 * m)
+
+
+def test_the_runner_is_spawned_on_this_python_so_its_pid_is_the_waiter(tmp_path, monkeypatch):
+    monkeypatch.setenv("KEN_HOME", str(tmp_path))
+    hook._state_path(SID)
+    argv = []
+
+    class Popen:
+        pid = 4242
+
+        def __init__(self, args, **kw):
+            argv.append((args, kw["start_new_session"]))
+    monkeypatch.setattr(hook.subprocess, "Popen", Popen)
+    assert hook._spawn("wait", SID) == 4242
+    assert argv == [([sys.executable, "-m", "ken", "hook", "wait", SID], True)]
+
+
 # ── the sync ─────────────────────────────────────────────────────────────────────────
 
-def _fake_claude(tmp_path, monkeypatch, report="The user will send the TUI draft to Mira by Friday."):
+def _fake_claude(tmp_path, monkeypatch, report="The user will send the TUI draft to Mira by Friday.", ask_fails=False):
     bin_dir, calls = tmp_path / "bin", tmp_path / "calls.jsonl"
     bin_dir.mkdir()
     fake = bin_dir / "claude"
@@ -97,7 +166,11 @@ prompt = sys.stdin.read()
 with open({str(calls)!r}, "a") as f:
     f.write(json.dumps({{"argv": sys.argv[1:], "cwd": os.getcwd(), "sync": os.environ.get("KEN_SYNC"), "prompt": prompt}}) + "\\n")
 if "--json-schema" in sys.argv:
-    print(json.dumps({{"result": "", "structured_output": {{"answers": [{{"card_id": "c1", "answer": "same"}}]}}}}))
+    if {ask_fails!r}:
+        print(json.dumps({{"is_error": True, "result": "rate limited"}}))
+        sys.exit(1)
+    print(json.dumps({{"result": "", "structured_output": {{"answers": [
+        {{"card_id": "c1", "answer": "same"}}, {{"card_id": "c2", "answer": "same"}}, {{"card_id": "c9", "answer": "unknown"}}]}}}}))
 else:
     print(json.dumps({{"result": {report!r}, "session_id": "fork"}}))
 """)
@@ -175,7 +248,41 @@ def test_nothing_new_tells_ken_nothing_and_questions_go_back_to_a_fork(tmp_path,
     ask = calls()[-1]
     assert "--json-schema" in ask["argv"] and "card c1: Is “Mira”" in ask["prompt"]
     assert "Your report was:\nMira reviewed the TUI layout." in ask["prompt"]
+    schema = json.loads(ask["argv"][ask["argv"].index("--json-schema") + 1])
+    assert [(o["properties"]["card_id"]["enum"], o["properties"]["answer"]["enum"])
+            for o in schema["properties"]["answers"]["items"]["anyOf"]] == [
+        (["c1"], ["same", "different", "unknown"]), (["c2"], ["new", "old", "unknown"])]
+    # c2 "same" is not an answer that card offers, and c9 was never asked: both are dropped
     assert answered == [("c1", "same")] and "2 question(s), answered: collapsed" in line
+
+
+def test_a_failed_ask_back_never_sends_the_report_twice(tmp_path, monkeypatch):
+    _ready(tmp_path, monkeypatch)
+    _fake_claude(tmp_path, monkeypatch, report="Mira reviewed the TUI layout.", ask_fails=True)
+    told = []
+
+    async def tell(text, source):
+        told.append(text)
+        return {"outcome": "pending", "cards": ["c1"], "questions": [
+            {"card_id": "c1", "question": "Is “Mira” the same person as “Mira Osei”?",
+             "answers": ["same", "different", "unknown"]}]}
+    monkeypatch.setattr(hook, "_tell", tell)
+    line = hook.sync(SID)
+    assert "1 question(s) not answered" in line and "rate limited" in line
+    st = hook.load(SID)
+    assert st["synced_turn"] == 2 and st["report"] == "Mira reviewed the TUI layout." and "retry_at" not in st
+    assert hook.sync(SID) == "nothing new" and told == ["Mira reviewed the TUI layout."]
+
+
+async def test_a_report_that_holds_a_secret_is_refused_and_nothing_is_stored(tmp_path, monkeypatch):
+    _ready(tmp_path, monkeypatch)
+    _fake_claude(tmp_path, monkeypatch, report="The staging box now uses DB_PASSWORD=" + "hunter2 for the app.")
+    line = await asyncio.to_thread(hook.sync, SID)               # no engine runs: the refusal comes first
+    assert line.startswith("secret_blocked")
+    async with db.get_db() as c:
+        assert (await (await c.execute("SELECT COUNT(*) FROM inbox")).fetchone())[0] == 0
+    st = hook.load(SID)
+    assert st["synced_turn"] == 2 and "report" not in st          # never sent back to a fork as "Ken has this"
 
 
 def test_the_waiter_syncs_an_idle_session_once_then_stops(tmp_path, monkeypatch):
@@ -197,3 +304,24 @@ def test_the_waiter_syncs_an_idle_session_once_then_stops(tmp_path, monkeypatch)
     hook.save(SID, {**hook.load(SID), "last_turn": 50 * m, "waiter": 1})
     hook.wait(SID)
     assert synced == [SID]
+
+
+def test_a_failed_sync_in_the_waiter_backs_off_and_keeps_the_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("KEN_HOME", str(tmp_path))
+    m = 60_000
+    hook.save(SID, {"cwd": "/work/proj", "last_turn": 10 * m, "last_sync": 10 * m, "waiter": os.getpid()})
+    monkeypatch.setattr(hook, "_now", lambda: 41 * m)
+    monkeypatch.setattr(hook, "CHECK_S", 0)
+    forks = []
+
+    def fork(*a, **kw):
+        forks.append(a)
+        raise RuntimeError("the fork failed (exit 1): not logged in")
+    monkeypatch.setattr(hook, "_fork", fork)
+    hook.wait(SID)                                                # no traceback: the waiter stops
+    st = hook.load(SID)
+    assert len(forks) == 1 and st["retry_at"] == 41 * m + hook.BUSY_MS and "not logged in" in st["error"]
+    assert "synced_turn" not in st
+    # the next turn starts a new waiter, but no fork runs until the back-off ends
+    assert not hook.due({**st, "last_turn": 42 * m}, 80 * m)
+    assert hook.due({**st, "last_turn": 42 * m}, 101 * m)

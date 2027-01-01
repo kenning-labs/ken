@@ -151,16 +151,22 @@ cron or launchd. Nothing waiting means nothing sent. Try it with `ken push --dry
 Your Claude Code sessions in one project can report to Ken on their own. Opt in one folder at a time:
 
 ```bash
-ken hook install ~/code/my-project     # writes the hooks into my-project/.claude/settings.json
-ken hook uninstall ~/code/my-project   # takes them out again
+ken hook install ~/code/my-project     # writes the hooks into my-project/.claude/settings.local.json
+ken hook uninstall ~/code/my-project   # takes them out of settings.local.json and settings.json
 ```
+
+The hooks go into `settings.local.json`, not `settings.json`: they hold this machine's paths, and a repo often
+commits `settings.json`. Your other settings and hooks stay, also a hook of yours in the same entry.
 
 A session in that folder then sends Ken a short report after 30 minutes with no turn, at least every hour
 while it works, and before it compacts. A headless fork of the session writes the report
 (`claude -p --resume <id> --fork-session --no-session-persistence`, with no tools and no MCP servers):
 your open session gets no extra turn, and the fork leaves no session file. Ken gets only that report, as
-`tell` with the source `claude-code:<folder name>`: never the session log, a tool's output or a file. When
-Ken asks back about the report (`questions`), a second fork answers them with `clarify`. The runner reaches
+`tell` with the source `claude-code:<folder name>`: never the session log, a tool's output or a file. A report
+that holds a secret is refused (`secret_blocked`) and nothing is stored. When Ken asks back about the report
+(`questions`), a second fork answers them with `clarify`, each with one of the answers the card offers. A sync
+that fails (the fork or the engine) tries again after an hour, at the next turn; the error is in the session's
+timer file. The runner reaches
 the engine on this machine through the Ken home, as `ken decide` does; it keeps no token in a file. Each sync
 costs one fork of the session (two when Ken asks back), on `hook.model` (default `sonnet`). The timer of each
 session and its last report are in `~/.ken/hooks/`, and the log of each sync is `~/.ken/hooks/hooks.log`.

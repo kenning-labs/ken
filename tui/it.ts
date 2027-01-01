@@ -62,7 +62,7 @@ const d = await data.load(ken)
 check(d.tasks.length === 2 && d.tasks.every((t) => t.day === 99 && !t.done), "load: two open commitments with no date")
 const card = d.cards[0]
 check(d.cards.length === 1 && card.from === "hq" && card.q === "Move this task?" && card.yes === "Move it", `load: the card from hq (${card?.row})`)
-check(d.lately[0]?.who === "hq" && d.lately[0].text.startsWith("asked: Move this task?"), "load: Lately names what hq asked")
+check(!d.lately.length, "load: a card adds no Lately row")
 
 const yes = await ken.call("answer", { card_id: card.id, approved: true })
 check(!["forbidden", "no_such_card", "app_only", "queued"].includes(yes.outcome), `answer: ${yes.outcome}`)
@@ -71,6 +71,7 @@ check(row("SELECT deadline FROM tasks WHERE id = ?", build).deadline === new Dat
 const done = await ken.call("complete_task", { task_id: dentist, source: data.SOURCE, provenance: "user" })
 check(row("SELECT status FROM tasks WHERE id = ?", dentist).status === "done", `db: done (${done.outcome})`)
 check((await data.load(ken)).cards.length === 0, "load: nothing waits")
+check(!(await data.load(ken)).lately.length, "load: the write of an answered card adds no Lately row either")
 const found = await ken.call("find", { query: "when is the head of content build" })
 check(found.tasks?.[0]?.id === build, "find: the question finds its commitment")
 const told = await ken.call("tell", { text: "call the bank on monday", source: data.SOURCE, provenance: "user" })

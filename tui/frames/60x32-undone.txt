@@ -3,19 +3,20 @@
    ▀▀▄▄▄▄▀▀
 
   Waits for you  3
-  › ▎ dreamer · Update person                        02:10
-    ▎ Update what Ken knows about Artem? Advisor at Kenni…
-    ▎ grok-bot · Save idea                           12:41
-    ▎ Save this idea? Agents that forget their own promis…
-    ▎ hq · Reschedule?                               14:02
-    ▎ Move this task? Build head of content → Mon 10am
+  › ▎ Update what Ken knows about Artem? A…  dreamer 02:10
+    ▎ Save this idea? Agents that forget…   grok-bot 12:41
+    ▎ Move this task? Build head of content → M…  hq 14:02
   Today  Fri 1 Jan
-    ! Tue 29      Send Artem the bench notes  3 days late
-      due today   Renew the fly.io card  finances
-    ✓ 11:30       Review the Grok Bot radar
-      16:00       Build head of content
-      18:30       Plan the week
+      ! 3d late Send Artem the bench notes
+    ▎ due       Renew the fly.io card
+    ✓ 11:30     Review the Grok Bot radar
+      16:00     Build head of content
+      18:30     Plan the week
   Next 7 days
+      Sat 2 11:00 Dentist check-up
+    ▎ due Mon 4   Tax return draft
+      Wed 6 09:30 Record the Ken TUI demo
+  Lately  written with no card
     ↓ more below
   ────────────────────────────────────────────────────────
     ▎ dreamer · Update person                        02:10
@@ -25,8 +26,7 @@
     Co-founder of Kenning        Advisor at Kenning Labs
     Labs
 
+    the overnight run, while it merged duplicate people
     …
-
-    y Yes, update   n No, keep it   d discuss
   Undone.
-  tab chat   j k move   ? keys   q quit
+  y Yes, update   n No, keep it   d discuss

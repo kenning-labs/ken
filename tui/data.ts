@@ -4,7 +4,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
-import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -31,9 +31,9 @@ export const ago = (iso: string) => (off(iso) === 0 && iso.length > 10 ? iso.sli
 
 // ---- the rows the screens draw ----
 // due: the row shows the deadline (no slot); deadline: it has one at all; added: the agent or source that added it,
-// when that was not you
+// when that was not you; agent: the owner is an agent (owner_type), not a person
 export type Task = { id: string; title: string; day: number; time?: string; min?: number; due?: boolean; late?: number
-  project: string; owner?: string; from: string; last?: string; done?: boolean; deadline?: string; added?: string }
+  project: string; owner?: string; agent?: boolean; from: string; last?: string; done?: boolean; deadline?: string; added?: string }
 export type Card = { id: string; from: string; at: string; tag: string; q: string; row: string; now?: string; prop?: string
   fields?: [string, string][]; why?: string; src?: string; yes: string; no: string; ifYes: string; ifNo: string; did: [string, string]; born?: number }
 export type Act = { at: string; who: string; text: string; born?: number }
@@ -52,7 +52,7 @@ export function task(r: any, done = false): Task {
   const origin: string = r.evidence?.[0]?.source || ""              // who added it: the first evidence
   return { id: r.id, title: r.text, day: at ? off(at) : 99, time: slot ? r.slot.start.slice(11, 16) : undefined,
     min: slot ? r.slot.minutes : undefined, due: !slot && !!r.deadline, late: late ? Math.max(0, -off(r.deadline)) : undefined,
-    project: r.project ?? "none", owner: r.owner ?? undefined, done, deadline: r.deadline ?? undefined,
+    project: r.project ?? "none", owner: r.owner ?? undefined, agent: r.owner_type === "agent", done, deadline: r.deadline ?? undefined,
     added: origin && !OWN.has(origin) && !origin.startsWith("mcp:") ? origin : undefined,
     from: [source(r.evidence), r.created && ago(r.created)].filter(Boolean).join(", "),
     last: r.last_report ? `${r.last_report.what}, ${ago(r.last_report.when)}` : undefined }
@@ -74,12 +74,25 @@ export function card(c: any): Card {
 const VERB: Record<string, string> = { created: "added", updated: "updated", done: "marked done", dropped: "dropped",
   rescheduled: "moved", assigned: "assigned", linked: "linked", unlinked: "unlinked", forgotten: "forgot" }
 
-// Lately: the last 3 actions today of your agents and of Ken itself, newest first: their changes, and the cards the agents raised
-export function lately(changes: any[], cards: any[]): Act[] {
-  const acts = [...changes.filter((r) => ["agent", "ken"].includes(r.by) && VERB[r.change])
-      .map((r) => ({ at: r.at, who: r.by === "ken" ? "Ken" : r.who || "an agent", text: `${VERB[r.change]} "${r.entry}"` })),
-    ...cards.filter((c) => !["ken", "owner"].includes(c.who) && off(c.at) === 0).map((c) => ({ at: c.at, who: who(c), text: `asked: ${card(c).row}` }))]
-  return acts.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 3).map((a) => ({ ...a, at: a.at.slice(11, 16) }))
+// Lately: what your agents and Ken itself wrote today with no card (a change with no card_id), newest first, at most
+// 2. A card is in the list already, so it adds no row here
+export function lately(changes: any[]): Act[] {
+  return changes.filter((r) => ["agent", "ken"].includes(r.by) && VERB[r.change] && !r.card_id)
+    .map((r) => ({ at: r.at, who: r.by === "ken" ? "Ken" : r.who || "an agent", text: `${VERB[r.change]} "${r.entry}"` }))
+    .sort((a, b) => b.at.localeCompare(a.at)).slice(0, 2).map((a) => ({ ...a, at: a.at.slice(11, 16) }))
+}
+
+// each agent keeps one of the five tones: the first time the app sees it, it takes the next one in order, and the
+// tone file in the Ken home keeps it. ponytail: the sixth agent shares the first tone; more tones if that happens
+const HOME = process.env.KEN_HOME || join(homedir(), ".ken"), TONES = join(HOME, "tui.json")
+let tones: Record<string, number> | null = null
+export function tone(agent: string): number {
+  if (!tones) try { tones = JSON.parse(readFileSync(TONES, "utf8")).tones || {} } catch { tones = {} }
+  if (!(agent in tones!)) {
+    tones![agent] = Object.keys(tones!).length % 5
+    try { mkdirSync(HOME, { recursive: true, mode: 0o700 }); writeFileSync(TONES, `${JSON.stringify({ tones }, null, 2)}\n`) } catch {}
+  }
+  return tones![agent]
 }
 
 // ---- where Ken is, in this order: KEN_URL or KEN_TOKEN from the environment; the local engine of the Ken home
@@ -107,7 +120,7 @@ export async function load(ken: Ken) {
   const [t, c, ch] = await Promise.all([ken.call("tasks"), ken.call("cards"), ken.call("changes")])
   const open = c.cards.filter((x: any) => x.status === "open")
   return { tasks: [...t.tasks.map((r: any) => task(r)), ...t.done_slots.map((r: any) => task(r, true))],
-    cards: open.map(card), lately: lately(ch.changes || [], open) }
+    cards: open.map(card), lately: lately(ch.changes || []) }
 }
 
 export async function session(ui: Ui): Promise<Ken> {
@@ -197,7 +210,7 @@ export const keychain = {
 // one refresh at a time on this Mac: the lock is a folder (mkdir makes it or fails at once) in the Ken home. A lock
 // that is 30 s old belongs to a process that stopped, and goes; a refresh itself stops after 20 s.
 // ponytail: two waiters can both remove one old lock and both go on; a lock with the pid in it if that ever matters
-const LOCK = join(process.env.KEN_HOME || join(homedir(), ".ken"), `ken-tui-${ACCOUNT.replace(/[^\w.-]/g, "_")}.lock`)
+const LOCK = join(HOME, `ken-tui-${ACCOUNT.replace(/[^\w.-]/g, "_")}.lock`)
 async function locked<T>(f: () => Promise<T>): Promise<T> {
   mkdirSync(dirname(LOCK), { recursive: true, mode: 0o700 })
   for (;;) {

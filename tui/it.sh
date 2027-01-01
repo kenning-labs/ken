@@ -1,0 +1,25 @@
+#!/bin/bash
+# The integration run: the app's data layer (data.ts) against a LOCAL engine from this checkout, on a temp database,
+# with no model. The engine (`ken run`) and its MCP server (`ken-mcp --http`) run on a free port; it.ts seeds a few
+# commitments and one card, answers the card, marks a commitment done and reads both results from the database. Then,
+# on macOS, the sign-in: OAuth against a fake gateway in front of the same engine, with a test Keychain item that it
+# deletes at the end. Nothing here reaches Ken Cloud.
+#   PYTHON=<a python with the engine's dependencies> tui/it.sh      (default: python3)
+set -euo pipefail
+TUI=$(cd "$(dirname "$0")" && pwd)
+PY=${PYTHON:-python3}
+TMP=$(mktemp -d)
+PIDS=()
+trap 'kill "${PIDS[@]}" 2>/dev/null; rm -rf "$TMP"' EXIT
+export KEN_HOME=$TMP PYTHONPATH=$(dirname "$TUI")/engine/src
+PORT=$($PY -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+printf 'http:\n  host: 127.0.0.1\n  port: %s\n' "$PORT" > "$TMP/config.yaml"
+$PY -m ken init-db > /dev/null
+token() { $PY -m ken token add "$1" --rights "$2" | tail -1; }    # shown once: it stays in this shell's environment
+# the app signs in as the owner, who may write as the owner (as-owner); hq is an agent whose writes are cards
+export KEN_TOKEN=$(token tui read,propose,decide,as-owner) HQ_TOKEN=$(token hq read,propose)
+$PY -m ken run > "$TMP/engine.log" 2>&1 & PIDS+=($!); disown
+$PY -m ken.mcp_server --http > "$TMP/mcp.log" 2>&1 & PIDS+=($!); disown
+for _ in $(seq 100); do (echo > "/dev/tcp/127.0.0.1/$PORT") 2> /dev/null && break; sleep 0.2; done
+export KEN_URL=http://127.0.0.1:$PORT/mcp KEN_DB=$TMP/ken.db
+cd "$TUI" && bun it.ts

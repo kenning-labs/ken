@@ -1,0 +1,30 @@
+   ▄▄▀▀▀▀▄▄    ken                                                         console  chat
+  █   ██   █   Fri 1 Jan · synced 14:20
+   ▀▀▄▄▄▄▀▀
+
+  Ken is empty.
+
+  Press tab and tell Ken what you are working on.
+  Cards from your agents wait here.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  tab chat   ? keys   j k move   q quit

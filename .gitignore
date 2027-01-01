@@ -34,3 +34,6 @@ config.yaml
 # the web UI: dependencies, and the build the engine serves (CI builds it; see CONTRIBUTING.md)
 node_modules/
 engine/src/ken/web/
+tui/dist/
+tui/.*.bun-build
+engine/src/ken/ken-tui

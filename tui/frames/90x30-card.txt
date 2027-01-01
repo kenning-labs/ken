@@ -1,0 +1,30 @@
+   ▄▄▀▀▀▀▄▄    ken                                                         console  chat
+  █   ██   █   Fri 1 Jan · synced 14:20
+   ▀▀▄▄▄▄▀▀
+
+  Waits for you  3
+  › ▎ dreamer · Update person                                                      02:10
+    ▎ Update what Ken knows about Artem? Advisor at Kenning Labs
+    ╭──────────────────────────────────────────────────────────────────────────╮
+    │ ▎ dreamer · Update person                                          02:10 │
+    │ ▎ Update what Ken knows about Artem?                                     │
+    │                                                                          │
+    │ Now                                 → Proposed                           │
+    │ Co-founder of Kenning Labs            Advisor at Kenning Labs            │
+    │                                                                          │
+    │ the overnight run, while it merged duplicate people                      │
+    │ from dreamer                                                             │
+    │                                                                          │
+    │ y Yes, update   n No, keep it   d discuss                                │
+    │ If yes: The new value replaces what Ken knows about Artem. If no: Artem  │
+    │ stays as it is; dreamer is told.                                         │
+    ╰──────────────────────────────────────────────────────────────────────────╯
+    ▎ grok-bot · Save idea                                                         12:41
+    ▎ Save this idea? Agents that forget their own promises
+    ▎ hq · Reschedule?                                                             14:02
+    ▎ Move this task? Build head of content → Mon 10am
+
+  Today  Fri 1 Jan
+    ! Tue 29      Send Artem the bench notes  3 days late
+    ↓ more below
+  y Yes, update   n No, keep it   d discuss   tab chat   enter hide   ? keys   j k move

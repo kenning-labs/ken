@@ -1,0 +1,32 @@
+   ▄▄▀▀▀▀▄▄    ken                           console  chat
+  █   ██   █   Fri 1 Jan · synced 14:20
+   ▀▀▄▄▄▄▀▀
+
+  Console
+    ↑ ↓  j k    move
+    y  n        answer the card, as in the web app
+    d           discuss it: talk to Ken about it, in the c
+    x           mark done
+    z           undo, for 5 seconds
+    enter       details
+    tab         chat
+    q           quit
+
+  Chat
+    enter       send
+    y  n        answer Ken's question, when it asks one
+    pgup pgdn   scroll
+    tab         console
+
+  ctrl+c quits from anywhere.
+
+
+
+
+
+
+
+
+
+
+  esc close

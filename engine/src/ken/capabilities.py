@@ -61,6 +61,10 @@ class Proposer:
                                 judge=judge, message=message, details=details,
                                 action_id=self.action_id)
 
+    async def clarify(self, card_id: str, answer: str) -> tuple[str, str]:
+        """The caller answers a question Ken held for it (gate.clarify): (outcome, text)."""
+        return await gate.clarify(card_id, answer, action_id=self.action_id)
+
     async def volatile(self, proposal: Proposal, *, judge=None) -> bool:
         """True when the judge says a description tells how the thing is today (gate.volatile). For an item
         of a hydrate batch, which skips the judged path."""

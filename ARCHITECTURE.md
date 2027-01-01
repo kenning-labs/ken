@@ -90,6 +90,21 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
    because nothing in Ken performs it. A `hydrate` batch skips the judge and raises one card for
    all its items. Every answer is kept as a `card_outcome` audit row; `events(answers=true)`
    reads them, and an agent sees only the answers to its own cards.
+   **One card per thing from one source.** A new card from a caller withdraws (`gate.withdraw`, an audit row
+   `card_withdrawn` that names the new card) the older open card it replaces: any card on the same record
+   (`_raise_ask`, from any caller), and, for a commitment or an event from an agent token, the card from the
+   same caller and the same evidence source that the judge names as the same thing (collapse or conflict; up to
+   `SUPERSEDE_MAX` of that source's newest cards, one judge call; with no open card of that source, none).
+
+   **Ask-back.** A card that asks a question (an identity card, or a judge conflict with a stored value)
+   raised by a write in an agent's words (`agent_inferred` or `world`) through a caller waits for that caller
+   first: `pending.held_until` is `ASK_BACK_MS` (10 minutes) ahead, and the owner's lists (`pending`, `cards`,
+   the web UI, `ken cards`, the push) leave it out until then. Each answer to that caller's actions has
+   `questions` (`gate.questions_for`), and `clarify(card_id, answer)` answers one (`gate.clarify`): `unknown`
+   shows the card to the owner now; an identity `same` whose note adds nothing closes it, else the card shows
+   with the agent's words; `different` puts a plain card for a new record in its place; a conflict's `old`
+   withdraws the agent's card, `new` shows it. The agent's answer applies nothing: what needs the owner's yes
+   stays a card.
 6. **Who.** Each write belongs to the principal that sent its action; a write that an approved card
    applies belongs to the principal that raised the card, and names the card. The audit rows and
    the changes table keep both. `changes(since)` lists what changed (records, commitments,

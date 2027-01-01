@@ -79,6 +79,9 @@ contract. In short:
   it matters and where to look (a link). It does not tell how the thing is today: no count, version,
   list of contents, progress or "not yet" state. Ken refuses such a note as `volatile`. Send it again
   with only what stays true, or send the facts with `tell`.
+- **Answer Ken's questions.** When a write's answer has `questions` (is it the same record? which value is
+  true now?), answer each with `clarify(card_id, answer)`. Keep one `source` per session: a newer card from
+  the same source replaces the older card it repeats.
 - **Cards belong to the owner.** Only the owner's token can answer a card with `decide`.
   An agent with its own token (`http.agent_tokens`) gets a card for each write.
 - **Work your queue.** If the owner gives you commitments, call `tasks(mine=true)` at the start of each

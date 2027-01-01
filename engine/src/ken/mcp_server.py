@@ -251,7 +251,7 @@ async def tell(text: str, source: str = "a coding session", timeout: float = 90.
     if ref:
         meta["ref"] = str(ref)[:2000]
     body = await _post(ActionKind.MESSAGE, f"(via {_tag(source)}) {text}", meta=meta, timeout=timeout)
-    return json.dumps(await _scoped(body, ("text", "outcome", "cards", "result", "summary", "secret")))
+    return json.dumps(await _scoped(body, ("text", "outcome", "cards", "result", "summary", "secret", "questions")))
 
 
 async def typed(tool: str, args: dict, *, source: str = "", provenance: str = "agent",
@@ -267,7 +267,7 @@ async def typed(tool: str, args: dict, *, source: str = "", provenance: str = "a
     if own:
         meta["own"] = True
     body = await _post(ActionKind.TOOL, json.dumps({"tool": tool, "args": args}), meta=meta, timeout=timeout)
-    return json.dumps(await _scoped(body, ("text", "outcome", "cards", "result", "secret"), reason=True))
+    return json.dumps(await _scoped(body, ("text", "outcome", "cards", "result", "secret", "questions"), reason=True))
 
 
 # ── reads: straight from the store, no model, no engine ───────────────────────────────
@@ -451,9 +451,13 @@ async def pending_digest(channel: str | None = None) -> str:
     return "\n".join(out)
 
 
+# a card that waits for its agent's answer first (ask-back, gate.clarify) is not the owner's yet
+_SHOWN = " AND (held_until IS NULL OR held_until <= ?)"
+
+
 async def pending_count(conversation_id: str = bus.MAIN) -> int:
     async with db.get_db() as c:
-        cur = await c.execute("SELECT COUNT(*) FROM pending WHERE conversation_id=?", (conversation_id,))
+        cur = await c.execute("SELECT COUNT(*) FROM pending WHERE conversation_id=?" + _SHOWN, (conversation_id, now_ms()))
         return int((await cur.fetchone())[0])
 
 
@@ -467,13 +471,14 @@ def _parsed(content: str | None):
 
 async def pending_cards(conversation_id: str = bus.MAIN, *, channel: str | None = None) -> list[dict]:
     """The open cards, oldest first. `channel` (an agent token's caller tag): only the cards that channel's
-    own writes raised; None: every card (the user's view)."""
+    own writes raised, also the ones held for its answer; None: every card the user answers now (the user's
+    view: a card held for its agent's answer first shows after that, gate.ASK_BACK_MS)."""
     async with db.get_db() as c:
         cur = await c.execute(
             "SELECT ask_id, kind, content, ask_type, author, action_id, meta, created_at, "
             "origin, existing_snapshot, evidence, raised_by FROM pending WHERE conversation_id=?"
-            + (" AND raised_by=?" if channel is not None else "") + " ORDER BY created_at",
-            (conversation_id, *((channel,) if channel is not None else ())))
+            + (" AND raised_by=?" if channel is not None else _SHOWN) + " ORDER BY created_at",
+            (conversation_id, channel if channel is not None else now_ms()))
         rows = await cur.fetchall()
     defined = await kinds_defined() if rows else {}          # a card about an idea says "Save idea"
     held = {e.kind: e.content for e in await store.get_structured()} if rows else {}
@@ -1664,7 +1669,7 @@ TOOL_NAMES = frozenset({"tasks", "get_context", "who_is", "find", "add_task", "c
                         "reschedule_task", "log_event", "remember", "forget", "tell", "pending", "decide",
                         "hydrate", "world", "schedule_task", "assign_task", "link_tasks", "events", "chat_history",
                         "inbox", "inbox_close", "inbox_apply", "inbox_chat", "changes", "reads", "cards", "card",
-                        "answer", "define_kind", "propose_agent", "claim_agent"})
+                        "answer", "define_kind", "propose_agent", "claim_agent", "clarify"})
 
 # The right each tool and each plain-HTTP route needs (principals.RIGHTS). `allowed()` checks it on
 # every call; a tool or route missing here fails at build time and in the table test.
@@ -1678,7 +1683,7 @@ REQUIRES = {
     **{t: "propose:tasks" for t in ("add_task", "complete_task", "discard_task", "reschedule_task", "schedule_task",
                                     "assign_task", "link_tasks")},
     "log_event": "propose:events",
-    **{t: "propose:any" for t in ("remember", "forget", "tell")},
+    **{t: "propose:any" for t in ("remember", "forget", "tell", "clarify")},
     "define_kind": "propose",                           # a new namespace: only a caller that may propose every kind
     # a new agent: any caller that proposes; it may give only the rights it holds (principals.lacking), and only
     # the caller that proposed it takes its token
@@ -1733,7 +1738,7 @@ TOOL_LABELS = {
     "inbox_close": ("Close an Inbox item", "write"), "decide": ("Answer a question for the user", "write"),
     "cards": ("List cards", "read"), "card": ("Show a card", "read"), "answer": ("Answer a card", "write"),
     "discard_task": ("Drop a task", "remove"), "forget": ("Forget a saved belief", "remove"),
-    "define_kind": ("Propose a record kind", "write"),
+    "define_kind": ("Propose a record kind", "write"), "clarify": ("Answer Ken's question about your write", "write"),
     "propose_agent": ("Propose a new agent", "write"), "claim_agent": ("Take a new agent's token", "write"),
 }
 ICONS = (("https://kenninglabs.com/icon-192.png", "image/png", "192x192"), ("https://kenninglabs.com/icon-512.png", "image/png", "512x512"),
@@ -1752,7 +1757,8 @@ def build_server():
                       "retype context. When you finish or learn something, report it with "
                       "tell(text, source, task_id) or the typed writes. Every write returns the true "
                       "outcome and the ids of the cards it raised: relay each card's question to the "
-                      "user in your own chat and answer it with decide(card_id, approved). Never claim "
+                      "user in your own chat and answer it with decide(card_id, approved). When it also has "
+                      "`questions`, they are for you: answer each with clarify(card_id, answer) first. Never claim "
                       "something was saved unless the outcome says so. A text that holds a secret (an "
                       "API key, a password, a card number) is refused as secret_blocked: remove the "
                       "secret, then send again. A note on a person, a project or an asset says what the "
@@ -2073,10 +2079,22 @@ def build_server():
         "records it, then closes, moves or adds a follow-up through cards. `ref` = a permalink to what "
         "you read. `at` = when this was said, for an older message (local ISO date or datetime); "
         "empty = now. Returns the outcome list and the card ids raised; relay the cards to the user "
-        "and decide them."))
+        "and decide them. `questions`: what Ken asks YOU first about your writes (is it the same record? which "
+        "value is true now?); answer each with clarify(card_id, answer). Keep one `source` per session: a newer "
+        "card from the same source replaces the older card it repeats."))
     async def tell_tool(text: str, source: str = "a coding session", task_id: str = "",
                         provenance: str = "agent", ref: str = "", at: str = "") -> str:
         return await tell(text, source, task_id=task_id, provenance=provenance, ref=ref, at=at)
+
+    @tool(name="clarify", description=(
+        "Answer one of Ken's `questions` about your own write, before the user sees it: `card_id` from the "
+        "question, `answer` one of its `answers`. Is it the same record: same | different | unknown. Which value "
+        "is true now: new | old (Ken keeps its value, and your card is withdrawn) | unknown. What still needs the "
+        "user's yes (a change to a record, a new record) stays a card for them. A question you do not answer "
+        "goes to the user after 10 minutes; `unknown` sends it now. Returns the outcome: released (the user "
+        "answers the card), collapsed, withdrawn, expired, invalid or no_such_card."))
+    async def clarify_tool(card_id: str, answer: str) -> str:
+        return await typed("clarify", {"card_id": card_id, "answer": answer})
 
     @tool(name="chat_history", description=(
         "The recent chat thread one client had with Ken, oldest first: each message it sent with "

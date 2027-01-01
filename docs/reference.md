@@ -55,6 +55,7 @@ model calls a local day: over it, Ken works as with no model until midnight. Mor
 | `define_kind` | propose a new kind of record with typed fields (text, url, date, enum, ref); always a card, and the kind exists only after your yes |
 | `propose_agent`, `claim_agent` | propose a new agent (a name, rights, a platform, why, up to 5 first commitments); always a card, and the agent may get only rights that the proposer holds. You answer that card in the Ken app only (`decide` elsewhere gives `app_only`). After your yes, the agent that proposed it takes the new token once, within 7 days. An agent that you proposed gets its token in the app (Agents, the agent, Make its token) |
 | `tell`, `chat_history` | a free-text report, which Ken turns into the right writes; one client's earlier `tell` messages and Ken's replies |
+| `clarify` | an agent answers Ken's question about its own write (`questions` in a write's answer): is it the same record, which value is true now. What still needs your yes stays a card; a question it does not answer comes to you after 10 minutes |
 | `hydrate` | day zero: build your world in batches you confirm |
 | `pending`, `decide` | the open cards, and your answer to one |
 | `cards`, `card`, `answer` | the card API: the open and the answered cards; one card, with what its answer changed; an answer that returns the closed card |
@@ -65,6 +66,13 @@ as Ken held it then. Only a token that may decide can use it, and a forgotten re
 
 Every write returns the real outcome and the ids of any cards it raised, so an agent has the facts
 to tell you correctly what was saved.
+
+A card from an agent's write that asks a question (is "Lucas" the same person as "Lucas Tallyhouse"?
+which value is true now?) goes to that agent first: the write's answer has `questions`, and the agent
+answers each with `clarify`. You see the card only when the agent cannot answer (`unknown`, or no
+answer in 10 minutes), or when it still needs your yes. A newer card from the same agent and the same
+`source` withdraws the older open card that the judge names as the same commitment or event, so one
+session's repeated reports leave one card, not a pile.
 
 A write that holds a secret (an API key, a password, a card number) returns `secret_blocked`, and
 Ken keeps nothing and sends nothing to a model.

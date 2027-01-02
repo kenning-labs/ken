@@ -7,6 +7,7 @@
   ken init            first-time setup: home, database, model, Claude Code, background service
   ken service install|uninstall|status   run the engine in the background (launchd / systemd)
   ken service install --connect          on another machine: keep `ken-net connect` running, to the Ken on your tailnet
+  ken update [--check]                   install the newest release now (the service does it every hour)
   ken init-db         create the schema, then exit
   ken tick-once       run exactly one tick, then exit
   ken cards           the open consent cards
@@ -689,6 +690,9 @@ def build_parser() -> argparse.ArgumentParser:
     servicep.add_argument("--connect", action="store_true",
                           help="on another machine: install only `ken-net connect`, to the Ken on your tailnet")
 
+    updatep = sub.add_parser("update", help="install the newest release now (the service does it every hour)")
+    updatep.add_argument("--check", action="store_true", help="only say what it would do")
+
     initp = sub.add_parser("init-db", help="create the schema and exit")
     initp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
 
@@ -778,6 +782,10 @@ def main() -> None:
 
     if args.cmd == "service":
         raise SystemExit(service.main(args.action, args.connect))
+
+    if args.cmd == "update":
+        from . import update
+        raise SystemExit(update.main(args.check))
 
     if args.cmd == "init-db":
         asyncio.run(db.init_db())

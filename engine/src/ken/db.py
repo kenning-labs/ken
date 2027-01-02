@@ -413,14 +413,21 @@ def backup_daily(keep: int = 7) -> Path | None:
     out = src.parent / "backups" / f"ken-daily-{datetime.now():%Y-%m-%d}.db"  # noqa: DTZ005 — local day
     if out.exists():
         return None
+    return copy_db(out, "ken-daily-*.db", keep)
+
+
+def copy_db(out: Path, prune: str, keep: int) -> Path:
+    """Copy ken.db to `out`, then keep only the newest `keep` files of the glob `prune` (by name)
+    next to it. `ken update` uses it too, before it installs a release."""
+    src = db_path()
     out.parent.mkdir(mode=0o700, exist_ok=True)
     tmp = out.with_suffix(".tmp")
     tmp.unlink(missing_ok=True)
     with closing(sqlite3.connect(src)) as a, closing(sqlite3.connect(tmp)) as b:
         a.backup(b)                       # a consistent copy while the engine writes
     tmp.chmod(0o600)
-    tmp.replace(out)                      # a half copy never carries today's name
-    for old in sorted(out.parent.glob("ken-daily-*.db"))[:-keep]:
+    tmp.replace(out)                      # a half copy never carries the real name
+    for old in sorted(out.parent.glob(prune))[:-keep]:
         old.unlink()
     return out
 

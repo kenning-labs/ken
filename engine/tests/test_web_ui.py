@@ -42,7 +42,7 @@ def _client(app, scheme: str = "http", host: str = "127.0.0.1:8765") -> httpx.As
 
 
 def _app(token: str | None = OWNER_TOKEN):
-    return mcp_server.http_app(token, agent_tokens={"agents": "agent-secret"} if token else {})
+    return mcp_server.http_app(token)
 
 
 async def _login(c) -> str:
@@ -104,7 +104,7 @@ async def test_an_app_route_falls_back_to_the_index_and_a_missing_file_does_not(
 async def test_the_engine_routes_are_unchanged(world):
     wellknown = ("/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server")
     async with _client(_app()) as c:
-        for path in ("/today", "/pending", "/tokens", "/mcp", "/t/wrong/today"):
+        for path in ("/today", "/pending", "/tokens", "/mcp"):
             assert (await c.get(path)).status_code == 401, path      # never the app, never public
         for path in wellknown:                                       # the OAuth sign-in's documents: public, never the app
             r = await c.get(path)
@@ -113,11 +113,10 @@ async def test_the_engine_routes_are_unchanged(world):
         assert (await c.post("/", content="hello")).status_code == 401
         owner = {"authorization": f"Bearer {OWNER_TOKEN}"}
         assert (await c.get("/today", headers=owner)).text == "Nothing open. Clear."
-        assert (await c.get(f"/t/{OWNER_TOKEN}/today")).text == "Nothing open. Clear."
         for path in ("/mcp/x", "/.well-known/x"):                              # under an engine route: 404
             r = await c.get(path, headers=owner)
             assert r.status_code == 404 and INDEX not in r.text, path
-        for path in ("/tokens/coder", "/secret-check", "/logout"):            # a route with another method
+        for path in ("/tokens/coder", "/logout"):                              # a route with another method
             assert (await c.get(path, headers=owner)).status_code == 405, path
         r = await c.post("/mcp/", headers=owner, json={})                     # the trailing slash: a redirect
         assert r.status_code == 307 and r.headers["location"].endswith("/mcp")

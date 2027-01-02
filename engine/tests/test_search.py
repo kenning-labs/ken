@@ -2,7 +2,6 @@
 higher, puts the exact phrase first, takes any text as plain words, keeps each caller's rights, follows
 every write through triggers, fills once from an older database, and a forget leaves no word of the
 forgotten record in the index or in the file."""
-import asyncio
 import json
 import logging
 import sqlite3
@@ -18,7 +17,7 @@ from ken.util import new_id, now_ms
 
 CODER = principals.Principal("coder", frozenset({"read:tasks", "propose:tasks"}))
 PEOPLE = principals.Principal("hr", frozenset({"read:people"}))
-AGENT = principals.Principal("agents", principals.AGENT_RIGHTS)        # reads every kind
+AGENT = principals.Principal("agents", frozenset({"read", "propose"}))        # reads every kind
 
 
 @pytest.fixture(autouse=True)
@@ -308,38 +307,6 @@ async def test_a_checkpoint_that_a_reader_blocks_logs_an_error(tmp_path, caplog)
     await db.checkpoint()
     assert (tmp_path / "ken.db-wal").stat().st_size == 0
     keep.close()
-
-
-async def test_the_forgets_from_before_leave_the_bus_once(tmp_path, monkeypatch):
-    from .test_changes_table import OWNER, _send
-
-    async def as_before(*_, **__):
-        return None
-
-    await _setup(tmp_path)
-    await _send(OWNER, "remember", kind="preference", name="tone", note="short wabberquex lines")
-    shown = await _turn("which tone?", "Short wabberquex lines.", data={"kind": "preference", "name": "tone"})
-    other = await _turn("which tone for Mira?", "Warm.")                    # says "tone": no name, no data
-    with monkeypatch.context() as m:                                          # a forget as before this version
-        m.setattr(store, "_unsay", as_before)
-        m.setattr(store, "_unchat", as_before)
-        await _send(OWNER, "forget", kind="preference", name="tone")
-    await asyncio.sleep(0.01)
-    await _send(OWNER, "remember", kind="preference", name="tone", note="long wabberquex lines")   # a new life
-    async with db.get_db() as c:
-        await c.execute("DELETE FROM kv WHERE key='bus_unsaid'")
-        await c.commit()
-    keep = sqlite3.connect(tmp_path / "ken.db")                               # the other process: -wal stays
-    keep.execute("SELECT count(*) FROM kv").fetchone()
-    await db.init_db()
-    raw = b"".join(p.read_bytes() for p in tmp_path.glob("ken.db*"))
-    keep.close()
-    assert b"short wabberquex" not in raw and b"long wabberquex" in raw
-    async with db.get_db() as c:
-        texts = [r[0] for r in await (await c.execute("SELECT text FROM inbox ORDER BY seq")).fetchall()]
-        turns = dict(await (await c.execute("SELECT id, text FROM chat_turns")).fetchall())
-    assert texts[:2] == ["[forgotten]"] * 2 and "long wabberquex" in texts[2]
-    assert turns == {shown: "[forgotten]", other: "which tone for Mira?"}
 
 
 async def test_an_older_database_fills_the_index_once(tmp_path, monkeypatch):

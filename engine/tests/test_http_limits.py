@@ -5,7 +5,9 @@ import asyncio
 import httpx
 import pytest
 
-from ken import db, mcp_server
+from ken import db, mcp_server, principals
+
+from . import agent_token
 
 OWNER = {"authorization": "Bearer owner-secret"}
 AGENT_A = {"authorization": "Bearer a-secret"}
@@ -17,6 +19,8 @@ async def world(tmp_path, monkeypatch):
     """A fresh store, a frozen rate clock (`clock[0]`, ms), and the writes that reached the engine."""
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
+    await agent_token("a", "a-secret")
+    await agent_token("b", "b-secret")
     clock, posted = [1_000_000], []
     monkeypatch.setattr(mcp_server, "real_ms", lambda: clock[0])
 
@@ -36,7 +40,7 @@ def _client(app) -> httpx.AsyncClient:
 def _app(tmp_path, config: str = ""):
     if config:
         (tmp_path / "config.yaml").write_text(config)
-    return mcp_server.http_app("owner-secret", agent_tokens={"a": "a-secret", "b": "b-secret"})
+    return mcp_server.http_app("owner-secret")
 
 
 async def test_a_body_over_the_cap_is_refused_with_or_without_a_content_length(world):
@@ -102,10 +106,11 @@ async def test_the_owner_is_never_limited_and_two_agents_have_separate_budgets(w
     async with _client(_app(tmp_path, "http:\n  rate_per_minute: 2\n")) as c:
         for _ in range(50):
             assert (await c.get("/today", headers=OWNER)).status_code == 200
-            assert (await c.get("/t/owner-secret/today")).status_code == 200    # the path token
         assert [(await c.get("/today", headers=AGENT_A)).status_code for _ in range(3)] == [200, 200, 429]
         assert [(await c.get("/today", headers=AGENT_B)).status_code for _ in range(3)] == [200, 200, 429]
         assert (await c.get("/today")).status_code == 401                 # no token: 401, not this limit
+    for name in ("a", "b"):
+        await principals.revoke(name)
     async with _client(mcp_server.http_app(None)) as c:                    # no token anywhere: the owner
         for _ in range(50):
             assert (await c.get("/today")).status_code == 200
@@ -128,9 +133,3 @@ async def test_a_limit_that_is_not_a_whole_number_of_1_or_more_stops_the_server(
     tmp_path, _, _ = world
     with pytest.raises(SystemExit, match=f"http.{key}"):
         _app(tmp_path, f"http:\n  {key}: {value}\n")
-
-
-@pytest.mark.parametrize("name", ["owner", "Owner", "Owner!"])
-async def test_a_config_agent_token_cannot_take_the_owners_name(world, name):
-    with pytest.raises(SystemExit, match="owner"):
-        mcp_server.http_app("owner-secret", agent_tokens={name: "a-secret"})

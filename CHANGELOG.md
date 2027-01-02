@@ -2,12 +2,30 @@
 
 ## Unreleased
 
+- Breaking: the leftovers of Ken Cloud and of old databases are gone.
+  - A database from an engine older than this one must first start once on the previous release. The one-time
+    upgrade steps are gone: the `changes` backfill, the author retag, the unname of old forgets, the blanking of
+    old forgets in the bus (`bus_unsaid`), the `scheduled_for` rename, the `raised_by` backfill and the drop of
+    the old connector tables.
+  - `mcp` is a required dependency. The `[mcp]` extra is gone: install with `uv tool install "<clone>/engine"`.
+    Before, `ken service install` added a `ken-mcp --http` job that died at start without the extra.
+  - `http.agent_tokens` in config.yaml is gone. Make each agent with `ken token add <name> --rights read,propose`,
+    or let it sign in with OAuth. A config token no longer works.
+  - The owner's token in the path (`/t/<token>/mcp`) is gone. Send it as `Authorization: Bearer <token>`.
+  - `POST /secret-check` is gone (Ken Cloud's chat used it). The secret filter still checks every write.
+  - OAuth: an app signs in only from a loopback address (Claude Code, the terminal app). The Claude and ChatGPT
+    web callbacks are gone.
+  - The MCP server names the GitHub repo as its website, with no icons.
+  - `ken init` ends with the per-project OAuth command of the README (`claude mcp add --transport http --scope
+    project ken "http://127.0.0.1:8765/mcp?agent=<name>"`).
+  - Removed with no change in behaviour: `server.json`, `glama.json`, the MCP Registry workflow, `.dockerignore`,
+    `docs/ken-cloud.md`, `docs/install.md` (the README is the install), and the internal `agents/`, `tools/` and
+    `capabilities.py` modules (the reconciler is `ken/assistant.py`).
 - The terminal app shows a cursor in its text inputs: the chat and the "What came of it?" and "Why?" lines. It is
   the terminal's own cursor, a blinking block in the accent colour (it does not blink when the system asks for
   reduced motion). Before, no cursor showed: OpenTUI swaps the colours of an inverse cell and also sends the inverse
   code, so the terminal swapped them back.
   - The input has a rounded frame in the accent colour, with `›` and the hint inside.
-
 - Ask tells you how to connect an app to Ken: ask "how do I connect codex". Its prompt holds the steps for
   Claude Code, Codex, OpenCode, Grok Build and Cursor, the token way, another machine and cloud apps, with the
   exact commands (for these answers only, it shows commands and addresses). The README table "Connect an agent"

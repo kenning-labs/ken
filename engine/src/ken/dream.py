@@ -27,9 +27,8 @@ from . import db as _db
 from .consent import gate
 from .contracts import link_sentence, orient
 from .conversation import bus
-from .llm import build_llm, capped, resolve_model
+from .llm import Tool, build_llm, capped, resolve_model
 from .memory import store
-from .tools.base import Tool
 from .util import display_name, new_id, norm, now_ms, plain_dates, slug, title_of
 
 CAP = 6                  # asks + looks a night, at most
@@ -446,9 +445,8 @@ async def chat(item_id: str, text: str, *, judge=None, action_id: str | None = N
     `revise_fix` and `skip` (never Apply: that is the user's tap). The thread is stored on the item,
     each Dreamer message with the actions it took. A model failure still records what was done.
     Returns {reply, outcome, closed, actions}; the engine posts it as the answer to `action_id`."""
-    from .agents.base import Context
-    from .capabilities import Proposer
-    from .captures import Captures
+    from .assistant import Context
+    from .captures import Captures, Proposer
     from .contracts import Evidence, Provenance
     from .util import parse_when
 

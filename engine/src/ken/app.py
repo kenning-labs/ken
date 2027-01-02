@@ -1,6 +1,6 @@
 """Composition root and runner — the one long-lived process. (ARCHITECTURE.md)
 
-`build_engine` wires the running app: the engine with its own model, judge and ranker.
+`build_engine` wires the running app: the engine with its own model and judge.
 `run` drives `tick()` on an interval — pump the inbox, then the time-driven work —
 forever. An interface (the CLI) is a *separate* process on the same
 SQLite file; it never imports this.
@@ -19,7 +19,7 @@ from .llm import build_llm, resolve_model
 
 
 def build_engine() -> Engine:
-    """The engine with its own model, judge and ranker, from config.
+    """The engine with its own model and judge, from config.
 
     The judge runs on the FAST tier; with no key its LLM is None, so the gate applies directly
     (a self-hoster with no key still runs). OpenAI Decisions is on by default with an OpenAI key

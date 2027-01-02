@@ -4,10 +4,9 @@ Each test names the defect it locks down. If any regresses, the loop breaks in
 the exact way the review predicted.
 """
 from ken import db
-from ken.agents import Proposal
 from ken.consent import gate
 from ken.consent.gate import consent_level
-from ken.contracts import Provenance, StructuredEntry
+from ken.contracts import Proposal, Provenance, StructuredEntry
 from ken.conversation import bus
 from ken.memory import store
 

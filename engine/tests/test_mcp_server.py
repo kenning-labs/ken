@@ -139,10 +139,12 @@ def test_http_serves_mcp_and_the_plain_routes_behind_one_token(tmp_path):
     from mcp import ClientSession
     from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
+    from . import agent_token
     asyncio.run(_setup(tmp_path))
+    asyncio.run(agent_token("codex", "ag3nt"))
     with socket.socket() as sk:
         sk.bind(("127.0.0.1", 0)); port = sk.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(mcp_server.http_app("s3cret", "127.0.0.1", {"codex": "ag3nt"}),
+    server = uvicorn.Server(uvicorn.Config(mcp_server.http_app("s3cret", "127.0.0.1"),
                                            host="127.0.0.1", port=port, log_level="error"))
     threading.Thread(target=server.run, daemon=True).start()
     url = f"http://127.0.0.1:{port}"
@@ -157,8 +159,6 @@ def test_http_serves_mcp_and_the_plain_routes_behind_one_token(tmp_path):
         assert httpx.get(f"{url}/today", headers=auth).text == "Nothing open. Clear."
         assert httpx.get(f"{url}/pending").status_code == 401
         assert httpx.get(f"{url}/pending", headers=auth).text == "No open questions."
-        assert httpx.get(f"{url}/t/s3cret/today").text == "Nothing open. Clear."   # token in the path
-        assert httpx.get(f"{url}/t/wrong/today").status_code == 401
         # a tunnel rewrites Host: with a token set the Bearer is the gate, not the Host check
         init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
@@ -705,10 +705,8 @@ async def test_world_lists_what_ken_knows_with_links_and_the_tasks_that_name_eac
 async def test_a_task_carries_its_project_from_capture_to_world(tmp_path):
     """The project on a task is a fact: set at capture by name, shown on the card, kept by the
     gate only while the project exists, counted by world() before any name match."""
-    from ken.agents.assistant import _parse_when
-    from ken.agents.base import Context
-    from ken.capabilities import MemoryReader, Proposer
-    from ken.captures import Captures
+    from ken.assistant import Context, _parse_when
+    from ken.captures import Captures, Proposer
     from ken.consent import gate
     from ken.contracts import Evidence, StructuredEntry
     await _setup(tmp_path)
@@ -724,7 +722,7 @@ async def test_a_task_carries_its_project_from_capture_to_world(tmp_path):
 
     def cap(provenance):
         ctx = Context(conversation_id=bus.MAIN, now=now, message="")
-        ctx.memory = MemoryReader(); ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
+        ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
         return Captures(ctx, parse_when=_parse_when, provenance=provenance)
 
     # the user's own task: one distinctive word names the project; the text alone would not
@@ -758,10 +756,6 @@ async def test_a_task_carries_its_project_from_capture_to_world(tmp_path):
     assert (ctxt["related"][0]["name"], ctxt["related"][0]["why"]) == ("crumbly project recipes in app", "the task's project")
     w = {p["name"]: p for p in json.loads(await mcp_server.world(now=now))["projects"]}
     assert w["crumbly project recipes in app"]["open"] == 2 and w["crumbly pre order"]["open"] == 0
-    # a deliberate move is the one path that changes it
-    assert await store.set_task_project(t.id, "projects.crumbly_pre_order")
-    w = {p["name"]: p["open"] for p in json.loads(await mcp_server.world(now=now))["projects"]}
-    assert w == {"crumbly project recipes in app": 1, "crumbly pre order": 1}
     # a forgotten project takes its label off its tasks; the tasks stay
     await store.delete_structured(recipes)
     assert {x.text: x.project for x in await store.open_tasks()}["trace the picker load time"] is None
@@ -775,10 +769,8 @@ async def test_a_task_carries_its_project_from_capture_to_world(tmp_path):
 
 
 async def test_a_project_name_must_be_distinctive_and_an_open_card_adopts_one(tmp_path):
-    from ken.agents.assistant import _parse_when
-    from ken.agents.base import Context
-    from ken.capabilities import MemoryReader, Proposer
-    from ken.captures import Captures
+    from ken.assistant import Context, _parse_when
+    from ken.captures import Captures, Proposer
     from ken.contracts import Evidence, StructuredEntry
     await _setup(tmp_path)
     now = now_ms()
@@ -786,11 +778,10 @@ async def test_a_project_name_must_be_distinctive_and_an_open_card_adopts_one(tm
         await store.upsert_structured(StructuredEntry(id=kind, kind=kind, subject="you", content="x",
                                                       evidence=[Evidence(ref=kind, source="user")],
                                                       provenance=Provenance.USER_STATED, updated_at=now), change_note="t")
-    recipes, preorder = "projects.crumbly_project_recipes_in_app", "projects.crumbly_pre_order"
 
     def cap(provenance):
         ctx = Context(conversation_id=bus.MAIN, now=now, message="")
-        ctx.memory = MemoryReader(); ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
+        ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
         return Captures(ctx, parse_when=_parse_when, provenance=provenance)
 
     # a generic word names nothing; a long name does not fall onto a short title inside it
@@ -810,13 +801,10 @@ async def test_a_project_name_must_be_distinctive_and_an_open_card_adopts_one(tm
     r = await cap(Provenance.WORLD).add_task("trace the picker load time", project="pre order")
     assert r.text.endswith("it keeps the project it already has")
     assert (await mcp_server.pending_cards())[0]["note"] == "project: crumbly project recipes in app"
-    # tasks(filter) finds a task by its project; a move to a project Ken does not hold is refused
+    # tasks(filter) finds a task by its project
     await cap(Provenance.USER_INSTRUCTED).add_task("hide retired default ones", project="recipes")
     rows = json.loads(await mcp_server.tasks("recipes in app", now=now))["tasks"]
     assert [x["text"] for x in rows] == ["hide retired default ones"]
-    t = next(x for x in await store.open_tasks() if x.text == "hide retired default ones")
-    assert not await store.set_task_project(t.id, "projects.typo") and await store.set_task_project(t.id, preorder)
-    assert (await store.task_by_id(t.id)).project == preorder and recipes != preorder
 
 
 
@@ -931,10 +919,8 @@ def test_every_tool_says_what_it_does_to_the_users_data():
     assert {n for n, (_, does) in mcp_server.TOOL_LABELS.items() if does == "remove"} == {"discard_task", "forget"}
 
 
-def test_the_server_names_its_icon_and_website():
-    low = mcp_server.build_server()._lowlevel_server
-    assert low.website_url == "https://kenninglabs.com"
-    assert low.icons[0].src == "https://kenninglabs.com/icon-192.png" and all(i.src.startswith("https://") for i in low.icons)
+def test_the_server_names_its_website():
+    assert mcp_server.build_server()._lowlevel_server.website_url == "https://github.com/kenning-labs/ken"
 
 
 async def test_hydrate_says_where_to_go_when_a_host_has_a_web_app(tmp_path, monkeypatch):

@@ -1,7 +1,7 @@
 """The assistant's index preload: one line per record, named records opened by code, the rest on demand."""
 from types import SimpleNamespace
 
-from ken.agents.assistant import _gist, _lookup, _named, _render_memory, _search
+from ken.assistant import _gist, _lookup, _named, _render_memory, _search
 
 
 def _e(kind, content):

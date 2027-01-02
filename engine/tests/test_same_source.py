@@ -10,7 +10,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from ken import db, mcp_server
+from ken import db, mcp_server, principals
 from ken.consent import gate
 from ken.consent import judge as _judge
 from ken.contracts import Action, ActionKind, Evidence, Provenance, RenderableKind, StructuredEntry
@@ -23,7 +23,8 @@ from ken.util import new_id, now_ms
 async def _setup(tmp_path):
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
-    (tmp_path / "config.yaml").write_text("http:\n  agent_tokens: {codex: t1, coder: t2}\n")
+    for name in ("codex", "coder"):
+        await principals.add(name, ["read", "propose"])
 
 
 class Judge:

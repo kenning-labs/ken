@@ -21,6 +21,8 @@ import logging
 import os
 import shutil
 import signal
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
@@ -32,6 +34,17 @@ _DEFAULT_TIERS = {"fast": "gpt-5.6-luna", "reasoning": "gpt-5.6-terra"}
 _CLAUDE_CODE_TIERS = {"fast": "sonnet", "reasoning": "opus"}
 _MAX_TOOL_HOPS = 8   # on /v1/responses tools run ONE per hop (parallel_tool_calls off), so a
                      # tool-rich turn needs headroom; the chat loop may run several per hop
+
+
+@dataclass
+class Tool:
+    """One function a model may call in a tool loop: a JSON schema for its arguments (sent to the model),
+    and `fn` (sync or async; returns a str or a JSON-able value). A bad call goes back to the model as an
+    error, never raised."""
+    name: str
+    description: str
+    parameters: dict            # JSON schema (object) for the arguments
+    fn: Callable
 
 
 class LLM(Protocol):

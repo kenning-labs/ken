@@ -8,17 +8,14 @@ Register once (stdio, same machine, same ~/.ken):
   claude mcp add ken -- ken-mcp
 
 Or serve it over HTTP (`ken-mcp --http`, the `http:` section of config.yaml: host, port,
-token, agent_tokens, max_body_bytes, rate_per_minute) and register from ANY machine, nothing
+token, max_body_bytes, rate_per_minute) and register from ANY machine, nothing
 to install there:
   claude mcp add --transport http ken https://<your-host>/mcp --header "Authorization: Bearer <token>"
-A client that cannot send a header (a claude.ai custom connector) uses the token as a path
-prefix instead: https://<your-host>/t/<token>/mcp — the secret is then in a URL, so rotate it after.
-`http.token` is the owner's token; `http.agent_tokens` ({name: token}) are agent tokens (read,
-propose; their writes are world input); `ken token add` makes a caller with its own token and
+`http.token` is the owner's token; `ken token add` makes a caller with its own token and
 rights (principals.py). Every tool and route needs one right, checked by `principals.allowed()`.
 The same server answers `POST /` (text in, Ken's reply out — the iPhone Shortcut) and
-`GET /today`, and for the owner's token only `/tokens`, `/secret-check` (Ken Cloud's Settings
-and chat) and `/turns` (Ask, the owner's chat with Ken: ask.py). It also serves the web UI
+`GET /today`, and for the owner's token only `/tokens` and `/turns` (Ask, the owner's chat
+with Ken: ask.py). It also serves the web UI
 (webui.py): its files to anyone, its data only to the owner, through a session cookie from
 `POST /login`. The Bearer token is the only gate: set one before you
 expose it. An app may also sign in to /mcp with OAuth (oauth.py): the owner picks on a consent page
@@ -1698,7 +1695,7 @@ REQUIRES = {
 ROUTE_REQUIRES = {"POST /": "propose:any", "GET /today": "read:tasks", "GET /pending": "read:any"}
 # the routes only the owner principal may call (http_app's not_owner); every HTTP route is here or above
 OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "PATCH /tokens/{name}", "DELETE /tokens/{name}",
-                          "POST /secret-check", "PUT /kinds/{plural}",
+                          "PUT /kinds/{plural}",
                           "POST /turns", "GET /turns", "GET /turns/{turn_id}", "POST /turns/{turn_id}/stop",
                           "POST /turns/{turn_id}/thumb", "GET /threads"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
@@ -1744,16 +1741,13 @@ TOOL_LABELS = {
     "define_kind": ("Propose a record kind", "write"), "clarify": ("Answer Ken's question about your write", "write"),
     "propose_agent": ("Propose a new agent", "write"), "claim_agent": ("Take a new agent's token", "write"),
 }
-ICONS = (("https://kenninglabs.com/icon-192.png", "image/png", "192x192"), ("https://kenninglabs.com/icon-512.png", "image/png", "512x512"),
-         ("https://kenninglabs.com/favicon.svg", "image/svg+xml", "any"))
 
 
 def build_server():
-    from mcp.server.mcpserver import MCPServer  # optional dep: pip install 'ken-engine[mcp]'
-    from mcp.types import Icon, ToolAnnotations
+    from mcp.server.mcpserver import MCPServer
+    from mcp.types import ToolAnnotations
     srv = MCPServer(
-        "ken", version=_version(), website_url="https://kenninglabs.com",
-        icons=[Icon(src=src, mime_type=kind, sizes=[size]) for src, kind, size in ICONS],
+        "ken", version=_version(), website_url="https://github.com/kenning-labs/ken",
         instructions=("Ken is the user's context engine: their tasks, people, projects, preferences "
                       "and what happened, kept current. Before you work on a task for the user, call "
                       "tasks() then get_context(task_id) and start from it — never ask the user to "
@@ -2240,21 +2234,6 @@ def message_of(body: str) -> str:
     return " ".join(str(text or "").split())[:_MAX_TEXT]
 
 
-def _tokens(cfg: dict) -> dict[bytes, principals.Principal]:
-    """Every bearer in config → its principal: the owner token → the owner; each `agent_tokens`
-    entry → the agent `<name>` with an agent token's rights. Read from config, never stored."""
-    out: dict[bytes, principals.Principal] = {}
-    if cfg.get("token"):
-        out[f"Bearer {cfg['token']}".encode()] = principals.OWNER
-    for name, tok in (cfg.get("agent_tokens") or {}).items():
-        if tok:
-            if slug(str(name)) == principals.OWNER_ID:      # the rule `ken token add` keeps
-                raise SystemExit(f"ken mcp: http.agent_tokens: the name {name!r} is the owner's; "
-                                 "rename that agent token")
-            out[f"Bearer {tok}".encode()] = principals.Principal(slug(str(name)), principals.AGENT_RIGHTS)
-    return out
-
-
 def _limit(cfg: dict, key: str, default: int) -> int:
     """`http.<key>` as a whole number of 1 or more; anything else (a bool, a float, a string, an
     empty value) stops the server at start, never a silent guess."""
@@ -2291,7 +2270,7 @@ def _issuer(cfg: dict, port) -> str:
     return url.rstrip("/")
 
 
-def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | None = None):
+def http_app(token: str | None, host: str = "127.0.0.1"):
     """One ASGI app: the MCP endpoint at /mcp, plus `POST /` (text in, plain reply out),
     `GET /today` and `GET /pending` for clients that speak no MCP. When any token exists (in
     config, or made with `ken token add`), the Bearer check is the gate on every route and the
@@ -2347,11 +2326,11 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         mine = None if principals.allowed(await _principal(), "decide") else _caller()   # else only its own cards
         return PlainTextResponse(await pending_digest(channel=mine) or "No open questions.")
 
-    # The owner's routes (OWNER_ROUTES): the callers and their tokens, and the secret check (Ken Cloud's
-    # chat). Not MCP tools: every OAuth app acts as the owner, so a tool would let any app make tokens.
+    # The owner's routes (OWNER_ROUTES): the callers and their tokens, the owner's kinds and Ask. Not MCP
+    # tools: every OAuth app acts as the owner, so a tool would let any app make tokens.
     # Owner = the owner principal only; a principal with every right is still not the owner.
     async def not_owner(tokenless: bool = False) -> JSONResponse | None:
-        if not tokenless and not (accepted or await principals.any_token()):
+        if not tokenless and not (token or await principals.any_token()):
             # no token anywhere: the gate is off and every caller (a web page's form post too) is the
             # owner. The first token comes from `ken token add` or `http.token`, never from here.
             # Ask (tokenless=True) is open there, as /mcp is: the gate lets only this machine's own apps in.
@@ -2437,16 +2416,6 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
             return no
         ok = await principals.revoke(request.path_params["name"], request.query_params.get("token", ""))
         return JSONResponse({"revoked": ok}, 200 if ok else 404)
-
-    @srv.custom_route("/secret-check", methods=["POST"])
-    async def secret_check(request: Request) -> JSONResponse:
-        """{text} -> {secret: the kind or null}. Never the text: the answer and the errors hold no part of it."""
-        if no := await not_owner():
-            return no
-        body = await json_body(request)
-        if body is None or not isinstance(body.get("text"), str):
-            return JSONResponse({"error": 'send JSON: {"text": "..."}'}, 400)
-        return JSONResponse({"secret": filters.secret(body["text"])})
 
     @srv.custom_route("/kinds/{plural}", methods=["PUT"])
     async def kinds_save(request: Request) -> JSONResponse:
@@ -2605,10 +2574,10 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         app.router.routes.extend(oauth.routes(auth, lambda: _PRINCIPAL.get() is principals.OWNER, port))
     except ValueError as exc:                    # the library's issuer check: https, or a loopback host
         raise SystemExit(f"ken mcp: http.url: {exc}") from None
-    accepted = _tokens({"token": token, "agent_tokens": agent_tokens or {}})
-    # the first path segment of each engine route, the path token's `t` and `.well-known` (OAuth clients
-    # probe it): never the UI's, never public
-    engine_paths = frozenset({r.path.split("/")[1] for r in app.routes} | {"t", ".well-known"}) - {"", "login"}
+    owner = f"Bearer {token}".encode() if token else b""
+    # the first path segment of each engine route and `.well-known` (OAuth clients probe it): never the
+    # UI's, never public
+    engine_paths = frozenset({r.path.split("/")[1] for r in app.routes} | {".well-known"}) - {"", "login"}
 
     def ui_get(method: str, path: str) -> bool:
         """A GET or HEAD the UI's files may answer: the path is under no engine route."""
@@ -2623,14 +2592,9 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
             return await webui.serve(scope["path"][1:], head)(scope, receive, send)
         await not_found(scope, receive, send)
     app.router.default = ui_or_not_found
-    prefix = f"/t/{token}" if token else None    # a client that cannot send a header (a
-                                                 # claude.ai connector) puts the token in the path
 
     def _match(header: bytes) -> principals.Principal | None:
-        for want, p in accepted.items():
-            if len(header) == len(want) and hmac.compare_digest(header, want):
-                return p
-        return None
+        return principals.OWNER if owner and hmac.compare_digest(header, owner) else None
 
     max_body, rate = _limit(cfg, "max_body_bytes", 256 * 1024), _limit(cfg, "rate_per_minute", 60)
     # ponytail: in memory, per process, a fixed one-minute window (up to 2x the rate across a window
@@ -2680,35 +2644,32 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         p, anyone = principals.OWNER, False      # no token anywhere: the loopback-only owner, as before
         stored = ""                              # a stored token that matched: touched once its call works
         signed_in = False                        # an OAuth grant (oauth.py): never the Ken app itself
-        if scope["type"] == "http" and (accepted or await principals.any_token()):
+        if scope["type"] == "http" and (owner or await principals.any_token()):
             path = scope["path"]
-            if prefix and path.startswith(prefix + "/") and hmac.compare_digest(path[:len(prefix)], prefix):
-                scope = {**scope, "path": path[len(prefix):], "raw_path": path[len(prefix):].encode()}
-            else:
-                headers = dict(scope["headers"])
-                header = headers.get(b"authorization", b"")
-                p = _match(header)
-                if p is None and header.startswith(b"Bearer "):
-                    try:
-                        p = await principals.by_token(token := header[7:].decode(errors="replace"))
-                        stored = principals._hash(token) if p is not None else ""
-                        # an OAuth app, as its agent (or You): on /mcp, and on Ask (/turns, /threads), where
-                        # not_owner lets only You in (the terminal app's chat on another machine). Never on the
-                        # other owner's routes (/tokens) or the consent page
-                        if p is None and (path == "/mcp" or path in ("/turns", "/threads") or path.startswith("/turns/")) \
-                                and (grant := await auth.grant(token)):
-                            (p, stored), signed_in = grant, True
-                    except principals.Paused as exc:     # a live token the owner paused: say so, plainly
-                        return await PlainTextResponse(str(exc), 403)(scope, receive, send)
-                if p is None and not header and ui_owner(headers):
-                    p = principals.OWNER         # the web UI with a live session; a call that names a token
-                                                 # stands or falls on that token, never on a cookie beside it
-                if p is None and public(scope["method"], path):
-                    p, anyone = principals.NOBODY, True    # no right at all: only the UI's files and login
-                if p is None:
-                    resp = (oauth.challenge(auth, bool(header), scope.get("query_string", b"").decode("latin-1"))
-                            if path == "/mcp" else PlainTextResponse("unauthorized: the Bearer token does not match", 401))
-                    return await resp(scope, receive, send)
+            headers = dict(scope["headers"])
+            header = headers.get(b"authorization", b"")
+            p = _match(header)
+            if p is None and header.startswith(b"Bearer "):
+                try:
+                    p = await principals.by_token(token := header[7:].decode(errors="replace"))
+                    stored = principals._hash(token) if p is not None else ""
+                    # an OAuth app, as its agent (or You): on /mcp, and on Ask (/turns, /threads), where
+                    # not_owner lets only You in (the terminal app's chat on another machine). Never on the
+                    # other owner's routes (/tokens) or the consent page
+                    if p is None and (path == "/mcp" or path in ("/turns", "/threads") or path.startswith("/turns/")) \
+                            and (grant := await auth.grant(token)):
+                        (p, stored), signed_in = grant, True
+                except principals.Paused as exc:     # a live token the owner paused: say so, plainly
+                    return await PlainTextResponse(str(exc), 403)(scope, receive, send)
+            if p is None and not header and ui_owner(headers):
+                p = principals.OWNER         # the web UI with a live session; a call that names a token
+                                             # stands or falls on that token, never on a cookie beside it
+            if p is None and public(scope["method"], path):
+                p, anyone = principals.NOBODY, True    # no right at all: only the UI's files and login
+            if p is None:
+                resp = (oauth.challenge(auth, bool(header), scope.get("query_string", b"").decode("latin-1"))
+                        if path == "/mcp" else PlainTextResponse("unauthorized: the Bearer token does not match", 401))
+                return await resp(scope, receive, send)
         elif scope["type"] == "http" and (why := _foreign(dict(scope["headers"]))):
             resp = PlainTextResponse(f"forbidden: this engine has no token, so it answers only the apps on its "
                                      f"own machine, not {why}. To reach it from elsewhere, set http.token in "
@@ -2778,7 +2739,7 @@ def main() -> None:
           f"data in {db.db_path().parent}", flush=True)
     # host "*" = every interface, IPv4 AND IPv6 (uvicorn binds both when given no host; a
     # literal "::" is IPv6-only under asyncio). Needed where the network is IPv6-only.
-    uvicorn.run(http_app(cfg.get("token"), host, cfg.get("agent_tokens") or {}),
+    uvicorn.run(http_app(cfg.get("token"), host),
                 host=None if host == "*" else host, port=port, log_level="warning")
 
 

@@ -13,9 +13,10 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import httpx
 import pytest
 
-from ken import db, mcp_server, oauth, principals
+from ken import ask, db, mcp_server, oauth, principals
 from ken.engine import Engine
 
+from .test_ask import FakeLLM
 from .test_web_ui import _running
 
 PORT = 47391                                   # ASGI only: nothing listens on it
@@ -218,6 +219,34 @@ async def test_you_acts_as_the_owner(app):
         assert (await c.get("/tokens", headers=me)).status_code == 401          # /mcp only: no owner route
         assert (await c.get("/today", headers=me)).status_code == 401
         assert (await c.get("/connect?request=x", headers=me)).status_code == 404   # loopback here, not the token
+
+
+async def test_a_grant_as_you_may_use_ask_and_no_other_grant_may(app, monkeypatch):
+    """The terminal app on another machine signs in as You and chats through Ask (/turns). An agent's grant, a grant
+    that was signed out and a grant as You under an old http.token are refused there."""
+    monkeypatch.setattr(ask, "_llm", lambda: FakeLLM("Nothing is late."))
+    monkeypatch.setattr(ask, "_decisions", lambda: None)
+    async with _client(app) as c:
+        you = await _sign_in(c, **{"as": "owner"})
+        me = {"authorization": f"Bearer {you['access_token']}"}
+        assert (await c.get("/threads", headers=me)).json() == {"threads": []}
+        r = await c.post("/turns", json={"text": "what is late?"}, headers=me)
+        assert r.status_code == 202, r.text
+        for _ in range(300):
+            if (t := (await c.get(f"/turns/{r.json()['turn_id']}", headers=me)).json())["status"] != "working":
+                break
+            await asyncio.sleep(0.02)
+        assert (t["status"], t["lead"]) == ("done", "Nothing is late.")
+        agent = {"authorization": f"Bearer {(await _sign_in(c, 'hq'))['access_token']}"}
+        assert (await c.get("/threads", headers=agent)).status_code == 403
+        assert (await c.post("/turns", json={"text": "hi"}, headers=agent)).status_code == 403
+        assert (await c.get("/tokens", headers=me)).status_code == 401          # Ask only: no other owner route
+    other = mcp_server.http_app("another-" + "y" * 32)                          # http.token changed
+    async with _running(other), _client(other) as c:
+        assert (await c.get("/threads", headers=me)).status_code == 401
+    async with _client(app) as c:
+        assert (await c.post("/revoke", data={"token": you["refresh_token"]})).status_code == 200
+        assert (await c.get("/threads", headers=me)).status_code == 401         # signed out
 
 
 async def test_an_app_signed_in_as_you_is_not_the_ken_app(app, monkeypatch):

@@ -318,10 +318,11 @@ flowchart LR
   turn --> pick["data contracts, then a Jev choice"] --> db[("chat_turns")]
 ```
 
-- **Who.** Only the owner: the owner's token, or the web UI's session. The routes are not MCP tools,
-  as `/tokens` is not: every OAuth app acts as the owner, and a tool would put Ken's own model loop in
-  every connected app's tool list. A tokenless loopback engine answers them, as it answers `/mcp`, so
-  each POST takes JSON only (a page on another site cannot send it without a preflight).
+- **Who.** Only the owner: the owner's token, the web UI's session, or an OAuth sign-in as You (the terminal app
+  on another machine). An agent's sign-in gets 403. The routes are not MCP tools, as `/tokens` is not:
+  every OAuth app acts as the owner, and a tool would put Ken's own model loop in every connected app's
+  tool list. A tokenless loopback engine answers them, as it answers `/mcp`, so each POST takes JSON only
+  (a page on another site cannot send it without a preflight).
 - **A turn's life.** `POST /turns` `{text, thread?, card_id?}` stores the turn and answers 202 at once.
   The turn runs as a task in the `ken-mcp` process. `GET /turns/{id}` returns it: `working` with the
   tool steps so far (a write with its receipt), then `done`, `stopped` or `failed`. `POST

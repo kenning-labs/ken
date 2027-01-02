@@ -39,7 +39,9 @@ Or put the binary in another folder on your PATH.
 when the engine answers a call with no token (it must answer `401`). A host `*` or `0.0.0.0` means `127.0.0.1`. `--upstream http://127.0.0.1:9000` sets another
 engine address. `--name` sets another node name (default `ken`).
 
-For now, keep `ken-net serve` open in a terminal. A later version starts it with `ken service`.
+To keep `ken-net serve` running, now and at every login, run `ken service install` on this Mac. `ken-net` must
+be on your PATH. On another machine, `ken service install --connect` keeps `ken-net connect` running. Each
+writes the login link the first time. The log is `$KEN_HOME/logs/net.log`.
 
 ## Use it
 

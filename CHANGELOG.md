@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Ken updates itself to each new release: a `v*` tag whose commit is on `main`, never plain `main`.
+  - `ken service install` (and `--connect`) adds a job that runs `ken update` every hour
+    (`com.kenninglabs.ken-update`; on Linux `ken-update.timer`), when the git clone is in `~/src/ken` (or
+    `KEN_SRC`). `ken service uninstall` removes it, and `ken service status` shows it with the last line of its log.
+  - `ken update` fetches the tags. For a newer release it copies `ken.db` to
+    `backups/ken-update-<time>-<tag>.db` (the newest 3 stay), checks out the tag, runs `uv tool install`, builds
+    `ken-tui` and `ken-net` again when they are installed (each to a temp file, then a move), and runs
+    `ken service install` in the mode of this machine. Then it checks for 30 s: `ken --version` is the tag, and
+    `ken-mcp --http` answers and the engine runs (on another machine: `ken-net connect` listens).
+  - When a step fails, it checks out the commit it had and installs it again. It does not restore the database.
+    It writes the release in `~/.ken/update-failed` and does not try it again; the next release goes ahead.
+  - `ken update --check` only says what it would do. Each run writes one line to `~/.ken/logs/update.log`.
+  - A release must set its version (`engine/pyproject.toml` and `ken/__init__.py`) to its tag: else its check fails.
+- On Linux, `ken service install` restarts the jobs (`systemctl --user restart`). Before, `enable --now` left a
+  running engine on its old code after a reinstall.
+
 - Ask's connect steps say to run the commands on the computer where the app runs: the address is the same on
   every computer, and a computer that is not the Ken server runs `ken service install --connect` once first.
 - Breaking: the leftovers of Ken Cloud and of old databases are gone.

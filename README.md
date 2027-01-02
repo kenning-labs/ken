@@ -85,9 +85,13 @@ Data: `~/.ken/config.yaml`, `~/.ken/ken.db` and a daily copy in `~/.ken/backups/
 
 ## Update
 
-Run `git -C ~/src/ken pull`, then the `uv tool install`, `bun` and `go build` lines above again, then
-`ken service install` (on another machine: `ken service install --connect`). The database migrates forward on
-start. Before 1.0, config keys and tools can change: read [CHANGELOG.md](CHANGELOG.md).
+Ken updates itself to each new release (a `v*` tag on `main`), never to plain `main`. The service checks every
+hour, on the Ken Mac and on each other machine. It copies `ken.db` to `~/.ken/backups/`, checks out the tag in
+`~/src/ken`, runs the `uv tool install`, `bun` and `go build` lines again (for the apps that are installed), restarts
+the jobs and checks that they answer. When the check fails, it goes back to the version it had and skips that
+release. `ken update` does it now; `ken update --check` only says what it would do. The log is
+`~/.ken/logs/update.log`. The database migrates forward on start. Before 1.0, config keys and tools can change:
+read [CHANGELOG.md](CHANGELOG.md).
 
 ## Uninstall
 

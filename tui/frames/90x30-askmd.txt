@@ -1,0 +1,30 @@
+   ▄▄▀▀▀▀▄▄    ken                                                         console  chat
+  ██████████   Fri 1 Jan · synced 14:20
+   ▀▀▀▀▀▀▀▀
+
+
+
+   › how do i connect codex?
+
+  • Codex connects to Ken over MCP, as the agent codex.
+
+    On this Mac
+
+    1. Add Ken to Codex:
+         codex mcp add ken --url "http://127.0.0.1:8765/mcp?agent=codex"
+         codex mcp login ken
+    2. Click Allow in your browser.
+
+    • Codex keeps one server for all folders, so it is one agent.
+    • More in the Ken README (https://github.com/kenning-labs/ken#readme).
+
+    App · Agent
+    Codex · codex
+    Claude Code · claude-code-<folder>
+
+    Ask who is codex after its first run.
+
+  ╭────────────────────────────────────────────────────────────────────────────────────╮
+  │ › █Tell Ken something, or ask                                                      │
+  ╰────────────────────────────────────────────────────────────────────────────────────╯
+  enter send   tab console

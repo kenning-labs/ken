@@ -15,14 +15,14 @@
 
   • You have open commitments in 4 projects.
 
-    - Ken: the bench notes for Artem, 3 days late, and the
+    • Ken: the bench notes for Artem, 3 days late, and the
       Q1 plan that Artem shares
-    - Money: the fly.io card, due today, and the tax
+    • Money: the fly.io card, due today, and the tax
       return draft, due Mon 4
       finances owns both of them.
-    - Personal brand: Build head of content, and the Ken
+    • Personal brand: Build head of content, and the Ken
       TUI demo
-    - Health: the dentist check-up, tomorrow at 11:00
+    • Health: the dentist check-up, tomorrow at 11:00
 
     Plan the week has no project.
 

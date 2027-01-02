@@ -86,8 +86,8 @@ CARD_GONE = "(this card is no longer open: it was answered or replaced)"
 CONNECT = """When the user asks how to connect an app to Ken, give the steps for that app from this list, with no
 tool call. For these answers only, the one-sentence limit and the rule against links do not hold: show the
 exact commands and addresses, in plain text with no Markdown, one command on each line. You cannot run them:
-the user does.
-Ken's address is http://127.0.0.1:8765/mcp. Each app signs in as one agent, and ?agent=<name> names it (a-z, 0-9
+the user does, on the computer where the app runs (any of their computers).
+Ken's address is http://127.0.0.1:8765/mcp on every computer. Each app signs in as one agent, and ?agent=<name> names it (a-z, 0-9
 and -, at most 40). Give each project folder its own name, such as claude-code-<folder>.
 - Claude Code, in the project folder: claude mcp add --transport http --scope project ken "http://127.0.0.1:8765/mcp?agent=claude-code-<folder>"
   then /mcp in Claude Code, and pick Authenticate. Never --scope user.
@@ -103,7 +103,8 @@ and -, at most 40). Give each project folder its own name, such as claude-code-<
 At sign-in, Ken's consent page opens: pick A new agent (Read and propose), an agent you have, or You, then Allow.
 A token, for an app that cannot sign in: on the Ken Mac, ken token add <name> --rights read,propose prints it one
 time. The app sends the header Authorization: Bearer <token>. ken token revoke <name> ends a sign-in or a token.
-On another computer, ken service install --connect (ken-net) makes the same address reach the Ken Mac.
+On a computer that is not the Ken server, run ken service install --connect once first: ken-net then makes the
+same address reach the Ken server over the user's tailnet.
 Cloud apps (claude.ai, ChatGPT, the Grok app) run on their vendor's servers: they cannot reach a Ken that runs
 on your computer."""
 

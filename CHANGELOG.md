@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ask's connect steps say to run the commands on the computer where the app runs: the address is the same on
+  every computer, and a computer that is not the Ken server runs `ken service install --connect` once first.
 - Breaking: the leftovers of Ken Cloud and of old databases are gone.
   - A database from an engine older than this one must first start once on the previous release. The one-time
     upgrade steps are gone: the `changes` backfill, the author retag, the unname of old forgets, the blanking of

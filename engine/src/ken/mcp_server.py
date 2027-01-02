@@ -2265,6 +2265,7 @@ def _limit(cfg: dict, key: str, default: int) -> int:
 
 
 _LOOPBACK_HOST = re.compile(r"(127\.0\.0\.1|localhost|\[::1\])(:\d+)?")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")   # Starlette's `$` matches before a last newline: /connect\n is /connect
 
 
 def _foreign(headers: dict) -> str | None:
@@ -2674,6 +2675,8 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         return ui_get(method, path) or f"{method} {path}" in PUBLIC_ROUTES or path in oauth.PATHS
 
     async def gated(scope, receive, send):
+        if scope["type"] == "http" and _CONTROL.search(scope["path"]):   # before any route, for every caller
+            return await PlainTextResponse("bad request: a control character in the path", 400)(scope, receive, send)
         p, anyone = principals.OWNER, False      # no token anywhere: the loopback-only owner, as before
         stored = ""                              # a stored token that matched: touched once its call works
         signed_in = False                        # an OAuth grant (oauth.py): never the Ken app itself

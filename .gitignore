@@ -37,3 +37,6 @@ engine/src/ken/web/
 tui/dist/
 tui/.*.bun-build
 engine/src/ken/ken-tui
+
+# the ken-net binary of `go build` in net/
+net/net

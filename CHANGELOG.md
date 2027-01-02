@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `ken service install` keeps `ken-net` running too, so Ken stays on your tailnet with no open terminal.
+  - On the Mac that runs Ken: when `ken-net` is on PATH and config.yaml has an `http` section, a third job keeps
+    `ken-net serve` running (`com.kenninglabs.ken-net`, `ken-net.service`).
+  - On another machine: `ken service install --connect` keeps only `ken-net connect` running. It needs no engine
+    and no config.yaml.
+  - Install waits up to 15 s and writes the Tailscale login link of `ken-net` (the first time) or its ready line.
+    The log is `~/.ken/logs/net.log`. `ken service uninstall` and `ken service status` include the job.
 - The terminal app's eye is white with a dark pupil in the dark theme too. Before, its inside was the dark
   background, so the eye looked dark.
 - The terminal app chats through Ask on another machine too. Run `ken-net connect` there, then `ken-tui`.

@@ -189,6 +189,35 @@ share over MCP. It runs on this machine. Work in my terminal. Never print or rep
 ```
 </details>
 
+### On another machine
+
+Use your Ken from a second machine, for example a laptop. `ken-net` connects the two over your own tailnet
+([net/README.md](net/README.md)).
+
+First, on the Mac that runs Ken:
+
+1. Make sure that MagicDNS and HTTPS are on in the Tailscale admin console
+   ([the steps](net/README.md#set-it-up-one-time-on-the-mac-that-runs-the-engine)).
+2. Build `ken-net`: `cd ~/src/ken/net && go build -o ~/.local/bin/ken-net .`
+3. Run `ken service install` again. It now also keeps `ken-net serve` running. Open the login link that it
+   writes, one time.
+
+Then, on the other machine:
+
+```bash
+brew install go bun pipx
+git clone --depth 1 https://github.com/kenning-labs/ken ~/src/ken
+cd ~/src/ken/net && go build -o ~/.local/bin/ken-net . && cd -
+cd ~/src/ken/tui && bun install --frozen-lockfile && bun build --compile ken.tsx --outfile ~/.local/bin/ken-tui && cd -
+pipx install "$HOME/src/ken/engine[mcp]"
+ken service install --connect    # keeps ken-net connect running: open its login link one time
+ken                              # the terminal app
+```
+
+- **The first `ken`** opens the consent page of your Ken in the browser. Pick **You**, then click **Allow**.
+- **Claude Code keeps Ken current** from this machine too: run `ken hook install <project folder>` for each
+  project folder.
+
 ## Benchmark
 
 <picture>

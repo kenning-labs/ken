@@ -113,7 +113,8 @@ def test_mac_uninstall_boots_out_and_removes_the_plist(env, monkeypatch):
     assert not (env["home"] / "Library/LaunchAgents/com.kenninglabs.ken.plist").exists()
     uid = service.os.getuid()
     assert env["calls"] == [["launchctl", "bootout", f"gui/{uid}/com.kenninglabs.ken"],
-                            ["launchctl", "bootout", f"gui/{uid}/com.kenninglabs.ken-mcp"]]
+                            ["launchctl", "bootout", f"gui/{uid}/com.kenninglabs.ken-mcp"],
+                            ["launchctl", "bootout", f"gui/{uid}/com.kenninglabs.ken-net"]]
 
 
 def test_mac_install_with_http_adds_the_mcp_job(env, monkeypatch, capsys):
@@ -191,6 +192,7 @@ def test_linux_uninstall_disables_and_removes_the_unit(env, monkeypatch):
     assert not (env["home"] / ".config/systemd/user/ken.service").exists()
     assert env["calls"] == [["systemctl", "--user", "disable", "--now", "ken.service"],
                             ["systemctl", "--user", "disable", "--now", "ken-mcp.service"],
+                            ["systemctl", "--user", "disable", "--now", "ken-net.service"],
                             ["systemctl", "--user", "daemon-reload"]]
 
 
@@ -228,6 +230,93 @@ def test_unsupported_os(env, monkeypatch, capsys):
 
 def test_service_parses():
     assert cli.build_parser().parse_args(["service", "status"]).action == "status"
+    assert cli.build_parser().parse_args(["service", "install", "--connect"]).connect is True
+
+
+# ── ken-net: Ken on the tailnet ──────────────────────────────────────────────
+
+_LINK = 'ken-net: to add "ken" to your tailnet, open this link and log in:\n\n    https://login.tailscale.com/a/abc\n'
+
+
+def _ken_net(env, monkeypatch, says=""):
+    """ken-net on PATH; when launchd/systemd starts it, it writes `says` to its log."""
+    monkeypatch.setattr(service.shutil, "which", lambda name: {
+        "ken": "/opt/uv/bin/ken", "ken-mcp": "/opt/uv/bin/ken-mcp", "ken-net": "/opt/go/bin/ken-net"}.get(name))
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+
+    def fake_run(cmd):
+        env["calls"].append(cmd)
+        if "ken-net" in cmd[-1] and cmd[1] in ("bootstrap", "enable"):
+            with open(env["ken"].resolve() / "logs" / "net.log", "a") as f:
+                f.write(says)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(service, "_run", fake_run)
+
+
+def test_mac_install_adds_ken_net_serve_and_prints_its_login_link(env, monkeypatch, capsys):
+    _mac(monkeypatch)
+    _with_http(env)
+    (env["ken"] / "logs").mkdir()
+    (env["ken"] / "logs" / "net.log").write_text(      # an old run: not this install
+        "ken-net: https://ken.old.ts.net/mcp goes to http://127.0.0.1:8765, for the devices of a@b\n")
+    _ken_net(env, monkeypatch, _LINK)
+    assert service.main("install") == 0
+    agents = env["home"] / "Library/LaunchAgents"
+    p = plistlib.loads((agents / "com.kenninglabs.ken-net.plist").read_bytes())
+    assert p["ProgramArguments"] == ["/opt/go/bin/ken-net", "serve"]
+    assert p["KeepAlive"] is True and p["EnvironmentVariables"]["KEN_HOME"] == str(env["ken"].resolve())
+    assert p["StandardOutPath"] == str(env["ken"].resolve() / "logs" / "net.log")
+    assert "ken-net: log in once: https://login.tailscale.com/a/abc" in capsys.readouterr().out
+    assert service.main("uninstall") == 0
+    assert not list(agents.iterdir())
+
+
+def test_no_ken_net_on_path_no_ken_net_job(env, monkeypatch, capsys):
+    _mac(monkeypatch)
+    _with_http(env)
+    assert service.main("install") == 0
+    assert not (env["home"] / "Library/LaunchAgents/com.kenninglabs.ken-net.plist").exists()
+    assert "no ken-net on PATH" in capsys.readouterr().out
+
+
+def test_connect_installs_only_ken_net_connect(env, monkeypatch, capsys):
+    _mac(monkeypatch)
+    ken_home = env["ken"].parent / "new-machine" / ".ken"      # no config.yaml, no folder yet
+    monkeypatch.setenv("KEN_HOME", str(ken_home))
+    env["ken"] = ken_home
+    _ken_net(env, monkeypatch, "ken-net: use http://127.0.0.1:8765/mcp: it goes to https://ken.x.ts.net/mcp\n")
+    assert service.main("install", connect=True) == 0
+    agents = env["home"] / "Library/LaunchAgents"
+    assert [f.name for f in agents.iterdir()] == ["com.kenninglabs.ken-net.plist"]
+    p = plistlib.loads((agents / "com.kenninglabs.ken-net.plist").read_bytes())
+    assert p["ProgramArguments"] == ["/opt/go/bin/ken-net", "connect"]
+    assert {c[1] for c in env["calls"]} == {"bootout", "bootstrap"} and all("ken-net" in c[-1] for c in env["calls"])
+    assert (ken_home / "logs").stat().st_mode & 0o777 == 0o700
+    assert "ken-net: ready. use http://127.0.0.1:8765/mcp" in capsys.readouterr().out
+    monkeypatch.setattr(service, "_run", lambda cmd: subprocess.CompletedProcess(cmd, 0, '"PID" = 7;', ""))
+    assert service.main("status") == 0
+    assert "ken-net, running (pid 7)" in capsys.readouterr().out
+
+
+def test_connect_without_ken_net_exits_2(env, monkeypatch, capsys):
+    _mac(monkeypatch)
+    (env["ken"] / "config.yaml").unlink()
+    assert service.main("install", connect=True) == 2
+    assert "ken-net is not on PATH" in capsys.readouterr().err
+    assert env["calls"] == []
+
+
+def test_linux_connect_writes_one_unit_with_a_log_file(env, monkeypatch, capsys):
+    _linux(monkeypatch)
+    _ken_net(env, monkeypatch)                          # it writes nothing: install stops waiting after 15 s
+    assert service.main("install", connect=True) == 0
+    units = env["home"] / ".config/systemd/user"
+    assert [f.name for f in units.iterdir()] == ["ken-net.service"]
+    unit = (units / "ken-net.service").read_text()
+    log = env["ken"].resolve() / "logs" / "net.log"
+    assert "ExecStart=/opt/go/bin/ken-net connect" in unit and f"StandardOutput=append:{log}" in unit
+    assert env["calls"][-1] == ["systemctl", "--user", "enable", "--now", "ken-net.service"]
+    assert "not ready after 15 s" in capsys.readouterr().out
 
 
 # ── `ken init` offers the service as its last step ───────────────────────────

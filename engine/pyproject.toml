@@ -1,6 +1,6 @@
 [project]
 name = "ken-engine"
-version = "0.1.0"
+version = "0.2.0"
 description = "Ken — a local context engine behind an MCP server: your tasks, people, projects and what happened, kept current for any agent."
 requires-python = ">=3.11"
 dependencies = [

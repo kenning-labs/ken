@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2027-01-02
 
 - A card that adds an agent is answered by the owner's own client on the Ken machine: `ken decide`, or a call with
   the owner's token (`http.token`, which the terminal app there uses). Before, only the web UI answered it (the

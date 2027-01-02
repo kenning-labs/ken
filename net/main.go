@@ -111,8 +111,9 @@ const consentPath = "/connect"
 
 // gate lets a request go to the engine only when the caller on the tailnet is the owner of this
 // node, or a login in allow. Each call keeps its own Authorization header (an app's OAuth token, an
-// agent's token): an app with none gets the engine's 401, and signs in as the agent it acts as. Only
-// the consent page gets the owner's token, and only the owner's own devices reach it.
+// agent's token): an app with none gets the engine's 401, and signs in as the agent it acts as. A
+// login in allow reaches only /mcp, with the agent token that the owner made for it. Only the
+// consent page gets the owner's token, and only the owner reaches it.
 type gate struct {
 	whois func(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error)
 	owner tailcfg.UserID
@@ -122,23 +123,35 @@ type gate struct {
 }
 
 func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	who, owner, ok := g.caller(r)
-	if r.Header.Get("Sec-Fetch-Site") == "cross-site" { // a web page on another site (CSRF)
-		who, ok = who+" (from a page on another site)", false
-	}
-	consent := r.URL.Path == consentPath // decoded, as the engine matches it
-	if consent && !owner {
-		who, ok = who+" (the consent page answers only the owner)", false
-	}
-	if !ok {
-		log.Printf("denied %s %s from %s", r.Method, r.URL.Path, who)
-		http.Error(w, "forbidden: this Ken answers only its owner's devices (ken-net serve --allow adds more logins), and its consent page only the owner", http.StatusForbidden)
+	// a control character: the engine's router reads /connect\n as /connect, so no path check here holds
+	if strings.ContainsFunc(r.URL.Path+r.URL.RawPath, func(c rune) bool { return c < 0x20 || c == 0x7f }) {
+		http.Error(w, "bad request: a control character in the path", http.StatusBadRequest)
 		return
 	}
-	if consent {
+	who, owner, ok := g.caller(r)
+	switch {
+	case !ok:
+	case otherPage(r):
+		who, ok = who+" (from another web page)", false
+	case !owner && r.URL.Path != "/mcp": // decoded, as the engine matches it
+		who, ok = who+" (a login in --allow reaches only /mcp)", false
+	}
+	if !ok { // only the first segment: a path can hold a token (/t/<token>/...)
+		log.Printf("denied %s %q from %s", r.Method, "/"+strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)[0], who)
+		http.Error(w, "forbidden: this Ken answers only its owner's devices; a login in ken-net serve --allow reaches only /mcp", http.StatusForbidden)
+		return
+	}
+	if r.URL.Path == consentPath {
 		r.Header.Set("Authorization", "Bearer "+g.token)
 	}
 	g.proxy.ServeHTTP(w, r)
+}
+
+// otherPage is true for a request from a web page of another site or port (CSRF). A browser sends
+// same-origin for the page's own form, and none for an address that an app opens; a program sends no header.
+func otherPage(r *http.Request) bool {
+	s := r.Header.Get("Sec-Fetch-Site")
+	return s != "" && s != "same-origin" && s != "none"
 }
 
 func (g *gate) caller(r *http.Request) (who string, owner, ok bool) {
@@ -167,12 +180,12 @@ func proxyTo(target *url.URL, tr http.RoundTripper) *httputil.ReverseProxy {
 }
 
 // loopbackOnly refuses what a web page in a browser on this machine could send: a request from a
-// page on another site, and a Host that is not a loopback name (DNS rebinding). The engine makes
-// the same two checks when it has no token.
+// page of another site, and a Host that is not a loopback name with a port (DNS rebinding). The engine
+// makes the same two checks when it has no token.
 func loopbackOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, _ := net.SplitHostPort(r.Host)
-		if r.Header.Get("Sec-Fetch-Site") == "cross-site" || (host != "127.0.0.1" && host != "localhost" && host != "::1") {
+		if otherPage(r) || (host != "127.0.0.1" && host != "localhost" && host != "::1") {
 			http.Error(w, "forbidden: use http://127.0.0.1 from a program on this machine, not a web page", http.StatusForbidden)
 			return
 		}
@@ -198,6 +211,9 @@ func serve(args []string) error {
 	target, err := url.Parse(up)
 	if err != nil || target.Host == "" {
 		return fmt.Errorf("--upstream %q is not an address like http://127.0.0.1:8765", up)
+	}
+	if err := checkGate(target); err != nil {
+		return err
 	}
 	allow := map[string]bool{}
 	for _, a := range strings.Split(*allowFlag, ",") {
@@ -233,6 +249,20 @@ func serve(args []string) error {
 	log.Printf("https://%s/mcp goes to %s, for the devices of %s", domain, up, who)
 	g := &gate{whois: lc.WhoIs, owner: st.Self.UserID, allow: allow, token: token, proxy: proxyTo(target, nil)}
 	return serveUntil(ctx, ln, g)
+}
+
+// checkGate asks the engine for an owner route with no token. It must answer 401: an engine with no
+// token takes each call from ken-net as the owner's, so each login in --allow would be the owner.
+func checkGate(target *url.URL) error {
+	res, err := (&http.Client{Timeout: 10 * time.Second}).Get(target.JoinPath("today").String())
+	if err != nil {
+		return fmt.Errorf("the engine at %s does not answer (%v). Start it first", target, err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		return fmt.Errorf("the engine at %s answers GET /today with no token (%s, not 401 Unauthorized): it has no token, so it would take each call from ken-net as the owner's. Set http.token and restart the engine", target, res.Status)
+	}
+	return nil
 }
 
 func connect(args []string) error {

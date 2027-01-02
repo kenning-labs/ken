@@ -35,7 +35,8 @@ Or put the binary in another folder on your PATH.
    certificate can take a minute.
 
 `ken-net serve` reads `http.host`, `http.port` and `http.token` from `$KEN_HOME/config.yaml` (default
-`~/.ken/config.yaml`). It does not start without `http.token` (`ken init` writes one). A host `*` or `0.0.0.0` means `127.0.0.1`. `--upstream http://127.0.0.1:9000` sets another
+`~/.ken/config.yaml`). It does not start without `http.token` (`ken init` writes one), and it does not start
+when the engine answers a call with no token (it must answer `401`). A host `*` or `0.0.0.0` means `127.0.0.1`. `--upstream http://127.0.0.1:9000` sets another
 engine address. `--name` sets another node name (default `ken`).
 
 For now, keep `ken-net serve` open in a terminal. A later version starts it with `ken service`.
@@ -81,16 +82,18 @@ address and the login.
 - The consent page (`/connect`) answers only the devices of the node's owner. There `ken-net serve` puts the
   owner's token (`http.token`) in place of any `Authorization` header, so the engine knows the owner. Any other
   caller gets `403` from `ken-net serve`, and the call does not reach the engine.
-- A login in `--allow` uses `/mcp` with an agent token that you make for it (`ken token add`). It never reaches
-  the consent page.
-- Both commands refuse a call from a web page on another site. `ken-net connect` also refuses a `Host` that is
-  not `127.0.0.1`, `localhost` or `[::1]`, so a web page cannot reach it by a DNS trick.
+- A login in `--allow` reaches only `/mcp`, with an agent token that you make for it (`ken token add`). Each
+  other path gives it `403`, the consent page too.
+- Both commands refuse a call from a web page of another site or another port (a `Sec-Fetch-Site` header that is
+  not `same-origin` or `none`). `ken-net connect` also refuses a `Host` that is not `127.0.0.1`, `localhost` or
+  `[::1]` with a port, so a web page cannot reach it by a DNS trick. `ken-net serve` refuses a path with a control
+  character (`400`).
 
 ## Security, in plain words
 
-- A program on your devices gets only the rights of its own sign-in or token. But each program on your devices
-  can open the consent page, as each program on the Mac can. Run `ken-net connect` only on a machine that you
-  trust.
+- The sign-in names the agent for each app that you connect. It is not a wall against a hostile program on your
+  own devices: any program (or another OS user) there can open the consent page and approve itself as You, as
+  any program on the Mac that runs Ken can. Run `ken-net connect` only on a machine that you trust.
 - Tailscale access controls can limit which devices reach the node `ken`: admin console, **Access controls**.
 - The node key is in `$KEN_HOME/tsnet` (`tsnet-client` for `ken-net connect`), in a folder only you can read.
   Keep it private. To log a node out, remove the device in the admin console, then delete its folder.

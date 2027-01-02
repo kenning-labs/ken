@@ -95,9 +95,10 @@ async def test_an_app_route_falls_back_to_the_index_and_a_missing_file_does_not(
         for path in ("/ledger", "/ledger/people/mira-tan", "/settings/", "/login"):
             r = await c.get(path)
             assert r.status_code == 200 and r.text == INDEX and r.headers["cache-control"] == "no-cache", path
-        for path in ("/assets/gone-123.js", "/favicon.ico", "/assets/..%2F..%2Fsecret.txt", "/%00x"):
+        for path in ("/assets/gone-123.js", "/favicon.ico", "/assets/..%2F..%2Fsecret.txt"):
             r = await c.get(path)
             assert r.status_code == 404 and "not for the web" not in r.text, path
+        assert (await c.get("/%00x")).status_code == 400      # a control character: refused before any route
 
 
 async def test_the_engine_routes_are_unchanged(world):

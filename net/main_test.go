@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -61,6 +62,20 @@ func TestGate(t *testing.T) {
 		{"a tagged node", tagged, "/mcp", nil, 403, ""},
 		{"whois fails", func(context.Context, string) (*apitype.WhoIsResponse, error) { return nil, errors.New("no peer") }, "/mcp", nil, 403, ""},
 		{"a page on another site", sasha, "/connect", http.Header{"Sec-Fetch-Site": {"cross-site"}}, 403, ""},
+		{"a page on the same site, another port", sasha, "/connect", http.Header{"Sec-Fetch-Site": {"same-site"}}, 403, ""},
+		{"the consent page's own form", sasha, "/connect", http.Header{"Sec-Fetch-Site": {"same-origin"}}, 200, "Bearer test-token"},
+		{"an address that an app opens", sasha, "/connect", http.Header{"Sec-Fetch-Site": {"none"}}, 200, "Bearer test-token"},
+		{"a newline in the path", sasha, "/connect%0A", nil, 400, ""}, // the engine's router reads it as /connect
+		{"a NUL in the path", artem, "/connect%00", agent, 400, ""},
+		{"a tab in the path", sasha, "/mcp%09", nil, 400, ""},
+		{"an --allow login on /mcp with its agent name", artem, "/mcp?agent=writer", agent, 200, "Bearer agent-token"},
+		{"an --allow login on /register", artem, "/register", nil, 403, ""},
+		{"an --allow login on /authorize", artem, "/authorize?client_id=x", nil, 403, ""},
+		{"an --allow login on the OAuth metadata", artem, "/.well-known/oauth-authorization-server", nil, 403, ""},
+		{"an --allow login on an owner route", artem, "/tokens", agent, 403, ""},
+		{"a WhoIs with no node", func(context.Context, string) (*apitype.WhoIsResponse, error) {
+			return &apitype.WhoIsResponse{UserProfile: &tailcfg.UserProfile{ID: owner, LoginName: "sasha@x"}}, nil
+		}, "/mcp", nil, 403, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -75,9 +90,9 @@ func TestGate(t *testing.T) {
 			if w.Code != c.want {
 				t.Fatalf("status %d, want %d", w.Code, c.want)
 			}
-			if c.want == 403 {
+			if c.want >= 400 {
 				if calls != 0 {
-					t.Fatal("a denied request reached the engine")
+					t.Fatal("a refused request reached the engine")
 				}
 				return
 			}
@@ -88,6 +103,42 @@ func TestGate(t *testing.T) {
 				t.Errorf("the engine saw Host %q, want %q", gotHost, target.Host)
 			}
 		})
+	}
+}
+
+// A refused call logs only the first segment of its path: /t/<token>/... holds a token.
+func TestDenyLogHoldsNoToken(t *testing.T) {
+	var out strings.Builder
+	log.SetOutput(&out)
+	defer log.SetOutput(os.Stderr)
+	g := &gate{whois: caller(2, "eve@x"), owner: owner, token: "test-token", proxy: http.NotFoundHandler()}
+	g.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/t/owner-secret/today", nil))
+	if strings.Contains(out.String(), "owner-secret") || !strings.Contains(out.String(), `"/t"`) {
+		t.Errorf("log: %q", out.String())
+	}
+}
+
+// The engine must answer an owner route with no token with 401: with no token it takes each call
+// from ken-net as the owner's.
+func TestCheckGate(t *testing.T) {
+	status := http.StatusUnauthorized
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/today" || r.Header.Get("Authorization") != "" {
+			t.Errorf("the probe asked %s with Authorization %q", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		w.WriteHeader(status)
+	}))
+	target, _ := url.Parse(engine.URL)
+	if err := checkGate(target); err != nil {
+		t.Errorf("a 401: %v", err)
+	}
+	status = http.StatusOK // an engine with no token
+	if err := checkGate(target); err == nil || !strings.Contains(err.Error(), "http.token") {
+		t.Errorf("a 200: %v", err)
+	}
+	engine.Close()
+	if err := checkGate(target); err == nil || !strings.Contains(err.Error(), "does not answer") {
+		t.Errorf("no engine: %v", err)
 	}
 }
 
@@ -141,6 +192,12 @@ func TestLoopbackOnly(t *testing.T) {
 		{"[::1]:9911", "", 200},
 		{"evil.example:9911", "", 403},
 		{"127.0.0.1:9911", "cross-site", 403},
+		{"127.0.0.1:9911", "same-site", 403},
+		{"127.0.0.1:9911", "same-origin", 200},
+		{"127.0.0.1:9911", "none", 200},
+		{"127.0.0.1", "", 403}, // no port: not the address a browser sends to ken-net connect
+		{"localhost", "", 403},
+		{"evil.example", "", 403},
 	} {
 		r := httptest.NewRequest("POST", "/mcp", nil)
 		r.Host = c.host

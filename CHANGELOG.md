@@ -98,11 +98,14 @@
     It lets a call go on only from a device of the node's owner (Tailscale `WhoIs`) or a login in `--allow`. It
     adds no token: each call keeps its own `Authorization` header, so each app signs in as one agent. Only the
     owner's devices reach the consent page (`/connect`), and there `ken-net serve` adds the owner's `http.token`.
-    It does not start without `http.token`.
+    A login in `--allow` reaches only `/mcp`. It does not start without `http.token`, or when the engine answers
+    a call with no token.
   - `ken-net connect`: on another machine, `http://127.0.0.1:8765/mcp` goes to `ken-net serve`. An app (or
     `ken-tui`) signs in there: the browser opens the consent page one time. Pick You for your own `ken-tui`, or
     an agent for another app.
   - `ken-net status`: the node, its tailnet address and its login. See `net/README.md`.
+- The engine refuses a request whose path has a control character (`400`), before any route. Before, the router
+  read `/connect%0A` as `/connect`.
 - The Claude Code hooks send their reports to Ken Cloud. When the runner finds `ken-tui` (next to the `ken` package,
   or on PATH), each sync runs `ken-tui call tell` and `ken-tui call clarify` with the app's Ken Cloud sign-in. With
   no `ken-tui`, a sync goes to the engine on this machine, as before. Each line of `hooks.log` says which way the

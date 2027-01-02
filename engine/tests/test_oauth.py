@@ -342,6 +342,15 @@ async def test_only_the_owner_may_answer(app):
         assert r.status_code == 404                                             # once
 
 
+async def test_a_path_with_a_control_character_reaches_no_route(app):
+    async with _client(app) as c:
+        rid = await _authorize(c, await _register(c))
+        for path in ("/connect%0A", "/connect%00", "/connect%09", "/mcp%0A", "/t/x%7F/connect"):   # /connect\n matched /connect
+            r = await c.get(f"{path}?request={rid}", headers=OWNER)
+            assert r.status_code == 400, path
+        assert (await c.get(f"/connect?request={rid}")).status_code == 200                # the page still waits
+
+
 async def test_cancel_a_bad_name_and_a_taken_name(app):
     await principals.add("hq", ["read"])
     async with _client(app) as c:

@@ -158,57 +158,6 @@ async def test_a_forget_blanks_the_values_and_ends_the_history(tmp_path):
     assert h["what"] == "created"                                               # the old life is not her history
 
 
-async def test_an_old_database_gets_its_history_once(tmp_path):
-    await _setup(tmp_path)
-    t = [local_ms("2026-11-20T10:00") + i * 60_000 for i in range(8)]
-    ev = '[{"ref": "slack:1", "source": "slack"}]'
-    log = [{"at": t[1], "by": "agent_inferred", "note": "proposed by ken", "who": "coder", "card": "c1"},
-           {"at": t[2], "by": "user_instructed", "note": "approved by you", "who": "owner", "prev": "Ruth v1"}]
-    old = [
-        (("INSERT INTO structured (id, kind, subject, content, evidence, confidence, provenance, changelog, updated_at) "
-          "VALUES ('people.ruth', 'people.ruth', 'Ruth', 'Ruth v2', ?, 0.8, 'user_instructed', ?, ?)"), (ev, json.dumps(log), t[2])),
-        (("INSERT INTO structured (id, kind, subject, content, provenance, updated_at) "
-          "VALUES ('projects.docs', 'projects.docs', '', 'The docs.', 'user_stated', ?)"), (t[0],)),
-        ("INSERT INTO links (src, dst, rel, evidence, at) VALUES ('people.ruth', 'projects.docs', 'member', '[]', ?)", (t[1],)),
-        (("INSERT INTO tasks (id, text, status, deadline, owner, completed_at, provenance, evidence, created_at) "
-          "VALUES ('t1', 'ship it', 'done', ?, 'people.ruth', ?, 'user_stated', '[]', ?)"), (t[7] * 2, t[5], t[0])),
-        (("INSERT INTO tasks (id, text, status, drop_reason, completed_at, provenance, created_at) "
-          "VALUES ('t2', 'old idea', 'dropped', 'no time', ?, 'user_stated', ?)"), (t[6], t[0])),
-        ("INSERT INTO tasks (id, text, status, provenance, created_at) VALUES ('t3', 'write intro', 'open', 'user_stated', ?)", (t[0],)),
-        ("INSERT INTO task_deps (task, depends_on, at) VALUES ('t1', 't3', ?)", (t[3],)),
-        ("INSERT INTO events (id, summary, at, provenance, evidence) VALUES ('e1', 'met Ruth', ?, 'user_stated', '[]')", (t[1],)),
-        ("INSERT INTO events (id, summary, at, provenance, evidence) VALUES ('e2', 'the launch', ?, 'user_stated', '[]')",
-         (local_ms("2999-01-01T10:00"),)),                                            # ahead, with no audit row
-    ]
-    audit = [("task_added", "t1", "by ken: added", t[0], "owner"), ("rescheduled", "t1", f"by ken: {t[7] * 2}", t[3], "coder"),
-             ("linked", "t1", "by ken: depends on t3", t[3], "coder"), ("assigned", "t1", "by ken: people.ruth", t[4], "owner"),
-             ("completed", "t1", "by ken: marked done", t[5], "owner"), ("event_logged", "e1", "by ken: logged", t[1], "owner"),
-             ("forget_fast_track", "preferences.tone", "by ken: retired (fast-track)", t[6], "owner"),
-             ("complete_noop", "t3", "by ken: not open", t[6], "owner")]                # not a change
-    async with db.get_db() as c:
-        for sql, args in old:
-            await c.execute(sql, args)
-        for kind, ref, reason, at, who in audit:
-            await c.execute("INSERT INTO audit (id, kind, ref, reason, at, principal) VALUES (?,?,?,?,?,?)",
-                            (new_id(), kind, ref, reason, at, who))
-        await c.execute("DELETE FROM kv WHERE key='changes_backfilled'")              # a database from before it
-        await c.commit()
-    await db.init_db()
-    await db.init_db()                                                                # once only
-    assert await _projection() == await _ledger()
-    assert (await _rows("events", "e2"))[0]["at"] <= now_ms()                          # logged by now, not in 2999
-    out = json.loads(await mcp_server.changes(since="2026-11-20", now=t[7]))
-    assert sorted((r["entry"], r["change"], r["who"]) for r in out["changes"]) == sorted([
-        ("ruth", "created", "coder"), ("ruth", "updated", "owner"), ("ruth", "linked", None), ("docs", "created", None),
-        ("ship it", "created", "owner"), ("ship it", "rescheduled", "coder"), ("ship it", "linked", "coder"),
-        ("ship it", "assigned", "owner"), ("ship it", "done", "owner"), ("old idea", "created", None),
-        ("old idea", "dropped", None), ("write intro", "created", None), ("met Ruth", "created", "owner"),
-        ("tone", "forgotten", "owner")])
-    history = json.loads(await mcp_server.who_is("Ruth"))["history"]
-    assert [(h["what"], h["who"], h.get("was"), h.get("card_id"), h["detail"]) for h in history] == [
-        ("updated", "owner", "Ruth v1", None, "approved by you"), ("created", "coder", None, "c1", "proposed by ken")]
-
-
 async def test_two_writers_on_one_record_each_keep_a_true_was(tmp_path):
     """Each row's `was` is the value the row before it left, also when four writers race on one record."""
     import asyncio
@@ -346,53 +295,18 @@ async def test_a_dated_write_happens_at_its_at(tmp_path, monkeypatch):
 
 
 
-async def test_the_upgrade_takes_a_forgotten_key_out_as_the_forget_left_it(tmp_path, monkeypatch):
-    """Rows from before db.unname: the key goes, but the commitment's later project and owner never replace it."""
-    await _setup(tmp_path)
-    clock = [local_ms("2020-01-01T09:00")]
-    monkeypatch.setattr(store, "now_ms", lambda: clock[0])
-    for kind, name in (("project", "Secret Merger"), ("project", "Open Day"), ("person", "Ruth Lin")):
-        await _send(OWNER, "remember", kind=kind, name=name, note=f"{name} notes.")
-        await _yes()
-    await _send(OWNER, "add_task", text="draft the memo", project="Secret Merger", owner="Ruth Lin")
-    unname = db.unname
-
-    async def blank_only(c, kind: str) -> None:                                  # a forget before db.unname (#66)
-        await c.execute("UPDATE changes SET diff='{}', evidence=NULL WHERE (tbl='structured' AND record=?1) OR (tbl='links' "
-                        "AND (json_extract(record, '$[0]')=?1 OR json_extract(record, '$[2]')=?1))", (kind,))
-    monkeypatch.setattr(db, "unname", blank_only)
-    clock[0] = local_ms("2020-01-10T09:00")
-    for kind, name in (("project", "Secret Merger"), ("person", "Ruth Lin")):
-        await _send(OWNER, "forget", kind=kind, name=name)
-        await _yes()
-    (task,) = await store.open_tasks()
-    given = task.owner                                                           # the name the forget wrote
-    clock[0] = local_ms("2020-01-20T09:00")
-    await store.set_task_project(task.id, "projects.open_day")
-    await _send(OWNER, "assign_task", task="draft the memo", owner="Bob")
-    monkeypatch.setattr(db, "unname", unname)
-    async with db.get_db() as c:
-        await c.execute("DELETE FROM kv WHERE key='changes_unnamed'")
-        await c.commit()
-    await db.init_db()
-    for as_of in ("2020-01-05", "2020-01-15"):
-        (r,) = (await _call(OWNER, "tasks", as_of=as_of))["tasks"]
-        assert (r["project"], r["owner"]) == (None, given), as_of
-    async with db.get_db() as c:
-        diffs = [r[0] for r in await (await c.execute("SELECT diff FROM changes")).fetchall()]
-    assert not [d for d in diffs if "secret_merger" in d or "ruth_lin" in d]
-
 async def test_as_of_keeps_a_not_null_field_that_no_row_knows(tmp_path):
-    """An old save whose changelog starts with `prev` has no older provenance: the field keeps its value."""
+    """A record whose first row is an update (an old save, backfilled) has no older provenance: the field keeps
+    its value."""
     await _setup(tmp_path)
     t = local_ms("2020-01-10T10:00")
-    log = [{"at": t, "by": "user_stated", "note": "approved by you", "who": "owner", "prev": "Ruth v1"}]
     async with db.get_db() as c:
-        await c.execute("INSERT INTO structured (id, kind, subject, content, provenance, changelog, updated_at) "
-                        "VALUES ('people.ruth', 'people.ruth', 'Ruth', 'Ruth v2', 'user_stated', ?, ?)", (json.dumps(log), t))
-        await c.execute("DELETE FROM kv WHERE key='changes_backfilled'")
+        await c.execute("INSERT INTO structured (id, kind, subject, content, provenance, updated_at) "
+                        "VALUES ('people.ruth', 'people.ruth', 'Ruth', 'Ruth v2', 'user_stated', ?)", (t,))
+        await c.execute("INSERT INTO changes (tbl, record, op, diff, principal, provenance, note, at) VALUES "
+                        "('structured', 'people.ruth', 'updated', ?, 'owner', 'user_stated', 'approved by you', ?)",
+                        (json.dumps({"content": ["Ruth v1", "Ruth v2"], "provenance": [None, "user_stated"]}), t))
         await c.commit()
-    await db.init_db()
     assert (await _call(OWNER, "who_is", name="Ruth", as_of="2020-01-05"))["note"] == "Ruth v1"
 
 

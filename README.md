@@ -11,7 +11,7 @@ and [Bun](https://bun.sh) 1.3 or newer. On macOS: `brew install uv bun go` (Go i
 
 ```bash
 git clone --depth 1 https://github.com/kenning-labs/ken ~/src/ken && mkdir -p ~/.local/bin
-uv tool install --force "$HOME/src/ken/engine[mcp]"    # ken and ken-mcp; uv gets Python 3.11+ if needed
+uv tool install --force "$HOME/src/ken/engine"         # ken and ken-mcp; uv gets Python 3.11+ if needed
 (cd ~/src/ken/tui && bun install --frozen-lockfile && bun build --compile ken.tsx --outfile ~/.local/bin/ken-tui)
 ken init
 ```

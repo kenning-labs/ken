@@ -4,10 +4,8 @@ import json
 from datetime import datetime, timedelta
 
 from ken import db, mcp_server
-from ken.agents.assistant import _parse_when
-from ken.agents.base import Context
-from ken.capabilities import MemoryReader, Proposer
-from ken.captures import Captures
+from ken.assistant import Context, _parse_when
+from ken.captures import Captures, Proposer
 from ken.contracts import Provenance
 from ken.conversation import bus
 from ken.memory import store
@@ -21,7 +19,6 @@ async def _setup(tmp_path):
 
 def _cap(prov: Provenance = Provenance.USER_INSTRUCTED) -> Captures:
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="")
-    ctx.memory = MemoryReader()
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
     return Captures(ctx, parse_when=_parse_when, provenance=prov)
 

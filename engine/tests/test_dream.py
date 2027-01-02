@@ -4,10 +4,8 @@ import json
 from datetime import datetime
 
 from ken import db, dream, mcp_server
-from ken.agents.assistant import _parse_when
-from ken.agents.base import Context
-from ken.capabilities import MemoryReader, Proposer
-from ken.captures import Captures
+from ken.assistant import Context, _parse_when
+from ken.captures import Captures, Proposer
 from ken.contracts import Provenance, StructuredEntry
 from ken.conversation import bus
 from ken.llm import _run
@@ -34,7 +32,6 @@ async def _setup(tmp_path):
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="")
-    ctx.memory = MemoryReader()
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
     cap = Captures(ctx, parse_when=_parse_when, provenance=Provenance.USER_INSTRUCTED)
     await store.upsert_structured(StructuredEntry(

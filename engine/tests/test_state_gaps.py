@@ -6,10 +6,8 @@ import json
 from datetime import datetime, timedelta
 
 from ken import db, mcp_server
-from ken.agents.assistant import _parse_when, reconcile
-from ken.agents.base import Context
-from ken.capabilities import MemoryReader, Proposer
-from ken.captures import Captures
+from ken.assistant import Context, _parse_when, reconcile
+from ken.captures import Captures, Proposer
 from ken.contracts import Provenance, StructuredEntry
 from ken.conversation import bus
 from ken.memory import store
@@ -23,7 +21,6 @@ async def _setup(tmp_path):
 
 def _cap(prov: Provenance = Provenance.USER_INSTRUCTED) -> Captures:
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="")
-    ctx.memory = MemoryReader()
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
     return Captures(ctx, parse_when=_parse_when, provenance=prov)
 
@@ -173,7 +170,6 @@ async def test_the_reconciler_has_the_owner_and_assign_tools(tmp_path):
             return "ok"
     llm = _LLM()
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="hi", history=[])
-    ctx.memory = MemoryReader()
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
     await reconcile(ctx, llm=llm)
     assert "owner" in llm.tools["add_task"].parameters["properties"]
@@ -309,7 +305,6 @@ async def test_the_reconciler_records_a_dependency_from_the_users_words(tmp_path
 
     def _ctx(msg):
         ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message=msg, history=[])
-        ctx.memory = MemoryReader()
         ctx.propose = Proposer(conversation_id=bus.MAIN, author="ken")
         return ctx
 

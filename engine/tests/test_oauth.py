@@ -145,14 +145,12 @@ async def test_the_metadata_and_the_401_point_to_the_sign_in(app):
         assert meta["authorization_response_iss_parameter_supported"] is True
 
 
-async def test_registration_allows_loopback_and_the_known_callbacks_only(app):
+async def test_registration_allows_loopback_callbacks_only(app):
     async with _client(app) as c:
-        for ok in (CALLBACK, "http://127.0.0.1:9/cb", "https://claude.ai/api/mcp/auth_callback",
-                   "https://claude.com/api/mcp/auth_callback", "https://chatgpt.com/connector_platform_oauth_redirect",
-                   "https://chatgpt.com/connector/oauth/abc"):
+        for ok in (CALLBACK, "http://127.0.0.1:9/cb", "http://[::1]:7/cb"):
             await _register(c, redirect=ok)
-        for bad in ("https://evil.example/cb", "https://claude.ai/other", "http://claude.ai/api/mcp/auth_callback",
-                    "https://chatgpt.com/connector/oauth/", "http://localhost:5/cb#frag", "https://claude.ai.evil.example/api/mcp/auth_callback"):
+        for bad in ("https://evil.example/cb", "https://claude.ai/api/mcp/auth_callback", "http://claude.ai/api/mcp/auth_callback",
+                    "https://127.0.0.1/cb", "http://localhost:5/cb#frag", "http://u:p@localhost:5/cb"):
             r = await c.post("/register", json={"redirect_uris": [bad], "client_name": "x"})
             assert r.status_code == 400 and r.json()["error"] == "invalid_redirect_uri", bad
 
@@ -368,16 +366,6 @@ async def test_cancel_a_bad_name_and_a_taken_name(app):
         q = parse_qs(urlparse(r.headers["location"]).query)
         assert q["error"] == ["access_denied"] and q["state"] == ["st8"]
         assert [p["id"] for p in await principals.listing()] == ["hq"]
-
-
-async def test_a_cloud_app_goes_back_by_redirect(app):
-    async with _client(app) as c:
-        cid = await _register(c, "Claude", "https://claude.ai/api/mcp/auth_callback")
-        rid = await _authorize(c, cid, "notes", redirect="https://claude.ai/api/mcp/auth_callback")
-        page = (await c.get(f"/connect?request={rid}")).text
-        assert "Claude wants to connect" in page
-        r = await _allow(c, rid)
-        assert r.status_code == 303 and r.headers["location"].startswith("https://claude.ai/api/mcp/auth_callback?code=")
 
 
 async def test_bad_requests_to_authorize_are_refused(app):

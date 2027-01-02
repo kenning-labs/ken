@@ -2,9 +2,8 @@
 import json
 
 from ken import db, mcp_server
-from ken.agents import Proposal
 from ken.consent import gate
-from ken.contracts import Provenance
+from ken.contracts import Proposal, Provenance
 from ken.conversation import bus
 from ken.memory import store
 from ken.util import now_ms
@@ -168,16 +167,3 @@ async def test_an_act_nobody_can_perform_is_answered_failed_not_yes(tmp_path):
     card = await _only_ask()
     assert await gate.resolve(card, approved=True, conversation_id=bus.MAIN) == "act"   # closed undone
     assert [a["answer"] for a in (await _events_as("mcp:agent:slack", answers=True))["answers"]] == ["failed"]
-
-
-async def test_a_card_open_across_the_upgrade_gets_its_raiser(tmp_path):
-    await _setup(tmp_path)
-    await _inbox("act-old", "mcp:agent:a")
-    async with db.get_db() as c:                       # a card saved by the old code: no raised_by
-        await c.execute("INSERT INTO pending (ask_id, conversation_id, kind, content, author, ask_type, action_id, created_at) "
-                        "VALUES ('k1', ?, 'people.zoe', 'x', 'ken', 'belief', 'act-old', ?)", (bus.MAIN, now_ms()))
-        await c.commit()
-    await db.init_db()                                 # the next start runs the migration
-    async with db.get_db() as c:
-        (raiser,) = await (await c.execute("SELECT raised_by FROM pending WHERE ask_id='k1'")).fetchone()
-    assert raiser == "mcp:agent:a"

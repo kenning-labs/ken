@@ -443,10 +443,7 @@ def _claude_entry(claude: str, name: str, mcp: str) -> tuple[str, str, str]:
             if sep and key in ("Command", "URL"):
                 fields[key] = val.strip()
     if "URL" in fields:
-        host = urlparse(fields["URL"]).hostname or "?"
-        if host == "kenninglabs.com" or host.endswith(".kenninglabs.com"):
-            return "foreign", f"Ken Cloud ({host})", remove
-        return "unknown", f"a server at {host}", remove   # maybe this engine over HTTP: cannot tell
+        return "unknown", f"a server at {urlparse(fields['URL']).hostname or '?'}", remove   # maybe this engine over HTTP: cannot tell
     if "Command" in fields:
         command = fields["Command"]
         path = shutil.which(command) or command
@@ -487,7 +484,7 @@ def _register_claude(args) -> tuple[str | None, str]:
         _say("skip", "Claude Code not found (`claude` is not on PATH)")
         return None, by_hand
     if not found:
-        _say("no", f"ken-mcp not found — install with `pip install 'ken-engine[mcp]'`, then run: {by_hand}")
+        _say("no", f"ken-mcp not found — install Ken as the README says, then run: {by_hand}")
         return None, by_hand
     if not args.add_to_claude:
         if not sys.stdin.isatty():
@@ -518,7 +515,7 @@ def _register_claude(args) -> tuple[str | None, str]:
             _say("ok", f"added to Claude Code as the `{name}` MCP server")
             if remove_ken:
                 _say("note", "Claude Code now has two Ken servers. To use only this one, turn off `ken`\n"
-                     f"(and any claude.ai Ken connector) in /mcp, or remove it: {remove_ken}")
+                     f"in /mcp, or remove it: {remove_ken}")
             return name, by_hand
         if "already exists" not in out.lower():
             _say("no", f"`claude mcp add` failed: {out.splitlines()[-1] if out else r.returncode}\n"
@@ -621,22 +618,18 @@ def _cmd_init(args) -> int:
         _say("ok", "the terminal app reaches Ken on 127.0.0.1:8765, with a new token in config.yaml")
     step.end()
     step = _Step("Claude Code")
-    name, by_hand = _register_claude(args)
+    name, _ = _register_claude(args)
     step.end()
     step = _Step("Background")
     running = _offer_service(args)
     step.end()
-    _summary(running, have, name, by_hand)
+    _summary(running, have, name)
     return 0
 
 
-def _summary(running: bool, llm: dict, name: str | None, by_hand: str) -> None:
+def _summary(running: bool, llm: dict, name: str | None) -> None:
     """The last screen: what is true now, and what to do next."""
-    sibling = Path(sys.executable).with_name("ken-mcp")
-    mcp = str(sibling) if sibling.exists() else (shutil.which("ken-mcp") or "ken-mcp")
-    on_path = shutil.which("ken-mcp")
-    if on_path and os.path.realpath(on_path) == os.path.realpath(mcp):
-        mcp = "ken-mcp"                                            # the short name works from any shell
+    url = f"http://127.0.0.1:{config.section('http').get('port', 8765)}/mcp?agent=<name>"
     rows = [("Engine", "live in the background · starts at login" if running else "not running yet"),
             ("Data", f"{_tilde(db.db_path().parent)} (only you can read it)"),
             ("Model", _model_label(llm)),
@@ -646,7 +639,8 @@ def _summary(running: bool, llm: dict, name: str | None, by_hand: str) -> None:
         steps.append('In Claude Code, say: "set up my world".'
                      + ("" if name == "ken" else f" (There Ken is the `{name}` server.)"))
     else:
-        steps.append(f"Connect Claude Code: {by_hand}  (other apps: see the README)")
+        steps.append(f'Connect Claude Code, in each project folder: claude mcp add --transport http --scope project ken "{url}"'
+                     " (a name per folder), then /mcp and Authenticate.")
         steps.append('Then, in Claude Code, say: "set up my world".')
     head = (_c("32;1", "✓ Ken is ready.") if running and name
             else _c("33;1", "! Ken is installed. A step is left."))
@@ -657,7 +651,7 @@ def _summary(running: bool, llm: dict, name: str | None, by_hand: str) -> None:
         print(f"\n  {_c(_ACCENT, '→')} {steps[0]}")
     else:
         print("\n  " + _c("1", "Next:") + "".join(f"\n    {i}. {s}" for i, s in enumerate(steps, 1)))
-    print(f"\n  {_c('2', f'Cursor, Codex or any MCP client: add a stdio server that runs {_tilde(mcp)}')}\n")
+    print(f"\n  {_c('2', 'Another MCP client: the same address, with OAuth (the README: Connect an agent)')}\n")
 
 
 def build_parser() -> argparse.ArgumentParser:

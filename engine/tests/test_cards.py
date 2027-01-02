@@ -156,9 +156,8 @@ async def test_cards_show_only_the_kinds_the_caller_may_read(tmp_path):
 
 
 async def test_a_restaled_answer_names_the_fresh_card_and_returns_no_old_one(tmp_path):
-    from ken.agents import Proposal
     from ken.consent import gate, judge
-    from ken.contracts import StructuredEntry
+    from ken.contracts import Proposal, StructuredEntry
     await _setup(tmp_path)
     kind = "facts.dentist"
     await store.upsert_structured(StructuredEntry(id=kind, kind=kind, subject="you", content="Dr Smith"), change_note="seed")

@@ -9,13 +9,11 @@ import os
 import pytest
 
 from ken import db
-from ken.agents.assistant import reconcile
-from ken.agents.base import Context
+from ken.assistant import Context, reconcile
 from ken.contracts import Action, ActionKind
 from ken.conversation import bus
 from ken.engine import Engine
-from ken.llm import OpenAILLM, _load_args, _run, build_llm, resolve_model
-from ken.tools.base import Tool
+from ken.llm import OpenAILLM, Tool, _load_args, _run, build_llm, resolve_model
 from ken.util import new_id, now_ms
 
 
@@ -524,8 +522,8 @@ async def test_daily_cap_lets_calls_through_then_runs_as_with_no_model(cap, capl
     import httpx
 
     from ken import dream
-    from ken.agents import Proposal
     from ken.consent import gate
+    from ken.contracts import Proposal
     from ken.decisions import Decisions
     from ken.llm import DailyCapReached, capped
     from ken.memory import store

@@ -14,9 +14,8 @@ import json
 
 from . import db as _db
 from . import principals
-from .agents.assistant import READS, reconcile
-from .agents.base import Context
-from .capabilities import MemoryReader, Proposer
+from .assistant import READS, Context, reconcile
+from .captures import Proposer
 from .consent import gate
 from .contracts import ActionKind, Evidence, Provenance, Renderable, RenderableKind
 from .conversation import bus
@@ -48,11 +47,9 @@ def _provenance_of(action, p: principals.Principal | None) -> Provenance | None:
 
 
 async def reconcile_context(cid: str, message: str, action_id: str = "") -> Context:
-    """What one reconcile() turn reads: the conversation's history, the live reader, the gated
-    write path (authored "ken", carrying the action id), and the reconciler's memory preloaded."""
+    """What one reconcile() turn reads: the conversation's history, the gated write path (authored "ken", carrying the action id), and the reconciler's memory preloaded."""
     ctx = Context(conversation_id=cid, now=now_ms(), message=message)
     ctx.history = await bus.history(cid, author=_db.KEN)
-    ctx.memory = MemoryReader()
     ctx.propose = Proposer(conversation_id=cid, author=_db.KEN, action_id=action_id or None)
     for ns in READS:
         ctx.structured += await store.get_structured(ns + ".")
@@ -145,8 +142,8 @@ class Engine:
             await self._reply(cid, action.id, f"no such tool: {tool!r}", outcome="invalid")
             return
         source = str((action.meta or {}).get("source") or action.channel)
-        # a typed write needs no history, no preload: the minimal context (live memory +
-        # the gated write path), not the assistant's full chat assembly
+        # a typed write needs no history, no preload: the minimal context (the gated write path),
+        # not the assistant's full chat assembly
         ctx = Context(conversation_id=cid, now=now_ms(), message=f"{tool} {json.dumps(args, sort_keys=True)}")
         ctx.propose = Proposer(conversation_id=cid, author=_db.KEN, action_id=action.id)   # the engine's author tag
         ctx.task_id = str((action.meta or {}).get("task_id") or "")

@@ -80,7 +80,7 @@ async def test_ken_now_moves_the_lanes(tmp_path, monkeypatch):
 def test_the_calendar_names_each_weekday_of_the_next_two_weeks():
     from datetime import datetime
 
-    from ken.agents.assistant import _calendar
+    from ken.assistant import _calendar
     line = _calendar(datetime(2026, 11, 17, 16, 0))                    # noqa: DTZ001 — local, as the prompt; a Tuesday
     assert "Wed 2026-11-18" in line and "Fri 2026-11-20" in line and "Sat 2026-11-21" in line
     assert "Tue 2026-11-17" not in line and "Tue 2026-12-01" in line and "2026-12-02" not in line

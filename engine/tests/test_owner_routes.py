@@ -1,4 +1,4 @@
-"""The owner's HTTP routes: the callers and their tokens (`/tokens`), and the secret check (`/secret-check`).
+"""The owner's HTTP routes: the callers and their tokens (`/tokens`), the owner's kinds and Ask.
 Only the owner principal may use them; a new token is in one answer only and stored as its sha256."""
 import hashlib
 import json
@@ -8,23 +8,22 @@ import pytest
 
 from ken import db, mcp_server, principals
 
+from . import agent_token
+
 OWNER = {"authorization": "Bearer owner-secret"}
 AGENT = {"authorization": "Bearer agent-secret"}
 ROUTES = [("GET", "/tokens", None), ("POST", "/tokens", {"name": "coder", "rights": ["read:tasks"]}),
           ("PATCH", "/tokens/coder", {"rights": ["read"]}), ("DELETE", "/tokens/coder", None),
-          ("POST", "/secret-check", {"text": "hello"}),
           ("PUT", "/kinds/ideas", {"one": "idea", "description": "an idea", "fields": {"title": {"type": "text"}}}),
           ("POST", "/turns", {"text": "what is open?"}), ("GET", "/turns", None), ("GET", "/turns/t1", None),
           ("POST", "/turns/t1/stop", None), ("POST", "/turns/t1/thumb", {"thumb": "up"}), ("GET", "/threads", None)]
-KEY = "sk-" + "Ab3" * 12          # fictional: the shape of an API key
 
 
 @pytest.fixture
 async def client(tmp_path):
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
-    (tmp_path / "config.yaml").write_text("http:\n  agent_tokens: {agents: agent-secret}\n")
-    app = mcp_server.http_app("owner-secret", agent_tokens={"agents": "agent-secret"})
+    app = mcp_server.http_app("owner-secret")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         yield c
 
@@ -34,6 +33,7 @@ async def _send(c, method, path, body, headers):
 
 
 async def test_only_the_owner_may_use_them(client):
+    await agent_token("agents", "agent-secret")
     assert {f"{m} {p}".replace("/coder", "/{name}").replace("/t1", "/{turn_id}").replace("/ideas", "/{plural}")
             for m, p, _ in ROUTES} == mcp_server.OWNER_ROUTES   # each one is tried
     strong, _ = await principals.add("strong", list(principals.RIGHTS))     # every right is still not the owner
@@ -42,8 +42,7 @@ async def test_only_the_owner_may_use_them(client):
         assert (await _send(client, method, path, body, AGENT)).status_code == 403, path
         r = await _send(client, method, path, body, {"authorization": f"Bearer {strong}"})
         assert r.status_code == 403, path
-    assert [p["id"] for p in await principals.listing()] == ["strong"]        # the refused add made nothing
-    assert (await client.get("/t/owner-secret/tokens")).status_code == 200   # the owner's path token is the owner
+    assert [p["id"] for p in await principals.listing()] == ["agents", "strong"]   # the refused add made nothing
 
 
 async def test_a_new_token_is_shown_once_and_stored_as_its_hash(client):
@@ -71,7 +70,7 @@ async def test_a_new_token_is_shown_once_and_stored_as_its_hash(client):
 
 async def test_bad_rights_and_bad_names_are_refused_and_nothing_is_made(client):
     for body in ({"name": "coder", "rights": ["read:secrets"]}, {"name": "Bad Name", "rights": ["read"]},
-                 {"name": "owner", "rights": ["read"]}, {"name": "agents", "rights": ["read"]},
+                 {"name": "owner", "rights": ["read"]},
                  {"name": "coder", "rights": "read"}, {"name": "coder"},
                  {"name": "coder", "rights": ["read"], "platform": "x" * 41}, {"name": "coder", "rights": ["read"], "platform": 7}):
         r = await client.post("/tokens", headers=OWNER, json=body)
@@ -112,13 +111,14 @@ async def test_patch_changes_the_rights_of_every_token_and_shows_no_secret(clien
 
 
 async def test_patch_refuses_bad_rights_an_unknown_name_and_an_agent(client):
+    await agent_token("agents", "agent-secret")
     made = (await client.post("/tokens", headers=OWNER, json={"name": "writer", "rights": ["read"]})).json()
     for body in ({"rights": ["read:secrets"]}, {"rights": []}, {"rights": "read"}, {}, {"rights": ["read"], "name": "x"}):
         r = await client.patch("/tokens/writer", headers=OWNER, json=body)
         assert r.status_code == 400 and r.json()["error"], (body, r.text)
     r = await client.patch("/tokens/writer", headers=OWNER, content=b"not json")
     assert r.status_code == 400
-    for name in ("nobody", "owner", "agents"):                              # unknown, the owner, an agent in config
+    for name in ("nobody", "owner"):                                        # unknown, the owner
         assert (await client.patch(f"/tokens/{name}", headers=OWNER, json={"rights": ["read"]})).status_code == 404
     me = {"authorization": f"Bearer {made['token']}"}
     assert (await client.patch("/tokens/writer", headers=me, json={"rights": ["read", "decide"]})).status_code == 403
@@ -191,19 +191,6 @@ async def test_each_change_to_who_may_call_leaves_an_audit_row(client):
     assert made["token"] not in json.dumps(rows)                             # the secret is never written there
 
 
-async def test_the_secret_check_names_the_kind_and_never_echoes_the_text(client):
-    r = await client.post("/secret-check", headers=OWNER, json={"text": f"my key is {KEY}"})
-    assert r.status_code == 200 and r.json() == {"secret": "api_key"}
-    assert KEY not in r.text
-    r = await client.post("/secret-check", headers=OWNER, json={"text": "call Mira about the launch on Friday"})
-    assert r.json() == {"secret": None}
-    for bad in (b"my key is " + KEY.encode(), json.dumps({"text": [KEY]}).encode(), b"[" * 5000):
-        r = await client.post("/secret-check", headers=OWNER, content=bad)
-        assert r.status_code == 400 and KEY not in r.text
-    r = await client.post("/secret-check", headers=AGENT, json={"text": KEY})
-    assert r.status_code == 403 and KEY not in r.text
-
-
 async def test_an_existing_name_gets_a_token_with_its_own_rights_only(client):
     first = (await client.post("/tokens", headers=OWNER, json={"name": "coder", "rights": ["read:tasks"]})).json()
     r = await client.post("/tokens", headers=OWNER, json={"name": "coder", "rights": ["read", "decide", "as-owner"]})
@@ -241,6 +228,7 @@ async def test_with_no_token_anywhere_no_caller_is_the_owner_of_these_routes(tmp
 
 
 async def test_a_paused_agent_is_refused_on_every_call_until_the_owner_resumes_it(client):
+    await agent_token("agents", "agent-secret")
     made = (await client.post("/tokens", headers=OWNER, json={"name": "coder", "rights": ["read", "propose"]})).json()
     me = {"authorization": f"Bearer {made['token']}"}
     calls = (("GET", "/today"), ("GET", "/pending"), ("POST", "/"), ("POST", "/mcp"))
@@ -252,7 +240,7 @@ async def test_a_paused_agent_is_refused_on_every_call_until_the_owner_resumes_i
     for method, path in calls:                                               # every call, the MCP endpoint too
         r = await client.request(method, path, headers=me, content=b"hello")
         assert r.status_code == 403 and "paused by the owner" in r.text, (path, r.status_code, r.text)
-    (p,) = (await client.get("/tokens", headers=OWNER)).json()["principals"]
+    (p,) = [x for x in (await client.get("/tokens", headers=OWNER)).json()["principals"] if x["id"] == "coder"]
     assert p["paused"] and p["paused_at"] and p["rights"] == ["propose", "read"] and not p["revoked"]
     assert [t["revoked"] for t in p["tokens"]] == [False]                    # its token and rights stay
     assert (await client.patch("/tokens/coder", headers=me, json={"paused": False})).status_code == 403
@@ -260,7 +248,7 @@ async def test_a_paused_agent_is_refused_on_every_call_until_the_owner_resumes_i
     assert r.status_code == 200 and r.json() == {"name": "coder", "paused": False}
     for method, path in calls[:3]:                                           # the same token works again
         assert (await client.request(method, path, headers=me, content=b"hello")).status_code == 200, path
-    assert not (await client.get("/tokens", headers=OWNER)).json()["principals"][0]["paused"]
+    assert not any(x["paused"] for x in (await client.get("/tokens", headers=OWNER)).json()["principals"])
     for body in ({"paused": "yes"}, {"paused": True, "rights": ["read"]}):
         assert (await client.patch("/tokens/coder", headers=OWNER, json=body)).status_code == 400, body
     assert (await client.patch("/tokens/nobody", headers=OWNER, json={"paused": True})).status_code == 404

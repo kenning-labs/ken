@@ -7,9 +7,8 @@ gate's units; the pump's use of them is exercised in test_inbound.
 import json
 
 from ken import db
-from ken.agents import Proposal
 from ken.consent import gate
-from ken.contracts import Action, ActionKind, Evidence, Provenance, RenderableKind
+from ken.contracts import Action, ActionKind, Evidence, Proposal, Provenance, RenderableKind
 from ken.conversation import bus
 from ken.memory import store
 from ken.util import new_id, now_ms

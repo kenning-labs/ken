@@ -1,13 +1,13 @@
 """Who calls Ken, and what each caller may do. (ARCHITECTURE.md)
 
-A principal is one caller: the owner, an agent token from config (`http.agent_tokens`), or a
-principal made with `ken token add`. A right is one thing it may do. `allowed()` is the one
+A principal is one caller: the owner, or a principal made with `ken token add`, an agent card or
+an OAuth sign-in. A right is one thing it may do. `allowed()` is the one
 authority check, and it denies by default: an unknown caller may do nothing.
 
 The channel string stays the caller's identity on every row (`mcp:user` = the owner,
 `mcp:agent:<id>` = any other principal), so the cards a caller raised and the answers it may
-read keep working across the upgrade. Config tokens are read from config and never stored here;
-a token made with `ken token add` is stored as its sha256 only.
+read keep working across the upgrade. The owner's `http.token` is read from config and never stored
+here; every other token is stored as its sha256 only.
 """
 from __future__ import annotations
 
@@ -20,16 +20,15 @@ import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 
-from . import config, filters
 from . import db as _db
-from .util import now_ms, slug
+from . import filters
+from .util import now_ms
 
 RIGHTS = ("read", "propose", "decide", "inbox", "as-owner")
 # the kinds a right can name: `read:<kind>` reads one kind, `propose:<kind>` proposes one kind;
 # plain `read` / `propose` cover every kind (and any namespace outside this list)
 KINDS = ("tasks", "events", "people", "projects", "assets", "preferences", "facts", "decisions")
 OWNER_ID = "owner"
-AGENT_RIGHTS = frozenset({"read", "propose"})     # an agent token from config: read all, propose (as `world`)
 READ_LOG_DAYS = 90
 CLAIM_DAYS = 7                                    # an approved agent's token can be claimed this long after the yes
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -92,23 +91,17 @@ def id_of_channel(channel: str | None) -> str | None:
     return None
 
 
-def config_agents() -> set[str]:
-    """The principal ids of the agent tokens in config (`http.agent_tokens`)."""
-    return {slug(str(name)) for name, tok in (config.section("http").get("agent_tokens") or {}).items() if tok}
-
-
 async def resolve(pid: str | None) -> Principal | None:
-    """The principal and its rights, or None (no rights). A principal made with `ken token add`
-    wins over a config agent of the same id; a revoked one has no rights."""
+    """The principal and its rights, or None (no rights): a revoked or unknown one has none."""
     if not pid:
         return None
     if pid == OWNER_ID:
         return OWNER
     async with _db.get_db() as c:
         row = await (await c.execute("SELECT rights, revoked_at FROM principals WHERE id=?", (pid,))).fetchone()
-    if row is not None:
-        return None if row["revoked_at"] else Principal(pid, frozenset(json.loads(row["rights"])))
-    return Principal(pid, AGENT_RIGHTS) if pid in config_agents() else None
+    if row is None or row["revoked_at"]:
+        return None
+    return Principal(pid, frozenset(json.loads(row["rights"])))
 
 
 async def of_action(action) -> Principal | None:
@@ -131,7 +124,7 @@ class Paused(PermissionError):
 
 async def by_token(token: str) -> Principal | None:
     """The principal a stored token belongs to, or None (unknown or revoked). A paused principal raises
-    Paused. It stamps nothing: the HTTP gate calls touch() once the call has succeeded."""
+    Paused. It stamps nothing: the HTTP gate calls touch_hash() once the call has succeeded."""
     return await by_hash(_hash(token)) if token else None
 
 
@@ -148,14 +141,9 @@ async def by_hash(h: str) -> Principal | None:
     return await resolve(row["principal"]) if row else None
 
 
-async def touch(token: str) -> None:
-    """Stamp a stored token's last_used_at (at most once a minute): a call it authenticated has succeeded.
-    A refused call (403, 429) stamps nothing, so "Connected" means a call that worked."""
-    await touch_hash(_hash(token))
-
-
 async def touch_hash(h: str) -> None:
-    """touch() for a token known by its sha256 only (an OAuth grant's token row)."""
+    """Stamp the last_used_at of the stored token with sha256 `h` (at most once a minute): a call it
+    authenticated has succeeded. A refused call (403, 429) stamps nothing, so "Connected" means a call that worked."""
     now = now_ms()
     if 0 <= now - _TOUCHED.get(h, now - 60_000) < 60_000:
         return
@@ -225,8 +213,8 @@ async def add(name: str, rights: list[str] | None, platform: str = "", *, new: b
     Returns (the token, shown once; its short id)."""
     if not _NAME.match(name or ""):
         raise ValueError("a name is 1-40 characters: a-z, 0-9 and '-', starting with a letter or digit")
-    if name == OWNER_ID or name in config_agents():
-        raise ValueError(f"'{name}' is taken (the owner, or an agent token in config)")
+    if name == OWNER_ID:
+        raise ValueError(f"'{name}' is taken (the owner)")
     _check_rights(rights)
     token = secrets.token_urlsafe(32)
     now = now_ms()
@@ -252,8 +240,8 @@ async def add(name: str, rights: list[str] | None, platform: str = "", *, new: b
 
 
 async def taken(name: str) -> bool:
-    """True when `name` is live now: the owner, an agent token in config, or a principal that is not revoked."""
-    if name == OWNER_ID or name in config_agents():
+    """True when `name` is live now: the owner, or a principal that is not revoked."""
+    if name == OWNER_ID:
         return True
     async with _db.get_db() as c:
         row = await (await c.execute("SELECT 1 FROM principals WHERE id=? AND revoked_at IS NULL", (name,))).fetchone()
@@ -271,7 +259,7 @@ async def approve(name: str, rights: list[str], platform: str, *, proposed_by: s
     """The agent the owner said yes to on card `card`: live with `rights` and `platform`, and NO token (claim()
     mints it for `proposed_by`). Written on `conn`, in the gate's transaction: the gate commits. A name that is
     live now raises NameInUse before anything is written."""
-    if not _NAME.match(name or "") or name == OWNER_ID or name in config_agents():
+    if not _NAME.match(name or "") or name == OWNER_ID:
         raise NameInUse(f"the name '{name}' is taken")
     _check_rights(rights)
     if not conn.in_transaction:
@@ -296,8 +284,8 @@ async def claim(card: str, by: str) -> tuple[str, str] | None:
         row = await (await c.execute(
             "SELECT id FROM principals WHERE card=? AND proposed_by=? AND claimed_at IS NULL AND revoked_at IS NULL "
             "AND created_at >= ?", (card, by, now - CLAIM_DAYS * 86_400_000))).fetchone()
-        if row is None or row["id"] in config_agents():  # the name went to config meanwhile: no token, no claim
-            return None                                  # (the connection closes: the transaction rolls back)
+        if row is None:
+            return None
         await c.execute("UPDATE principals SET claimed_at=? WHERE id=?", (now, row["id"]))
         await c.execute("INSERT INTO tokens (hash, principal, created_at) VALUES (?,?,?)", (_hash(token), row["id"], now))
         await c.commit()

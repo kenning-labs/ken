@@ -18,7 +18,7 @@ paths). The agent writes the report; Ken never reads the session log, a tool's o
 
 The runner reaches Ken through the terminal app when it finds `ken-tui` (next to this package, or on PATH):
 `ken-tui call tell|clarify`, to the Ken that the app finds: the local engine of the Ken home first (the `http` section
-of config.yaml), else the Ken Cloud sign-in that the app keeps in the macOS Keychain. Then a report that holds a
+of config.yaml), else the app's sign-in to KEN_URL that it keeps in the macOS Keychain. Then a report that holds a
 secret is refused here, so it never leaves this machine. With no `ken-tui`, the runner reaches the engine on
 this machine as `ken decide` does: the Ken home (KEN_HOME), read at call time. No token is kept in a file, and the
 hooks log says which way each sync went. The fork's own hooks do nothing (KEN_SYNC=1).
@@ -62,7 +62,7 @@ _FILES = ("settings.local.json", "settings.json")      # install writes the firs
 
 
 def tui() -> str | None:
-    """The terminal app: the `ken-tui` binary next to this package, else on PATH. It finds the local engine or Ken Cloud."""
+    """The terminal app: the `ken-tui` binary next to this package, else on PATH. It finds the local engine or its sign-in to KEN_URL."""
     here = Path(__file__).with_name("ken-tui")
     return str(here) if os.access(here, os.X_OK) else shutil.which("ken-tui")
 

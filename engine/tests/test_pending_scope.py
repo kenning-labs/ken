@@ -2,7 +2,7 @@
 And the Inbox's readable view never doubles a task name the model wrote after its id."""
 import json
 
-from ken import db, dream, mcp_server
+from ken import db, dream, mcp_server, principals
 from ken.contracts import Provenance, StructuredEntry
 from ken.memory import store
 
@@ -13,7 +13,8 @@ from .test_dream_readable import _one_ask
 async def test_pending_shows_an_agent_only_the_cards_it_raised(tmp_path):
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
-    (tmp_path / "config.yaml").write_text("http:\n  agent_tokens: {commitments: t1, other: t2}\n")   # two agent tokens
+    for name in ("commitments", "other"):                                                  # two agents
+        await principals.add(name, ["read", "propose"])
     mine = await _raise("people.nina", "act-agent", "mcp:agent:commitments")
     other = await _raise("projects.launch", "act-user", "mcp:user")
     srv = mcp_server.build_server()

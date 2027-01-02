@@ -16,6 +16,7 @@ from datetime import datetime
 
 from . import db as _db
 from . import kinds as _kinds
+from .consent import gate
 from .contracts import DESCRIBED, NOUN, RELS, VOLATILE, Evidence, Proposal, Provenance
 from .memory import store
 from .util import (
@@ -103,6 +104,82 @@ def _twin_in(seen: set, ns: str, name: str) -> str | None:
     """A record already in this batch that IS this one: a name twin (`name_twin`: "Ken" and
     "ken"; for a person also "Lucas" and "Lucas (Tallyhouse)"; never "Ken" and "Ken GTM")."""
     return next((s_name for s_ns, s_name in seen if s_ns == ns and name_twin(ns, name, s_name)), None)
+
+
+class Proposer:
+    """The write path of one turn (conversation, author tag, the action it answers): each write is a gate
+    proposal, and the gate is the single applier. capture() is the judged path (add_task, remember_*);
+    the task edits (complete, discard, reschedule, assign, link) are fast-track for the user's own agents,
+    audited, and carded for WORLD content."""
+
+    def __init__(self, *, conversation_id: str, author: str, action_id: str | None = None) -> None:
+        self._cid = conversation_id
+        self._author = author
+        self.action_id = action_id      # the inbound action this turn answers; cards carry it
+
+    async def capture(self, proposal: Proposal, *, judge=None, message: str = "",
+                      details: dict | None = None) -> str:
+        """Route a capture proposal through the judge + consent gate. Returns the gate's
+        outcome token (the caller relays the TRUE outcome — never a claimed save)."""
+        return await gate.apply(proposal, conversation_id=self._cid, author=self._author,
+                                judge=judge, message=message, details=details,
+                                action_id=self.action_id)
+
+    async def clarify(self, card_id: str, answer: str) -> tuple[str, str]:
+        """The caller answers a question Ken held for it (gate.clarify): (outcome, text)."""
+        return await gate.clarify(card_id, answer, action_id=self.action_id)
+
+    async def volatile(self, proposal: Proposal, *, judge=None) -> bool:
+        """True when the judge says a description tells how the thing is today (gate.volatile). For an item
+        of a hydrate batch, which skips the judged path."""
+        return await gate.volatile(proposal, judge=judge)
+
+    async def complete(self, task_id: str, *, provenance=None, evidence=None) -> str:
+        """Mark a task done, by id — a fast-track, audited edit for the user's own agents;
+        WORLD content (an agent token) asks with a "done?" card instead. Returns
+        'completed', 'pending' or 'task_absent'."""
+        return await gate.apply(
+            Proposal(intent="complete", content=task_id, evidence=list(evidence or []),
+                     provenance=provenance or Provenance.AGENT_INFERRED),
+            conversation_id=self._cid, author=self._author, action_id=self.action_id)
+
+    async def discard(self, task_id: str, reason: str = "", *, provenance=None, evidence=None) -> str:
+        """Close a task as dropped (not done), by id, with the reason — a fast-track, audited edit
+        for the user's own agents; WORLD content asks with a "Discard?" card. Returns
+        'discarded', 'pending' or 'task_absent'."""
+        return await gate.apply(
+            Proposal(intent="discard", content=task_id, evidence=list(evidence or []),
+                     provenance=provenance or Provenance.AGENT_INFERRED, meta={"reason": reason}),
+            conversation_id=self._cid, author=self._author, action_id=self.action_id)
+
+    async def reschedule(self, task_id: str, when: int, *, provenance=None, evidence=None) -> str:
+        """Re-time a task, by id — a fast-track, audited edit for the user's own agents;
+        WORLD content asks with a "Reschedule?" card. Returns 'rescheduled', 'pending'
+        or 'task_absent'."""
+        return await gate.apply(
+            Proposal(intent="reschedule", content=task_id, at=when, evidence=list(evidence or []),
+                     provenance=provenance or Provenance.AGENT_INFERRED),
+            conversation_id=self._cid, author=self._author, action_id=self.action_id)
+
+    async def assign(self, task_id: str, owner: str | None, *, provenance=None, evidence=None) -> str:
+        """Hand a task to `owner` (people.<slug>, a name, or None = the user), by id — fast-track
+        and audited for the user's own agents; WORLD content asks with an "Assign?" card. Returns
+        'assigned', 'pending' or 'task_absent'."""
+        return await gate.apply(
+            Proposal(intent="assign", content=task_id, evidence=list(evidence or []),
+                     provenance=provenance or Provenance.AGENT_INFERRED, meta={"owner": owner}),
+            conversation_id=self._cid, author=self._author, action_id=self.action_id)
+
+    async def link(self, task_id: str, depends_on: str, *, remove: bool = False, provenance=None,
+                   evidence=None) -> str:
+        """Task `task_id` waits on `depends_on` (or, with remove, no longer does), by id — fast-track
+        and audited; WORLD content asks with a "Link tasks?" card. Returns 'linked', 'unlinked',
+        'cycle', 'link_absent', 'pending' or 'task_absent'."""
+        return await gate.apply(
+            Proposal(intent="link_tasks", content=task_id, evidence=list(evidence or []),
+                     provenance=provenance or Provenance.AGENT_INFERRED,
+                     meta={"depends_on": depends_on, "remove": bool(remove)}),
+            conversation_id=self._cid, author=self._author, action_id=self.action_id)
 
 
 @dataclass

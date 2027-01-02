@@ -23,7 +23,7 @@ reader of free-text `tell` reports (`reconcile()`, author tag "ken"), the nightl
 | `ui/`, `engine/src/ken/webui.py` | the web UI (React, Vite) and the engine code that serves its build |
 | `engine/src/ken/consent/` | the gate and the judge: the only path to a write |
 | `engine/src/ken/captures.py` | the typed writes behind the MCP tools |
-| `engine/src/ken/agents/assistant.py` | the reader of `tell` reports (the reconciler) |
+| `engine/src/ken/assistant.py` | the reader of `tell` reports (the reconciler) |
 | `engine/src/ken/ask.py` | Ask: the owner's chat, its message types and the Jev pick |
 | `engine/src/ken/dream.py`, `maintain.py` | the nightly check and the stale-task pass |
 | `engine/src/ken/memory/store.py`, `db.py` | the store and the schema |
@@ -38,7 +38,7 @@ The engine needs Python 3.11 or newer.
 ```bash
 cd engine
 python3.12 -m venv .venv
-.venv/bin/pip install -e '.[dev,mcp]'
+.venv/bin/pip install -e '.[dev]'
 .venv/bin/python -m pytest -q
 .venv/bin/python -m ruff check .
 ```
@@ -57,7 +57,7 @@ push for secrets.
 4. **One concern for each pull request.** Add or change the tests for the behavior you change.
 5. **A change to an MCP tool** also changes `TOOL_LABELS` in `mcp_server.py` and the tools table
    in `docs/reference.md`.
-6. **A change to the `tell` prompt** in `agents/assistant.py` needs a new run of
+6. **A change to the `tell` prompt** in `assistant.py` needs a new run of
    `ken eval reconcile`. Give the result in the pull request. A change to the judge's durable
    question (`consent/judge.py`) needs a new run of `ken eval durable`.
 7. **No agents inside the engine.** The engine runs `reconcile()`, the judge, the maintainer,
@@ -82,7 +82,7 @@ contract. In short:
   true now?), answer each with `clarify(card_id, answer)`. Keep one `source` per session: a newer card from
   the same source replaces the older card it repeats.
 - **Cards belong to the owner.** Only the owner's token can answer a card with `decide`.
-  An agent with its own token (`http.agent_tokens`) gets a card for each write.
+  An agent with its own token (`ken token add`, or an OAuth sign-in) gets a card for each write.
 - **Work your queue.** If the owner gives you commitments, call `tasks(mine=true)` at the start of each
   run, work them, and report each with `tell(text, source, task_id)`.
 - **Learn the answers.** At the start of a run, call `events(since=<your last run>, answers=true)`

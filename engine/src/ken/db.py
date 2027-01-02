@@ -12,7 +12,6 @@ import functools
 import json
 import logging
 import os
-import re
 import sqlite3
 import time
 from contextlib import asynccontextmanager, closing, contextmanager
@@ -51,7 +50,6 @@ SNAPSHOT: ContextVar[Path | None] = ContextVar("ken_snapshot", default=None)
 # the author tag of Ken's own writes (the reconciler, a typed write, the gate's own cards, the maintainer):
 # pending.author and outbox.author, an audit line ("by ken: added") and a record's save note ("proposed by ken")
 KEN = "ken"
-_KEN_WAS = "kip"                          # the tag before: _retag renames it once in each database
 
 
 @contextmanager
@@ -271,7 +269,7 @@ CREATE TABLE IF NOT EXISTS read_log (
 );
 CREATE INDEX IF NOT EXISTS idx_read_log_at ON read_log(at);
 
--- key/value: connector cursors, migration flags
+-- key/value: migration flags
 CREATE TABLE IF NOT EXISTS kv (
   key         TEXT PRIMARY KEY,
   value       TEXT,
@@ -513,15 +511,6 @@ async def init_db() -> None:
     """Create the schema. Idempotent."""
     async with get_db() as conn:
         await conn.executescript(SCHEMA)
-        # tasks.scheduled_for was both 'deadline' and 'when I work on it'; it meant the deadline.
-        # Rename it once; the work time is the new slot (never guessed from old data).
-        cur = await conn.execute("PRAGMA table_info(tasks)")
-        if "scheduled_for" in [r[1] for r in await cur.fetchall()]:
-            try:
-                await conn.execute("ALTER TABLE tasks RENAME COLUMN scheduled_for TO deadline")
-            except sqlite3.OperationalError as exc:
-                if "no such column" not in str(exc):
-                    raise                  # else another process (engine + MCP booting together) won the race
         await _add_column(conn, "tasks", "slot_start", "INTEGER")
         await _add_column(conn, "tasks", "slot_minutes", "INTEGER")
         await _add_column(conn, "tasks", "slot_by", "TEXT")
@@ -554,10 +543,6 @@ async def init_db() -> None:
         await _add_column(conn, "inbox", "principal", "TEXT")     # who sent it (principals.py); NULL on old rows
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_inbox_id ON inbox(id)")            # raise-time channel lookup
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_kind_at ON audit(kind, at)")  # card answers in a window
-        # cards open across the upgrade: their raiser from the action that raised them (best effort,
-        # once; a card re-tagged by a repeat before the upgrade keeps that later caller)
-        await conn.execute("UPDATE pending SET raised_by=(SELECT channel FROM inbox WHERE inbox.id=pending.action_id "
-                           "ORDER BY seq LIMIT 1) WHERE raised_by IS NULL AND action_id IS NOT NULL")
         await _add_column(conn, "events", "until", "INTEGER")     # when it stops mattering: hides, never deletes
         await _add_column(conn, "structured", "url", "TEXT")      # an asset's link (a sheet, a repo, a doc)
         await _add_column(conn, "audit", "principal", "TEXT")     # who a write belongs to (WHO); NULL on old rows
@@ -570,18 +555,7 @@ async def init_db() -> None:
         await _add_column(conn, "principals", "claimed_at", "INTEGER")  # when its proposer took its token
         await _add_column(conn, "changes", "valid_from", "INTEGER")   # NULL on older rows: their `at`
         await _add_column(conn, "chat_turns", "unsearched", "INTEGER")  # NULL = in the search index
-        # the connector layer is gone (agents fetch through their own tools), and so are the
-        # chat-client tables nothing read and the Today panel's `views`; drop them on a DB that
-        # still has them. Idempotent.
-        for t in ("raw_events", "metrics", "notes", "conversations", "channel_cursors", "agent_log", "views"):
-            await conn.execute(f"DROP TABLE IF EXISTS {t}")
         await conn.commit()
-        await _once(conn, "changes_backfilled", _backfill_changes)
-        await _once(conn, "author_retagged", _retag)        # after the backfill: its rows come from the old logs
-        await _once(conn, "changes_unnamed", _unname_forgotten)
-        from .memory import store  # store imports this module
-        if await _once(conn, "bus_unsaid", store.forgotten_before):
-            await checkpoint()                              # the blanked words leave -wal too
         if fts5():
             await _once(conn, "search_filled", _fill_search)
         else:
@@ -590,10 +564,6 @@ async def init_db() -> None:
         for p in db_path().parent.glob("*.as-of.db*"):
             if p.stat().st_mtime < time.time() - 3600:
                 p.unlink(missing_ok=True)
-
-
-_TASK_EDITS = ("task_added", "completed", "discarded", "rescheduled", "assigned", "linked", "unlinked",
-               "event_logged", "consent_approve_forget", "forget_fast_track")
 
 
 async def _once(conn, key: str, step):
@@ -610,69 +580,6 @@ async def _once(conn, key: str, step):
     except BaseException:
         await conn.rollback()
         raise
-
-
-async def _backfill_changes(conn) -> int:
-    """The change rows that the old logs allow, oldest first. A record's changelog gives each save (content,
-    provenance, who, card, note). The audit trail gives the commitment edits, the events, the dependencies
-    and the forgets. The links, and the fields Ken kept no history of, come from their rows as they are now.
-    Who is NULL where Ken did not keep it (before #55)."""
-    rows = await _old_changes(conn)
-    rows.sort(key=lambda r: r[-1])                         # by when; a record's own rows keep their order
-    await conn.executemany("INSERT INTO changes (tbl, record, op, diff, principal, card, provenance, note, at) "
-                           "VALUES (?,?,?,?,?,?,?,?,?)", rows)
-    return len(rows)
-
-
-async def _retag(conn) -> int:
-    """The author tag of Ken's own writes (KEN), in the rows from before it had this value: only where the
-    engine wrote the tag itself, as a whole value or at a fixed place in a line of its own. Never the text of a
-    record, a card, a message or an Ask turn. Returns how many rows changed."""
-    was, now = _KEN_WAS, KEN
-    said = f"proposed by {was}"                             # a record's save note, alone or after "; "
-    last = f"; {said}"
-    n = 0
-    for sql, more in (                                      # ?1 = the tag before, ?2 = the tag now
-        ("UPDATE pending SET author=?2 WHERE author=?1", ()),
-        # an act card's arguments, as json.dumps wrote them: the open card of a task is found by this text
-        ("UPDATE pending SET meta=replace(meta, ?3, ?4) WHERE ask_type='act' AND instr(meta, ?3)",
-         (f'"via": "{was}"', f'"via": "{now}"')),
-        ("UPDATE outbox SET author=?2 WHERE author=?1", ()),
-        # an audit line: "by <tag>" or "by <tag>: <detail>"
-        ("UPDATE audit SET reason='by ' || ?2 || substr(reason, length(?3) + 1) WHERE reason=?3 OR substr(reason, 1, length(?3) + 2)=?3 || ': '",
-         (f"by {was}",)),
-        # a commitment edit that a card applied: "<tag>: <line>"
-        ("UPDATE audit SET reason=?2 || substr(reason, length(?1) + 1) WHERE kind IN ('act_done', 'act_failed') AND substr(reason, 1, length(?1) + 2)=?1 || ': '",
-         ()),
-        # a Yes to an action card: "by you; proposed by <tag>"
-        ("UPDATE audit SET reason=substr(reason, 1, length(reason) - length(?1)) || ?2 WHERE kind='act_approved' AND substr(reason, -length(?3))=?3",
-         (last,)),
-        # a card's answer: json, with the card's author
-        ("UPDATE audit SET reason=replace(reason, ?3, ?4) WHERE kind='card_outcome' AND json_valid(reason) AND json_extract(reason, '$.author')=?1",
-         (f'"author": "{was}"', f'"author": "{now}"')),
-        ("UPDATE changes SET note=substr(note, 1, length(note) - length(?1)) || ?2 WHERE tbl='structured' AND (note=?3 OR substr(note, -length(?4))=?4)",
-         (said, last)),
-        # from the time of agents inside the engine: an agent's error rows and its run counters
-        ("UPDATE audit SET ref=?2 WHERE ref=?1 AND kind IN ('agent_error', 'bad_cron')", ()),
-        ("UPDATE OR REPLACE stats SET name=substr(name, 1, length(name) - length(?1)) || ?2 WHERE name IN ('run:' || ?1, 'spoke:' || ?1)",
-         ()),
-    ):
-        n += (await conn.execute(sql, (was, now, *more))).rowcount
-    # the old changelog of a record (no longer written): the note of each save, never its `prev` text
-    for r in await (await conn.execute("SELECT id, changelog FROM structured WHERE instr(changelog, ?)", (said,))).fetchall():
-        try:
-            log = json.loads(r["changelog"])
-        except ValueError:
-            continue
-        if not isinstance(log, list):
-            continue
-        new = [{**e, "note": e["note"][:-len(was)] + now}
-               if isinstance(e, dict) and isinstance(e.get("note"), str) and (e["note"] == said or e["note"].endswith(last))
-               else e for e in log]
-        if new != log:
-            await conn.execute("UPDATE structured SET changelog=? WHERE id=?", (json.dumps(new), r["id"]))
-            n += 1
-    return n
 
 
 async def _fill_search(conn) -> int:
@@ -726,14 +633,6 @@ async def checkpoint(tries: int = 3) -> None:
         _log.error("checkpoint after a forget: %s", exc)
 
 
-async def _unname_forgotten(conn) -> int:
-    """unname() each record forgotten before a forget did it itself."""
-    kinds = await (await conn.execute("SELECT DISTINCT record FROM changes WHERE tbl='structured' AND op='deleted'")).fetchall()
-    for (kind,) in kinds:
-        await unname(conn, kind)
-    return len(kinds)
-
-
 async def unname(c, kind: str) -> None:
     """A forgotten record leaves the changes table, up to its last forget: its own rows and its links' rows
     lose their values (diff, evidence), and a commitment's row that holds its key holds in its place what the
@@ -757,92 +656,6 @@ async def unname(c, kind: str) -> None:
         d = {f: [(gave.get(rec) if f == "owner" else None) if v == kind else v for v in pair] for f, pair in d.items()}
         await c.execute("UPDATE changes SET diff=? WHERE seq=?",
                         (json.dumps({f: pair for f, pair in d.items() if pair[0] != pair[1]}), seq))
-
-
-async def _old_changes(conn) -> list[tuple]:
-    rows: list[tuple] = []
-
-    def add(tbl, record, op, diff, at, a=None, provenance=None, note=None) -> None:
-        """One row; `a` is the audit row it comes from (its principal and card)."""
-        rows.append((tbl, record, op, json.dumps(diff), a["principal"] if a else None, a["card"] if a else None,
-                     provenance, note, at))
-
-    def made(r, tbl: str, skip=()) -> dict:
-        return {f: [None, r[f]] for f in FIELDS[tbl] if r[f] is not None and f not in skip}
-
-    for s in await (await conn.execute("SELECT * FROM structured")).fetchall():
-        try:
-            log = [e for e in json.loads(s["changelog"] or "[]") if isinstance(e, dict)]
-        except ValueError:
-            log = []
-        if not log:
-            add("structured", s["id"], "created", made(s, "structured"), s["updated_at"], provenance=s["provenance"])
-        for i, e in enumerate(log):                         # the content after a save: the next save's `prev`
-            after = log[i + 1].get("prev", s["content"]) if i + 1 < len(log) else s["content"]
-            by = {"principal": e.get("who"), "card": e.get("card")}
-            if "prev" not in e:                             # the first save: the fields Ken has, as they are now
-                diff = {**made(s, "structured", ("content", "provenance")), "content": [None, after],
-                        "provenance": [None, e.get("by")]}
-            else:
-                was_by = log[i - 1].get("by") if i else None
-                diff = {**({"content": [e["prev"], after]} if e["prev"] != after else {}),
-                        **({"provenance": [was_by, e.get("by")]} if was_by != e.get("by") else {})}
-            add("structured", s["id"], "created" if "prev" not in e else "updated", diff, e.get("at") or s["updated_at"],
-                by, e.get("by"), e.get("note"))
-
-    audit: dict[str, list] = {}
-    marks = ",".join("?" * len(_TASK_EDITS))
-    for a in await (await conn.execute(f"SELECT kind, ref, reason, at, principal, card FROM audit WHERE kind IN ({marks}) "
-                                       "ORDER BY at, rowid", _TASK_EDITS)).fetchall():
-        audit.setdefault(a["ref"] or "", []).append(a)
-    for t in await (await conn.execute("SELECT * FROM tasks")).fetchall():
-        log = audit.get(t["id"], [])
-        kinds = {a["kind"] for a in log}
-        # the commitment as it was made: open, with no deadline or owner when an edit set them later
-        state = {f: t[f] for f in FIELDS["tasks"]} | {"status": "open", "drop_reason": None}
-        state |= {"deadline": None} if "rescheduled" in kinds else {}
-        state |= {"owner": None} if "assigned" in kinds else {}
-        first = next((a for a in log if a["kind"] == "task_added"), None)
-        add("tasks", t["id"], "created", {f: [None, v] for f, v in state.items() if v is not None},
-            first["at"] if first else t["created_at"], first, t["provenance"])
-        for a in log:
-            reason = (a["reason"] or "").split(": ", 1)[-1]          # "by ken: <detail>"
-            if a["kind"] in ("completed", "discarded"):
-                now = "done" if a["kind"] == "completed" else "dropped"
-                diff = {"status": [state["status"], now],
-                        **({"drop_reason": [None, t["drop_reason"]]} if now == "dropped" and t["drop_reason"] else {})}
-                state["status"] = now
-            elif a["kind"] == "rescheduled" and (m := re.search(r"(\d{12,})$", reason)):
-                diff, state["deadline"] = {"deadline": [state["deadline"], int(m.group(1))]}, int(m.group(1))
-            elif a["kind"] == "assigned":
-                owner = None if reason == "the user" else reason
-                diff, state["owner"] = {"owner": [state["owner"], owner]}, owner
-            elif a["kind"] in ("linked", "unlinked") and "depends on " in reason:
-                key = json.dumps([t["id"], reason.rsplit("depends on ", 1)[1]])
-                add("task_deps", key, "created" if a["kind"] == "linked" else "deleted", {}, a["at"], a)
-                continue
-            else:
-                continue
-            add("tasks", t["id"], "updated", diff, a["at"], a)
-        if t["status"] != state["status"]:                  # closed before Ken audited it: when it closed, by whom unknown
-            add("tasks", t["id"], "updated", {"status": [state["status"], t["status"]],
-                                              **({"drop_reason": [None, t["drop_reason"]]} if t["drop_reason"] else {})},
-                t["completed_at"] or t["created_at"])
-    audited = {r[1] for r in rows if r[0] == "task_deps"}
-    for d in await (await conn.execute("SELECT * FROM task_deps")).fetchall():
-        if (key := json.dumps([d["task"], d["depends_on"]])) not in audited:
-            add("task_deps", key, "created", {}, d["at"])
-    for e in await (await conn.execute("SELECT * FROM events")).fetchall():
-        a = next(iter(audit.get(e["id"], [])), None)
-        # no audit row: the event's own time, but never later than now (an event ahead is not made yet)
-        add("events", e["id"], "created", made(e, "events"), a["at"] if a else min(e["at"], now_ms()), a, e["provenance"])
-    for lk in await (await conn.execute("SELECT * FROM links")).fetchall():
-        add("links", json.dumps([lk["src"], lk["rel"], lk["dst"]]), "created", made(lk, "links"), lk["at"])
-    for ref, log in audit.items():
-        for a in log:
-            if a["kind"] in ("consent_approve_forget", "forget_fast_track"):
-                add("structured", ref, "deleted", {}, a["at"], a)
-    return rows
 
 
 async def _add_column(conn, table: str, column: str, decl: str) -> None:

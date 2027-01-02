@@ -11,18 +11,52 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Any
 
-from .. import config
-from ..captures import Captures
-from ..contracts import RELS, Evidence
-from ..llm import capped
-from ..tools.base import Tool
-from ..util import GLUE, family_words, title_of, when_label
-from ..util import parse_when as _parse_when
-from .base import Advice
+from . import config
+from .captures import Captures
+from .contracts import RELS, Event, Evidence, StructuredEntry, Task
+from .llm import Tool, capped
+from .memory import store
+from .util import GLUE, family_words, title_of, when_label
+from .util import parse_when as _parse_when
 
 log = logging.getLogger(__name__)
+
+
+# what a reconcile() turn reads (built by the engine) and what it returns; reconcile() never writes
+# memory: it proposes through `ctx.propose`, and the gate is the single applier
+@dataclass
+class Context:
+    conversation_id: str
+    now: int
+    structured: list[StructuredEntry] = field(default_factory=list)
+    tasks: list[Task] = field(default_factory=list)
+    events: list[Event] = field(default_factory=list)   # recent events
+    message: str = ""            # the user text
+    history: list[dict] = field(default_factory=list)   # LLM-ready [{role, content}]
+    task_id: str = ""            # set when the message is a REPORT on one task (tell with task_id)
+    action_id: str = ""          # the inbound action this turn answers (evidence ref for its captures)
+    ref: str = ""                # a caller-given evidence ref (a permalink) that outranks the action id
+    source: str = ""             # who sent it: the tell() source tag, or the channel
+    said_at: int | None = None   # ms epoch the message was SAID (tell(at=...)); None = now
+    provenance: Any = None       # the provenance this turn's writes carry (clamped by the caller's
+                                 # token ceiling); None = each capture's default
+    principal: Any = None        # the caller (principals.py): what it may propose. None = Ken itself
+    propose: Any = None          # captures.Proposer: the write path, through the gate
+
+
+@dataclass
+class Advice:
+    """No state change. Rendered to an interface."""
+    text: str
+    evidence: list[Evidence] = field(default_factory=list)
+    error: bool = False   # a loud failure (e.g. the model was unreachable) — nothing
+                          # was saved; the interface flags it (▲) and offers a retry
+    body: dict = field(default_factory=dict)   # extra structured fields for the interface
+                                               # (e.g. a brief's sections); text stays the fallback
 
 
 def _calendar(base: datetime) -> str:
@@ -530,7 +564,7 @@ async def _chat(ctx, msg, llm, judge):
     # than exact-match strip it, so a normalized message can't duplicate the turn.
     framed = msg
     if ctx.task_id:
-        task = next((t for t in await ctx.memory.open_tasks() if t.id == ctx.task_id), None)
+        task = next((t for t in await store.open_tasks() if t.id == ctx.task_id), None)
         framed = (f"This is a REPORT on the task '{task.text if task else ctx.task_id}'. Record what "
                   "happened with log_event. Then complete_task ONLY if the report states the task's "
                   "outcome has HAPPENED (decided, delivered, finished). Research, findings, options, "

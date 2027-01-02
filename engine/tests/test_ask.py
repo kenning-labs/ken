@@ -17,6 +17,8 @@ from ken.decisions import Jev
 from ken.engine import Engine
 from ken.memory import store
 
+from . import agent_token
+
 OWNER = {"authorization": "Bearer owner-secret"}
 AGENT = {"authorization": "Bearer agent-secret"}
 
@@ -58,7 +60,8 @@ async def client(tmp_path, monkeypatch):
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
     monkeypatch.setattr(ask, "_decisions", lambda: None)
-    app = mcp_server.http_app("owner-secret", agent_tokens={"agents": "agent-secret"})
+    await agent_token("agents", "agent-secret")
+    app = mcp_server.http_app("owner-secret")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         yield c
     assert not ask._RUNNING                       # every test ends with no turn working

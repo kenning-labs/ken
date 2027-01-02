@@ -5,9 +5,8 @@ import asyncio
 import json
 
 from ken import ask, db, mcp_server, principals
-from ken.agents.base import Context
-from ken.capabilities import Proposer
-from ken.captures import OUTCOME, Captures
+from ken.assistant import Context
+from ken.captures import OUTCOME, Captures, Proposer
 from ken.consent.judge import _SYSTEM as JUDGE_SYSTEM
 from ken.consent.judge import DURABLE_MIN, Decision, DecisionsJudge, JudgeError, LlmJudge, Verdict
 from ken.contracts import (

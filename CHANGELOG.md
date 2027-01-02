@@ -16,7 +16,19 @@
 - The chat's line breaks: a text with line breaks wraps line by line, a blank line is one empty row, and a list line
   keeps its indent. No row holds a line break now. Before, a line break in a row started a new line at column 0 and
   covered the row below it.
-
+- Sign in to the local Ken from an MCP app, as one agent. `ken-mcp --http` is now an OAuth 2.1 server for its own
+  `/mcp`: `claude mcp add --transport http --scope project ken "http://127.0.0.1:8765/mcp?agent=<name>"`, then
+  `/mcp` and Authenticate. The consent page picks who the app acts as: a new agent (the default, named by
+  `?agent=` or the app's name, with Read and propose, Propose only or Read only), an agent you have, or You (last).
+  The app's token acts as that agent: its writes are its cards, and its Pause and `ken token revoke` end the
+  sign-in. `http.token` and the tokens of `ken token add` work as before.
+  - New setting `http.url`: the engine's own address, the issuer of every OAuth address. Default
+    `http://127.0.0.1:<http.port>`.
+  - The page answers only the owner: a browser on this computer at a loopback host with the engine's port, or a
+    call with `http.token`. Its form refuses another site and needs a one-time nonce.
+  - Redirects: loopback `http` on any port, and the callback paths of claude.ai, claude.com and chatgpt.com.
+  - New tables `oauth_clients` and `oauth_tokens` in `ken.db` (tokens as sha256 only). An engine with no token
+    signs no app in.
 - The terminal app's console is quieter.
   - A card is one row: the question on the left, and who asks and when, in dim, on the right. The agent and the
     tag show only in the details.

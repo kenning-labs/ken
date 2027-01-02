@@ -74,8 +74,9 @@ func kenHome() string {
 	return filepath.Join(h, ".ken")
 }
 
-// readConfig gives the engine's address and the owner's token (http.token, can be empty) from
-// the engine's config.yaml.
+// readConfig gives the engine's address and the owner's token (http.token) from the engine's
+// config.yaml. The token must be there: an engine with no token takes every call from this machine,
+// so every call from ken-net, as the owner's.
 func readConfig(path string) (upstream, token string, err error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -97,12 +98,21 @@ func readConfig(path string) (upstream, token string, err error) {
 	if port == "" {
 		port = "8765"
 	}
+	if c.HTTP.Token == "" {
+		return "", "", fmt.Errorf("no http.token in %s. Set it: with no token, the engine takes each call from ken-net as the owner's", path)
+	}
 	return "http://" + net.JoinHostPort(host, port), c.HTTP.Token, nil
 }
 
+// consentPath is the engine's consent page, its one route that asks who the owner is (owner_here
+// in engine/src/ken/oauth.py): a call with the owner's token, or a call from the engine's own machine.
+// Each call from ken-net comes from that machine, so ken-net itself lets only the owner in there.
+const consentPath = "/connect"
+
 // gate lets a request go to the engine only when the caller on the tailnet is the owner of this
-// node, or a login in allow. A call with no Authorization header gets the owner's token; a call
-// with one (an agent's own token) keeps it, so that agent keeps its own rights.
+// node, or a login in allow. Each call keeps its own Authorization header (an app's OAuth token, an
+// agent's token): an app with none gets the engine's 401, and signs in as the agent it acts as. Only
+// the consent page gets the owner's token, and only the owner's own devices reach it.
 type gate struct {
 	whois func(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error)
 	owner tailcfg.UserID
@@ -112,37 +122,42 @@ type gate struct {
 }
 
 func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	who, ok := g.caller(r)
+	who, owner, ok := g.caller(r)
 	if r.Header.Get("Sec-Fetch-Site") == "cross-site" { // a web page on another site (CSRF)
 		who, ok = who+" (from a page on another site)", false
 	}
+	consent := r.URL.Path == consentPath // decoded, as the engine matches it
+	if consent && !owner {
+		who, ok = who+" (the consent page answers only the owner)", false
+	}
 	if !ok {
 		log.Printf("denied %s %s from %s", r.Method, r.URL.Path, who)
-		http.Error(w, "forbidden: this Ken answers only its owner's devices (ken-net serve --allow adds more logins)", http.StatusForbidden)
+		http.Error(w, "forbidden: this Ken answers only its owner's devices (ken-net serve --allow adds more logins), and its consent page only the owner", http.StatusForbidden)
 		return
 	}
-	if g.token != "" && r.Header.Get("Authorization") == "" {
+	if consent {
 		r.Header.Set("Authorization", "Bearer "+g.token)
 	}
 	g.proxy.ServeHTTP(w, r)
 }
 
-func (g *gate) caller(r *http.Request) (who string, ok bool) {
+func (g *gate) caller(r *http.Request) (who string, owner, ok bool) {
 	res, err := g.whois(r.Context(), r.RemoteAddr)
 	switch {
 	case err != nil:
-		return "an unknown caller (" + err.Error() + ")", false
+		return "an unknown caller (" + err.Error() + ")", false, false
 	case res.Node == nil || res.UserProfile == nil:
-		return "an unknown caller", false
+		return "an unknown caller", false, false
 	case res.Node.IsTagged():
-		return "the tagged node " + res.Node.ComputedName, false
+		return "the tagged node " + res.Node.ComputedName, false, false
 	}
 	login := res.UserProfile.LoginName
-	return login, res.UserProfile.ID == g.owner || g.allow[login]
+	owner = res.UserProfile.ID == g.owner
+	return login, owner, owner || g.allow[login]
 }
 
-// proxyTo sends each request to target with the target's Host (the engine checks the Host when it
-// has no token). FlushInterval -1: MCP streamable HTTP streams, so each write goes on at once.
+// proxyTo sends each request to target with the target's Host. FlushInterval -1: MCP streamable
+// HTTP streams, so each write goes on at once.
 func proxyTo(target *url.URL, tr http.RoundTripper) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Rewrite:       func(p *httputil.ProxyRequest) { p.SetURL(target) },
@@ -215,7 +230,7 @@ func serve(args []string) error {
 		who += ", " + *allowFlag
 	}
 	state(nodeText(st) + "url: https://" + domain + "/mcp\n")
-	log.Printf("https://%s/mcp goes to %s, for the devices of %s (owner token: %v)", domain, up, who, token != "")
+	log.Printf("https://%s/mcp goes to %s, for the devices of %s", domain, up, who)
 	g := &gate{whois: lc.WhoIs, owner: st.Self.UserID, allow: allow, token: token, proxy: proxyTo(target, nil)}
 	return serveUntil(ctx, ln, g)
 }

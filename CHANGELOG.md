@@ -95,10 +95,13 @@
 - `ken-net` (`net/`, Go): it puts the engine on your Mac on your own tailnet, the way the Rex server does. It
   embeds Tailscale, so the Mac needs no Tailscale app, and each machine logs in one time.
   - `ken-net serve`: the node `ken` answers `https://ken.<tailnet>.ts.net/mcp` and sends each call to the engine.
-    It lets a call go on only from a device of the node's owner (Tailscale `WhoIs`) or a login in `--allow`. A
-    call with no token gets the owner's `http.token`; an agent's own token stays as it is.
-  - `ken-net connect`: on a machine with no Tailscale app of your tailnet, `http://127.0.0.1:8765/mcp` goes to
-    `ken-net serve`.
+    It lets a call go on only from a device of the node's owner (Tailscale `WhoIs`) or a login in `--allow`. It
+    adds no token: each call keeps its own `Authorization` header, so each app signs in as one agent. Only the
+    owner's devices reach the consent page (`/connect`), and there `ken-net serve` adds the owner's `http.token`.
+    It does not start without `http.token`.
+  - `ken-net connect`: on another machine, `http://127.0.0.1:8765/mcp` goes to `ken-net serve`. An app (or
+    `ken-tui`) signs in there: the browser opens the consent page one time. Pick You for your own `ken-tui`, or
+    an agent for another app.
   - `ken-net status`: the node, its tailnet address and its login. See `net/README.md`.
 - The Claude Code hooks send their reports to Ken Cloud. When the runner finds `ken-tui` (next to the `ken` package,
   or on PATH), each sync runs `ken-tui call tell` and `ken-tui call clarify` with the app's Ken Cloud sign-in. With

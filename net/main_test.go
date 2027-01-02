@@ -39,26 +39,34 @@ func TestGate(t *testing.T) {
 	defer engine.Close()
 	target, _ := url.Parse(engine.URL)
 
+	agent := http.Header{"Authorization": {"Bearer agent-token"}}
+	sasha, artem, tagged := caller(owner, "sasha@x"), caller(3, "artem@x"), caller(owner, "tagged-devices", "tag:server")
 	cases := []struct {
 		name     string
 		whois    func(context.Context, string) (*apitype.WhoIsResponse, error)
+		path     string
 		header   http.Header
 		want     int
 		wantAuth string
 	}{
-		{"owner gets the owner token", caller(owner, "sasha@x"), nil, 200, "Bearer test-token"},
-		{"an agent keeps its own token", caller(owner, "sasha@x"), http.Header{"Authorization": {"Bearer agent-token"}}, 200, "Bearer agent-token"},
-		{"another user", caller(2, "eve@x"), nil, 403, ""},
-		{"a login in --allow", caller(3, "artem@x"), nil, 200, "Bearer test-token"},
-		{"a tagged node", caller(owner, "tagged-devices", "tag:server"), nil, 403, ""},
-		{"whois fails", func(context.Context, string) (*apitype.WhoIsResponse, error) { return nil, errors.New("no peer") }, nil, 403, ""},
-		{"a page on another site", caller(owner, "sasha@x"), http.Header{"Sec-Fetch-Site": {"cross-site"}}, 403, ""},
+		{"an owner device gets no token", sasha, "/mcp", nil, 200, ""},
+		{"an app keeps its own token", sasha, "/mcp", agent, 200, "Bearer agent-token"},
+		{"a login in --allow keeps its token", artem, "/mcp", agent, 200, "Bearer agent-token"},
+		{"the consent page gets the owner token", sasha, "/connect", nil, 200, "Bearer test-token"},
+		{"the owner token replaces a sent one", sasha, "/connect", agent, 200, "Bearer test-token"},
+		{"the consent page, encoded", sasha, "/%63onnect", nil, 200, "Bearer test-token"},
+		{"the consent page refuses an --allow login", artem, "/connect", agent, 403, ""},
+		{"the consent page refuses a tagged node", tagged, "/connect", nil, 403, ""},
+		{"another user", caller(2, "eve@x"), "/mcp", nil, 403, ""},
+		{"a tagged node", tagged, "/mcp", nil, 403, ""},
+		{"whois fails", func(context.Context, string) (*apitype.WhoIsResponse, error) { return nil, errors.New("no peer") }, "/mcp", nil, 403, ""},
+		{"a page on another site", sasha, "/connect", http.Header{"Sec-Fetch-Site": {"cross-site"}}, 403, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			calls, gotAuth, gotHost = 0, "", ""
 			g := &gate{whois: c.whois, owner: owner, allow: map[string]bool{"artem@x": true}, token: "test-token", proxy: proxyTo(target, nil)}
-			r := httptest.NewRequest("POST", "https://ken.tail.ts.net/mcp", strings.NewReader("{}"))
+			r := httptest.NewRequest("POST", "https://ken.tail.ts.net"+c.path, strings.NewReader("{}"))
 			for k, v := range c.header {
 				r.Header[k] = v
 			}
@@ -152,15 +160,18 @@ func TestReadConfig(t *testing.T) {
 	path := filepath.Join(dir, "config.yaml")
 	for _, c := range []struct{ yaml, up, token string }{
 		{"http:\n  host: localhost\n  port: 9911\n  token: abc\n", "http://localhost:9911", "abc"},
-		{"http:\n  host: '*'\n  port: '9911'\n", "http://127.0.0.1:9911", ""},
-		{"http:\n  host: 0.0.0.0\n", "http://127.0.0.1:8765", ""},
-		{"llm:\n  provider: x\n", "http://127.0.0.1:8765", ""},
+		{"http:\n  host: '*'\n  port: '9911'\n  token: abc\n", "http://127.0.0.1:9911", "abc"},
+		{"http:\n  host: 0.0.0.0\n  token: abc\n", "http://127.0.0.1:8765", "abc"},
 	} {
 		os.WriteFile(path, []byte(c.yaml), 0o600)
 		up, token, err := readConfig(path)
 		if err != nil || up != c.up || token != c.token {
 			t.Errorf("%q: got %q %q %v, want %q %q", c.yaml, up, token, err, c.up, c.token)
 		}
+	}
+	os.WriteFile(path, []byte("llm:\n  provider: x\n"), 0o600) // no token: the engine would take every call as the owner's
+	if _, _, err := readConfig(path); err == nil || !strings.Contains(err.Error(), "http.token") {
+		t.Errorf("no http.token: %v", err)
 	}
 	_, _, err := readConfig(filepath.Join(dir, "missing.yaml"))
 	if err == nil || !strings.Contains(err.Error(), "missing.yaml") || !strings.Contains(err.Error(), "KEN_HOME") {

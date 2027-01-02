@@ -3,7 +3,7 @@
 `ken-net` puts the Ken engine on your Mac on your own tailnet, so your other devices reach it. It embeds
 Tailscale (`tsnet`), the way the Rex server does. You do not need the Tailscale app on the Mac. It works beside
 another Tailscale on the same machine, for example the app of a company tailnet. Each machine logs in one time.
-After that, clients need no token and no OAuth.
+`ken-net` adds no token: each app signs in to Ken one time, as one agent or as you.
 
 ```
 device on your tailnet ──HTTPS──▶ ken-net serve (node "ken") ──▶ engine on 127.0.0.1:8765
@@ -35,35 +35,36 @@ Or put the binary in another folder on your PATH.
    certificate can take a minute.
 
 `ken-net serve` reads `http.host`, `http.port` and `http.token` from `$KEN_HOME/config.yaml` (default
-`~/.ken/config.yaml`). A host `*` or `0.0.0.0` means `127.0.0.1`. `--upstream http://127.0.0.1:9000` sets another
+`~/.ken/config.yaml`). It does not start without `http.token` (`ken init` writes one). A host `*` or `0.0.0.0` means `127.0.0.1`. `--upstream http://127.0.0.1:9000` sets another
 engine address. `--name` sets another node name (default `ken`).
 
 For now, keep `ken-net serve` open in a terminal. A later version starts it with `ken service`.
 
 ## Use it
 
-**A device with the Tailscale app, on the same tailnet** (a phone, a laptop): use
-`https://ken.<tailnet>.ts.net/mcp` with no token. For example:
-
-```
-claude mcp add --transport http ken https://ken.<tailnet>.ts.net/mcp
-```
-
-**A machine with no Tailscale app of your tailnet** (for example a laptop on a company tailnet): run
+**On another machine** (a laptop): run
 
 ```
 ken-net connect
 ```
 
-The first time, it writes a login link. Open it and log in with the account of your own tailnet. Then point
-the program (or its `KEN_URL`) at `http://127.0.0.1:8765/mcp`, with no token. For example:
+The first time, it writes a login link. Open it and log in with the account of your own tailnet. Then add the
+app with the local address, and sign in. For example, Claude Code:
 
 ```
-claude mcp add --transport http ken http://127.0.0.1:8765/mcp
+claude mcp add --transport http ken "http://127.0.0.1:8765/mcp?agent=<name>"
 ```
 
-When that machine runs its own engine on port 8765, use `ken-net connect --port 8766`. `--to` sets the node name of
-`ken-net serve` (default `ken`).
+Then run `/mcp` and pick Authenticate. The browser opens the consent page of your Ken one time. Pick who the app
+acts as: an agent for another app, or **You** for your own terminal app (`KEN_URL=http://127.0.0.1:8765/mcp ken-tui`).
+
+The sign-in goes to the engine's `http.url` (default `http://127.0.0.1:8765`), so keep `ken-net connect` on port
+8765. On another port (`--port 8766`, when that machine runs its own engine), the sign-in goes to the wrong engine:
+use an agent token from `ken token add` there. `--to` sets the node name of `ken-net serve` (default `ken`).
+
+**A device with the Tailscale app, on the same tailnet:** run `ken-net connect` there too. Or use
+`https://ken.<tailnet>.ts.net/mcp` with an agent token in the `Authorization` header: the sign-in does not work
+at that address.
 
 **Status:** `ken-net status` writes, for each node on this machine, whether it runs, its name, its tailnet
 address and the login.
@@ -75,16 +76,21 @@ address and the login.
 - A tagged device and a caller that Tailscale does not know always get `403 forbidden`. A device of another user
   (for example a device shared from another tailnet) gets `403` too, unless its login is in `--allow`. Each
   refused call writes one line to the log, with the login and no headers.
-- A call with no `Authorization` header gets the owner's token (`http.token`). A call with its own token (an
-  agent token from `ken token add`) keeps it, so that agent keeps only its own rights.
+- `ken-net serve` adds no token. Each call keeps its own `Authorization` header (the app's sign-in or an agent
+  token). A call with none gets `401` from the engine, and the app signs in.
+- The consent page (`/connect`) answers only the devices of the node's owner. There `ken-net serve` puts the
+  owner's token (`http.token`) in place of any `Authorization` header, so the engine knows the owner. Any other
+  caller gets `403` from `ken-net serve`, and the call does not reach the engine.
+- A login in `--allow` uses `/mcp` with an agent token that you make for it (`ken token add`). It never reaches
+  the consent page.
 - Both commands refuse a call from a web page on another site. `ken-net connect` also refuses a `Host` that is
   not `127.0.0.1`, `localhost` or `[::1]`, so a web page cannot reach it by a DNS trick.
 
 ## Security, in plain words
 
-- Each program on each of your devices on this tailnet can reach your whole Ken with your owner rights. This is
-  also true for each program on a machine that runs `ken-net connect`. To limit a program, give it its own
-  agent token.
+- A program on your devices gets only the rights of its own sign-in or token. But each program on your devices
+  can open the consent page, as each program on the Mac can. Run `ken-net connect` only on a machine that you
+  trust.
 - Tailscale access controls can limit which devices reach the node `ken`: admin console, **Access controls**.
 - The node key is in `$KEN_HOME/tsnet` (`tsnet-client` for `ken-net connect`), in a folder only you can read.
   Keep it private. To log a node out, remove the device in the admin console, then delete its folder.

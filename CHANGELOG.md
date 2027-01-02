@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- The terminal app's chat goes through Ask when the app holds the owner's token (the Ken on this machine).
+  - Every message goes to Ask (`POST /turns`, then `GET /turns/{id}` about once a second), in one thread, `tui`. The
+    old routing (a question to `find`, other text to `tell`) stays for any other token, such as the Ken Cloud
+    sign-in. The app asks `GET /threads` once when it connects, to know which one it holds.
+  - While Ken works, one dim line shows its step. `esc` stops the turn (`POST /turns/{id}/stop`). After 3 minutes
+    the app stops it and says so.
+  - The answer shows Ken's words, one dim line for each write, and the rows of a table, a group, a person or an
+    entry. Another message type shows its words only.
+  - `d` on a card sends its `card_id`. `d` on a commitment sends its title and id with your words. A card that a turn
+    raised asks y or n in the chat.
+  - When Ken refuses a message, the chat shows why, and the text stays in the input.
+- The chat's line breaks: a text with line breaks wraps line by line, a blank line is one empty row, and a list line
+  keeps its indent. No row holds a line break now. Before, a line break in a row started a new line at column 0 and
+  covered the row below it.
+
 - The terminal app's console is quieter.
   - A card is one row: the question on the left, and who asks and when, in dim, on the right. The agent and the
     tag show only in the details.

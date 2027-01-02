@@ -49,6 +49,7 @@ const home = (config?: string) => {
 // ---- 1. the data layer with KEN_URL + KEN_TOKEN ----
 const data = await import("./data.ts")
 const ken = await data.session(never)
+check(!(await data.session(never, true)).turns, "the app's token is not the owner's: no Ask, so the chat keeps find and tell")
 const add = (text: string) => ken.call("add_task", { text, source: data.SOURCE, provenance: "user" })
 for (const text of ["Build head of content", "Dentist check-up"]) {
   const r = await add(text)
@@ -231,6 +232,69 @@ await ken.call("complete_task", { task_id: receipts, source: "session hq", prove
 await app.refresh(); await app.refresh()        // the second: a read that started before the write ends first
 check(!S.close && S.msg === '"Keep the receipts" was closed elsewhere. Nothing was sent.', `closed elsewhere while its line is open: the line goes (${S.msg})`)
 tr.renderer.destroy()
+
+// ---- 5. the chat with the owner's token (http.token of the Ken home): every message goes to Ask, the engine's chat,
+// on the fake model of it.sh. A question reaches /turns and not find, the answer keeps its list, esc stops a turn, a
+// card the turn raised asks y or n, and the talk about a card sends its card_id (section 1: another token has no Ask) ----
+check(!(await inBare(KEN_HOME, () => data.session(never))).turns, "the owner's token with no ask (ken-tui call): no Ask")
+const owner = await inBare(KEN_HOME, () => data.session(never, true))          // where() runs before the first await
+check(!!owner.turns, "the owner's token of the Ken home: Ask")
+const used: string[] = []
+const spy = { ...owner, call: (tool: string, args?: object, timeout?: number) => { used.push(tool); return owner.call(tool, args, timeout) } }
+const chat = await import("./ken.tsx?ask")                  // a fresh copy of the app, on the owner's session
+const C = chat.S
+const tr2 = await createTestRenderer({ width: 60, height: 32 })
+createRoot(tr2.renderer).render(createElement(chat.App, { connect: async () => spy, open: async () => false }))
+for (let i = 0; i < 100 && (C.screen !== null || !C.synced); i++) await Bun.sleep(50)
+const key2 = async (k: string) => { tr2.mockInput.pressKey(k as any); await Bun.sleep(20); await tr2.renderOnce() }
+const say = async (s: string) => { for (const c of s) await key2(c); await key2("\r") }
+const until = async (f: () => unknown) => { for (let i = 0; i < 200 && !f(); i++) { await Bun.sleep(100); await tr2.renderOnce() } }
+const turn = (text: string) => row("SELECT * FROM chat_turns WHERE text = ?", text)
+const frame = () => tr2.captureCharFrame().split("\n")
+const pick2 = async (text: string) => {          // the cursor to the console row with this text
+  for (let i = 0; i < 12; i++) await key2("k")
+  for (let i = 0; i < 12 && !frame().some((l) => l.includes("› ") && l.includes(text)); i++) await key2("j")
+}
+await key2("\t"); await say("what projects do i have?")
+await until(() => !C.looking)
+const asked = turn("what projects do i have?")
+check(asked?.thread === "tui" && asked.status === "done" && JSON.parse(asked.steps).some((x: any) => x.tool === "tasks"),
+  `a question goes to Ask, in the app's own thread (${asked?.thread}, ${asked?.status})`)
+check(!used.includes("find") && !used.includes("tell"), `... and not to find or tell (the app called ${[...new Set(used)].join(", ")})`)
+const shown2 = frame(), at = shown2.findIndex((l) => l.includes("- Water the plants"))
+check(shown2.some((l) => l.includes("You have two open projects.")) && at > 0 && /^ {6}\S/.test(shown2[at + 1]),
+  `the answer renders, and a list line that wraps keeps its indent ("${shown2[at + 1]?.trimEnd()}")`)
+await say("wait for me")
+await until(() => turn("wait for me")?.status === "working" && C.turn)
+check(frame().some((l) => l.includes("esc stop")), "a turn at work: esc stops it")
+await key2("\x1b")
+await until(() => !C.looking)
+check(turn("wait for me")?.status === "stopped" && C.view === "chat" && C.chat.at(-1)?.text === "You stopped Ken." && frame().some((l) => l.includes("You stopped Ken.")),
+  `esc stops the turn, and the chat says so in one line (${turn("wait for me")?.status})`)
+const before = new Set(C.cards.map((c) => c.id))
+await say("add a scout agent")
+await until(() => !C.looking)
+const scout = JSON.parse(turn("add a scout agent")?.steps || "[]").map((x: any) => x.outcome).join(", ")
+check(!!C.ask && !before.has(C.ask.id) && frame().some((l) => l.includes("└ Saving a change")),
+  `a card the turn raised asks y or n in the chat (${C.ask?.q}; the write: ${scout})`)
+await key2("\t")                                           // the console
+const moving = C.cards.find((c) => c.from === "hq")!
+await pick2("Move this task"); await key2("d")
+check(C.card?.id === moving.id, "d on hq's card: the chat about it")
+await say("is monday ok?")
+await until(() => !C.looking)
+const talk = turn("is monday ok?")
+check(talk?.card_id === moving.id && talk.thread === `card:${moving.id}` && C.chat.at(-1)?.answer === "Monday works: nothing else is planned then.",
+  `the talk about a card sends its card_id (${talk?.thread})`)
+const printer = await seed("Call the printer")
+await chat.refresh()
+await key2("\t"); await pick2("Call the printer"); await key2("d")
+check(C.about?.id === printer, "d on a commitment: the chat about it")
+await say("move it to monday")
+await until(() => !C.looking)
+const about = row("SELECT text FROM chat_turns WHERE text LIKE '%move it to monday'")?.text
+check(about === `About the commitment "Call the printer" (${printer}): move it to monday`, `the talk about a commitment names it and its id (${about})`)
+tr2.renderer.destroy()
 
 for (const h of homes) rmSync(h, { recursive: true, force: true })
 console.log(failed ? `it.sh: ${failed} failed` : "it.sh: all passed")

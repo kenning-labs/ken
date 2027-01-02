@@ -1,0 +1,32 @@
+   ▄▄▀▀▀▀▄▄    ken                           console  chat
+  █   ██   █   Fri 1 Jan · synced 14:20
+   ▀▀▄▄▄▄▀▀
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   › hello
+
+  ✗ Not sent: Ask needs a model: set llm in config.yaml.
+    Your text is still in the input.
+
+   › hello
+  enter send   tab console

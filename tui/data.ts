@@ -111,7 +111,9 @@ export function where(): Where | null {
 }
 
 // ---- the session ----
-export type Ken = { call: (tool: string, args?: object, timeout?: number) => Promise<any> }
+// turns: Ask, the engine's chat (ask.py), only when this caller is the owner: an HTTP route beside /mcp with the same
+// token. turns(path) GETs it, turns(path, body) POSTs it; an answer that is not 2xx throws its error, with `said`
+export type Ken = { call: (tool: string, args?: object, timeout?: number) => Promise<any>; turns?: (path: string, body?: object) => Promise<any> }
 // the sign-in screens: screen() with the authorize link opens the browser on it; again() waits for enter. "none":
 // no Ken found, the screen that says how to set it up
 export type Ui = { screen: (s: "signin" | "signedout" | "expired" | "signedin" | "none", url?: string) => void; again: () => Promise<void> }
@@ -123,7 +125,8 @@ export async function load(ken: Ken) {
     cards: open.map(card), lately: lately(ch.changes || []) }
 }
 
-export async function session(ui: Ui): Promise<Ken> {
+// ask: find out whether this caller may use Ask (the app's chat; `ken-tui call` never needs it)
+export async function session(ui: Ui, ask = false): Promise<Ken> {
   let client: Client | null = null, signing: Promise<void> | null = null, at = where()
   if (!at) { ui.screen("none"); while (!(at = where())) await Bun.sleep(2000) }      // found once `ken init` ran
   const { url, token } = at, auth = at.oauth ? oauth(ui) : null
@@ -167,7 +170,17 @@ export async function session(ui: Ui): Promise<Ken> {
     if (!(e instanceof UnauthorizedError && auth)) throw e
     await signIn()
   }
-  return { call }
+  // Ask answers only the owner's token (the local engine's http.token, or none on a tokenless one): one GET of the
+  // thread list says whether this caller holds it. An OAuth token never reaches it
+  const turns = async (path: string, body?: object) => {
+    const r = await fetch(new URL(path, url), { method: body ? "POST" : "GET", body: body && JSON.stringify(body), signal: AbortSignal.timeout(20_000),
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { "content-type": "application/json" } : {}) } })
+    const j: any = await r.json().catch(() => ({}))
+    if (!r.ok) throw Object.assign(new Error(String(j.error || `HTTP ${r.status}`)), { said: true })
+    return j
+  }
+  const owner = ask && !auth && await turns("threads").then((j) => Array.isArray(j.threads), () => false)   // an old engine's UI page is no list
+  return owner ? { call, turns } : { call }
 }
 
 // `ken-tui call <tool> '<json args>'`: one MCP call to Ken where where() finds it, for scripts such as the Claude

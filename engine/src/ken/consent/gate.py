@@ -804,10 +804,7 @@ async def _apply(proposal, *, conversation_id: str, author: str) -> str:
         own_new = proposal.provenance in (Provenance.USER_INSTRUCTED, Provenance.USER_STATED) \
             and not any(e.kind == kind for e in await store.get_structured(kind)) \
             and not await _open_ask_for(conversation_id, kind)
-        # the owner's own kind (save_kind, the Ledger's form) lands at once, a change too. Only save_kind sends a
-        # definition with a user provenance: define_kind always sends an agent's, so an agent's kind is a card.
-        own_kind = kind.startswith("kinds.") and proposal.provenance is Provenance.USER_INSTRUCTED
-        if consent_level(kind) == "fast_track" or own_new or own_kind:
+        if consent_level(kind) == "fast_track" or own_new:
             # untrusted content must never fast-track silently, even into a fast-track
             # namespace: a WORLD-provenance preference/pattern cards like any other WORLD
             # write. KEEP is the only structured verdict that writes a new value here
@@ -911,16 +908,17 @@ async def _apply(proposal, *, conversation_id: str, author: str) -> str:
 
 
 async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = None,
-                  author: str = "you", edited: str | None = None, app: bool = False) -> str:
+                  author: str = "you", edited: str | None = None, owner_client: bool = False) -> str:
     """Close a pending ask by its stable id, on the user's decision. The applier
     is deterministic: 'approve' applies the stored write, 'reject' drops it. A
     stale, superseded, or replayed tap finds no pending row and is a safe no-op.
     Returns: 'applied' | 'rejected' | 'no_pending' | 'restaled' | 'app_only' | 'act' (an approved
     action: a task verb the gate performed, or a verb nothing can perform, closed undone).
 
-    A card that adds an agent is answered only from the Ken app (`app`: the tap came from it); from anywhere
-    else it stays open and the answer is 'app_only'. An OAuth app acts as the owner: it must never approve
-    the agent it proposed and then take its token.
+    A card that adds an agent is answered only from the owner's own client on the Ken machine (`owner_client`:
+    `ken decide`, or the owner's token `http.token`); from anywhere else it stays open and the answer is
+    'app_only'. An OAuth app signed in as You acts as the owner: it must never approve the agent it proposed
+    and then take its token.
 
     `edited` (approve only) is the user's own text, replacing the proposed value — a
     confirm-AND-correct. Because the user just authored it, the write becomes USER_STATED
@@ -946,9 +944,9 @@ async def resolve(ask_id: str, *, approved: bool, conversation_id: str | None = 
         return "no_pending"                    # held for its agent's answer (ask-back): not the owner's card yet
     if conversation_id is not None and p["conversation_id"] != conversation_id:
         return "no_pending"                    # a token resolves only its own conversation's ask
-    if p["ask_type"] == "agent" and not app:
+    if p["ask_type"] == "agent" and not owner_client:
         await _db.audit("agent_app_only", ask_id, _DECIDER.get() or "")
-        return "app_only"                      # the card stays open for the owner's tap in the app
+        return "app_only"                      # the card stays open for the owner's own client
     # what the card applies belongs to the principal that raised it, through this card (changes()); a
     # value the decider rewrote is theirs (a batch: per item, below)
     decider = _DECIDER.get() or _db.WHO.get()

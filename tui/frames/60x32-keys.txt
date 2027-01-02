@@ -4,7 +4,7 @@
 
   Console
     ↑ ↓  j k    move
-    y  n        answer the card, as in the web app
+    y  n        answer the card
     d           discuss the card or the commitment in the
     x           done; Ken asks what came of it when it mat
     ⌫           drop: Ken asks why

@@ -806,30 +806,11 @@ class Captures:
             judge=None, message=self.message, details=details)
         if out == "invalid":
             return no(str(details.get("error")))
-        then = ("make its token in the Ken app: Agents, the agent, Make its token" if p.id == _p.OWNER_ID
+        then = (f"make its token on the Ken machine: ken token add {name}" if p.id == _p.OWNER_ID
                 else "call claim_agent(card_id) once to take its token")
         return CaptureResult({"pending": f"not made yet: a card asks the owner to add the agent '{name}'. After a yes, "
                                          + then}
                              .get(out, OUTCOME.get(out, "couldn't propose that")), out)
-
-    async def save_kind(self, plural: str, name: str, fields=None, description: str = "") -> CaptureResult:
-        """The owner's own kind (the Ledger's form, PUT /kinds/<plural>): a new kind or a change to a defined one,
-        saved at once with no card after define_kind's check. A refusal is the bare reason. Only the owner: an
-        agent's kind is always a card. A built-in kind's name is reserved, so a built-in kind never changes."""
-        from .principals import OWNER_ID
-        if getattr(getattr(self.ctx, "principal", None), "id", None) != OWNER_ID:
-            return CaptureResult("only the owner saves a kind at once; an agent proposes one with define_kind", "forbidden")
-        one = str(name or "").strip().lower()
-        content = json.dumps({"one": one, "description": str(description or ""), "fields": fields}, ensure_ascii=False)
-        details: dict = {}
-        out = await self.ctx.propose.capture(
-            Proposal(intent=f"structured:kinds.{str(plural or '').strip().lower()}", content=content,
-                     evidence=self.evidence, provenance=Provenance.USER_INSTRUCTED),
-            judge=None, message=self.message, details=details)
-        if out == "invalid":
-            return CaptureResult(str(details.get("error") or "not a kind"), out)
-        return CaptureResult({"applied": f"saved the kind '{one}'", "collapsed": f"the kind '{one}' is already like this"}
-                             .get(out, OUTCOME.get(out, "couldn't save that")), out)
 
     async def forget(self, kind: str, name: str, at: str = "") -> CaptureResult:
         if str(kind).lower().strip() in ("kind", "kinds"):

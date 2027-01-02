@@ -260,15 +260,6 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
   expires_at  INTEGER NOT NULL                 -- seconds
 );
 
--- what each caller other than the owner read: one row per tool call or route, kept 90 days
-CREATE TABLE IF NOT EXISTS read_log (
-  principal   TEXT NOT NULL,
-  what        TEXT NOT NULL,                   -- the tool or the route
-  args        TEXT,                            -- json, cut at 500 characters
-  at          INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_read_log_at ON read_log(at);
-
 -- key/value: migration flags
 CREATE TABLE IF NOT EXISTS kv (
   key         TEXT PRIMARY KEY,

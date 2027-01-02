@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- A card that adds an agent is answered by the owner's own client on the Ken machine: `ken decide`, or a call with
+  the owner's token (`http.token`, which the terminal app there uses). Before, only the web UI answered it (the
+  `X-Ken-UI` header). An app signed in with OAuth, as You too, still gets `app_only`, and so does any client of an
+  engine with no token.
+  - The owner makes the token of an agent that the owner proposed with `ken token add <name>`.
+- Breaking: the web UI is gone. The terminal app is the owner's app.
+  - `ken-mcp --http` serves `/mcp`, Ask (`/turns`, `/threads`) and the OAuth sign-in. `GET /`, `/login`, `/logout`
+    and every other path answer 404 (401 with no token). The wheel no longer ships `ken/web/`.
+  - The owner's HTTP routes `GET|POST /tokens`, `PATCH|DELETE /tokens/<name>` and `PUT /kinds/<plural>` are gone.
+    Use `ken token list|add|revoke`. An agent proposes a kind with `define_kind` (a card).
+  - The MCP tool `reads` and the read log are gone. An old database keeps its `read_log` table, and Ken no longer
+    writes it.
+  - Pause and Resume of an agent were in the web UI only. An agent that was paused stays refused: `ken token revoke
+    <name>`, then `ken token add <name> --rights ...` makes it live again.
+  - The `ui:` config block (`mcp_url`, `account_url`, `bar_url`) and `KEN_APP_URL` are ignored. The last line of
+    `hydrate` is always "Your world is ready. Ask me anything about it."
 - Breaking: the parked features are gone.
   - The Dreamer and its Inbox: the MCP tools `inbox`, `inbox_chat`, `inbox_apply` and `inbox_close`, `ken dream`
     and the `dreamer:` config block. The `inbox` right is gone: a stored token that lists it still loads, and

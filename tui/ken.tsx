@@ -339,7 +339,7 @@ function noneScreen(W: number, H: number) {          // no local engine, no KEN_
 }
 function helpScreen(W: number, H: number) {
   const row = (k: string, v: string): L => [["  "], [k.padEnd(12), "b"], [v, "d"]]
-  return stack(H, [...header(W), [], [["Console", "b"]], row("↑ ↓  j k", "move"), row("y  n", "answer the card, as in the web app"), row("d", "discuss the card or the commitment in the chat"),
+  return stack(H, [...header(W), [], [["Console", "b"]], row("↑ ↓  j k", "move"), row("y  n", "answer the card"), row("d", "discuss the card or the commitment in the chat"),
     row("x", "done; Ken asks what came of it when it matters"), row("⌫", "drop: Ken asks why"), row("z", "undo"), row("tab", "chat"), row("q", "quit"), [],
     [["Chat", "b"]], row("enter", "send"), row("y  n", "answer Ken's question, when it asks one"), row("pgup pgdn", "scroll"), row("tab", "console"), [],
     [["ctrl+c quits from anywhere.", "d"]]], [[], keys([["esc", "close"]])])

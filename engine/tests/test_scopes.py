@@ -125,19 +125,6 @@ async def test_reconcile_writes_only_the_kinds_its_caller_may_propose(tmp_path):
     assert got["remember_person"] == "forbidden" and got["add_task"] != "forbidden"
 
 
-async def test_reads_by_other_callers_are_logged_and_old_rows_go(tmp_path):
-    await _world(tmp_path)
-    async with db.get_db() as c:
-        await c.execute("INSERT INTO read_log (principal, what, args, at) VALUES ('old', 'tasks', '{}', 1)")
-        await c.commit()
-    await _as(CODER, "tasks", filter="launch")
-    await _as(principals.OWNER, "tasks")
-    async with db.get_db() as c:
-        rows = [dict(r) for r in await (await c.execute("SELECT principal, what, args FROM read_log")).fetchall()]
-    assert [(r["principal"], r["what"]) for r in rows] == [("coder", "tasks")]      # the old row went; the owner is not logged
-    assert json.loads(rows[0]["args"])["filter"] == "launch"
-
-
 @pytest.mark.parametrize("right", ["read:any", "propose:any"])
 def test_any_kind_cannot_be_granted(right):
     assert not principals.valid_right(right)

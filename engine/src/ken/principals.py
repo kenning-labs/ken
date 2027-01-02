@@ -21,7 +21,6 @@ from contextlib import closing
 from dataclasses import dataclass
 
 from . import db as _db
-from . import filters
 from .util import now_ms
 
 RIGHTS = ("read", "propose", "decide", "as-owner")
@@ -29,7 +28,6 @@ RIGHTS = ("read", "propose", "decide", "as-owner")
 # plain `read` / `propose` cover every kind (and any namespace outside this list)
 KINDS = ("tasks", "events", "people", "projects", "assets", "preferences", "facts", "decisions")
 OWNER_ID = "owner"
-READ_LOG_DAYS = 90
 CLAIM_DAYS = 7                                    # an approved agent's token can be claimed this long after the yes
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
@@ -173,11 +171,11 @@ def any_token_sync() -> bool:
 
 
 class NameInUse(ValueError):
-    """POST /tokens with "new": the name already has a live principal."""
+    """`add(new=True)` (the consent page's new agent): the name already has a live principal."""
 
 
 async def _audit(kind: str, name: str, **reason) -> None:
-    """One audit row per change to who may call Ken: the owner made it (`ken token`, the web UI)."""
+    """One audit row per change to who may call Ken: the owner made it (`ken token`, a card)."""
     tok = _db.WHO.set(OWNER_ID)
     try:
         await _db.audit(kind, name, json.dumps(reason, sort_keys=True))
@@ -275,7 +273,7 @@ async def claim(card: str, by: str) -> tuple[str, str] | None:
     claimed it yet, it is not revoked and the yes is at most CLAIM_DAYS old. The token is minted now: Ken keeps
     its sha256 only. The claim and the token are one transaction: a failure leaves neither, so the claim stays
     open. Never for the owner: every owner client (an OAuth app too) is the one principal `owner`, so the owner
-    makes the token in the Ken app. None in every other case, with no reason: a refusal tells nothing."""
+    makes the token with `ken token add`. None in every other case, with no reason: a refusal tells nothing."""
     if by == OWNER_ID:
         return None
     now, token = now_ms(), secrets.token_urlsafe(32)
@@ -291,37 +289,6 @@ async def claim(card: str, by: str) -> tuple[str, str] | None:
         await c.commit()
     await _audit("agent_claimed", row["id"], card=card, by=by, token=_hash(token)[:8])
     return row["id"], token
-
-
-async def set_rights(name: str, rights: list[str]) -> bool:
-    """Change the rights of the live principal `name`, as `ken token add NAME --rights` does, with no new
-    token. False when there is no such principal, or it is revoked."""
-    if not rights:
-        raise ValueError("send at least one right; to take every right away, revoke the name")
-    _check_rights(rights)
-    async with _db.get_db() as c:
-        row = await (await c.execute("SELECT rights FROM principals WHERE id=? AND revoked_at IS NULL", (name,))).fetchone()
-        cur = await c.execute("UPDATE principals SET rights=? WHERE id=? AND revoked_at IS NULL",
-                              (json.dumps(sorted(set(rights))), name))
-        await c.commit()
-    if cur.rowcount > 0:
-        await _audit("rights", name, **{"from": json.loads(row["rights"]), "to": sorted(set(rights))})
-    return cur.rowcount > 0
-
-
-async def set_paused(name: str, paused: bool) -> bool:
-    """Pause or resume the live principal `name`. Paused, each of its tokens is refused (Paused); its rights,
-    tokens and data stay, and Resume undoes it. False when there is no such principal, or it is revoked."""
-    async with _db.get_db() as c:
-        row = await (await c.execute("SELECT paused_at FROM principals WHERE id=? AND revoked_at IS NULL", (name,))).fetchone()
-        if row is None:
-            return False
-        if bool(row["paused_at"]) == paused:
-            return True                       # already so: no change, no audit row
-        await c.execute("UPDATE principals SET paused_at=? WHERE id=?", (now_ms() if paused else None, name))
-        await c.commit()
-    await _audit("paused" if paused else "resumed", name)
-    return True
 
 
 async def listing() -> list[dict]:
@@ -354,17 +321,3 @@ async def revoke(name: str, token_id: str = "") -> bool:
     if cur.rowcount > 0:
         await _audit("token_revoked", name, token=token_id or None)
     return cur.rowcount > 0
-
-
-async def log_read(pid: str, what: str, args: dict | None = None) -> None:
-    """One row per read by a caller other than the owner: who, which tool or route, its arguments,
-    when. Rows older than READ_LOG_DAYS go. Arguments that hold a secret are kept as its kind only."""
-    now = now_ms()
-    text = json.dumps(args or {}, sort_keys=True, default=str)
-    if kind := filters.secret(text):
-        text = json.dumps({"secret": kind})
-    async with _db.get_db() as c:
-        await c.execute("INSERT INTO read_log (principal, what, args, at) VALUES (?,?,?,?)",
-                        (pid, what, text[:500], now))
-        await c.execute("DELETE FROM read_log WHERE at < ?", (now - READ_LOG_DAYS * 86_400_000,))
-        await c.commit()

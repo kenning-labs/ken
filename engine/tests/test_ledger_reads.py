@@ -14,6 +14,8 @@ from ken.engine import Engine
 from ken.memory import store
 from ken.util import local_ms, new_id, now_ms
 
+from . import running
+
 OWNER = ("owner", "mcp:user")
 CODER = ("coder", "mcp:agent:coder")
 
@@ -269,12 +271,14 @@ async def test_a_token_says_when_it_was_last_used(tmp_path, monkeypatch):
     assert (await used())["old"] == [None]
     monkeypatch.undo()
     app = mcp_server.http_app("owner-secret")
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-        assert (await c.get("/today", headers={"authorization": f"Bearer {other}"})).status_code == 403
-        assert (await c.get("/today", headers={"authorization": f"Bearer {gone}"})).status_code == 401
+    async with running(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as c:
+        assert (await c.get("/threads", headers={"authorization": f"Bearer {other}"})).status_code == 403
+        assert (await c.get("/threads", headers={"authorization": f"Bearer {gone}"})).status_code == 401
         listed = (await c.get("/tokens", headers={"authorization": "Bearer owner-secret"})).json()["principals"]
         assert {p["id"]: p["tokens"][0]["last_used_at"] for p in listed}["grok"] is None   # refused: not "Connected"
-        assert (await c.post("/", headers={"authorization": f"Bearer {other}"}, json={"text": "hi"})).status_code < 400
+        r = await c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                         headers={"authorization": f"Bearer {other}", "accept": "application/json, text/event-stream"})
+        assert r.status_code == 200, r.text
         listed = (await c.get("/tokens", headers={"authorization": "Bearer owner-secret"})).json()["principals"]
     used_at = {p["id"]: p["tokens"][0]["last_used_at"] for p in listed}
     assert used_at["grok"] and used_at["old"] is None        # a call that worked: used

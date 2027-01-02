@@ -4,20 +4,16 @@
                       app is installed; else the long-lived tick loop (== run), as scripts and services expect
   ken run             start the long-lived tick loop
   ken serve           alias of `run` — the always-on headless engine
-  ken init            first-time setup: home, database, model, Claude Code, background service
+  ken init            first-time setup: home, database, model, background service
   ken service install|uninstall|status   run the engine in the background (launchd / systemd)
   ken service install --connect          on another machine: keep `ken-net connect` running, to the Ken on your tailnet
   ken update [--check]                   install the newest release now (the service does it every hour)
   ken init-db         create the schema, then exit
   ken tick-once       run exactly one tick, then exit
   ken cards           the open consent cards
-  ken push            send the open cards to push.url (run it from a 09:00 scheduler)
   ken decide ID yes|no [--edited …]   answer one card (the same tap any client makes)
   ken token add NAME --rights read,propose | list | revoke NAME [--token ID]   callers and their tokens
   ken maintain        run the maintainer pass now
-  ken dream           run the Dreamer's night now (needs a model)
-  ken eval            the card scoreboard: approve rate per author + card type, and ignored cards
-  ken eval reconcile|context|durable   the gated evals
   ken status          the engine's heartbeat and the memory counts
   ken hook install|uninstall FOLDER   Claude Code hooks in one project: its sessions sync a short report to Ken
 
@@ -31,9 +27,7 @@ import asyncio
 import json
 import os
 import secrets
-import shlex
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -42,53 +36,6 @@ import yaml
 from . import config, db, service
 from .app import build_engine, run
 from .hook import tui as _tui
-
-
-async def eval_rows(now: int | None = None) -> dict:
-    """The scoreboard behind `ken eval`: per (author, ask_type) counts from the
-    `card_outcome` audit rows, plus `ignored` — cards still pending after 24h."""
-    from .util import now_ms
-    now = now or now_ms()
-    rows: dict = {}
-    async with db.get_db() as c:
-        cur = await c.execute("SELECT reason FROM audit WHERE kind='card_outcome'")
-        for (reason,) in await cur.fetchall():
-            try:
-                d = json.loads(reason)
-            except (json.JSONDecodeError, TypeError):
-                continue                                  # a pre-JSON row: skip, never miscount
-            key = (str(d.get("author", "")), str(d.get("ask_type", "belief")))
-            r = rows.setdefault(key, {"cards": 0, "approved": 0, "rejected": 0, "ignored": 0})
-            r["cards"] += 1
-            # a tap is a tap: No on a "same record?" card counts as a no; Yes on an act that could not
-            # be done counts as a yes (the user approved it)
-            tap = {"not_same": "rejected", "failed": "approved"}.get(d.get("outcome"), d.get("outcome"))
-            if tap in ("approved", "rejected"):
-                r[tap] += 1
-        cur = await c.execute("SELECT author, ask_type FROM pending WHERE created_at < ?",
-                              (now - 86_400_000,))
-        for author, ask_type in await cur.fetchall():
-            r = rows.setdefault((author, ask_type or "belief"),
-                                {"cards": 0, "approved": 0, "rejected": 0, "ignored": 0})
-            r["ignored"] += 1
-    return rows
-
-
-def _cmd_eval() -> None:
-    """`ken eval` — print the card scoreboard."""
-    async def _go() -> None:
-        await db.init_db()
-        rows = await eval_rows()
-        if not rows:
-            print("no cards answered yet — tap a few and come back")
-            return
-        print(f"{'agent':<12}{'card':<10}{'cards':>6}{'yes':>5}{'no':>5}{'rate':>7}{'ignored':>9}")
-        for (author, kind), r in sorted(rows.items()):
-            answered = r["approved"] + r["rejected"]
-            rate = f"{r['approved'] / answered:.0%}" if answered else "-"
-            print(f"{author:<12}{kind:<10}{r['cards']:>6}{r['approved']:>5}{r['rejected']:>5}"
-                  f"{rate:>7}{r['ignored']:>9}")
-    asyncio.run(_go())
 
 
 async def system_snapshot() -> dict:
@@ -140,46 +87,6 @@ def _cmd_cards() -> None:
             print(render_card(c))
         print("answer: ken decide <id> yes|no [--edited '<your version, or the batch edits JSON>']")
     asyncio.run(_go())
-
-
-def _cmd_push(dry_run: bool) -> int:
-    """`ken push` — the open cards as one short message, delivered to `push.url` from
-    ~/.ken/config.yaml (any endpoint that takes a text body: an ntfy topic, a webhook, a
-    Shortcut URL) with `push.headers` if set. Nothing waits → nothing is sent. Meant for a
-    09:00 scheduler (launchd, cron); `--dry-run` prints without sending."""
-    import httpx
-
-    from .mcp_server import pending_digest
-
-    async def _digest() -> str:
-        await db.init_db()
-        return await pending_digest()
-    text = asyncio.run(_digest())
-    push = config.section("push")
-    url = str(push.get("url") or "")
-    no_url = ("push.url is not set — nothing can be sent. Set it under `push: url:` in "
-              f"{config.config_path()} (e.g. an ntfy topic URL)")
-    if not text:
-        print("no open cards — nothing sent" + ("" if url else f"\n({no_url})"))
-        return 0
-    print(text)
-    if not url:
-        print(f"({no_url}; printed only)")
-        return 0
-    if dry_run:
-        print("(dry run)")
-        return 0
-    raw = push.get("headers")
-    headers = {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}   # yaml ints → str
-    host = url.split("//", 1)[-1].split("/", 1)[0]               # never log the path: an ntfy topic is a secret
-    try:
-        r = httpx.post(url, content=text.encode(), timeout=20,
-                       headers={"Content-Type": "text/plain; charset=utf-8", **headers})
-    except httpx.HTTPError as exc:
-        print(f"push failed: {host}: {exc.__class__.__name__}: {exc}")
-        return 1
-    print(f"sent → {host} ({r.status_code})")
-    return 0 if r.is_success else 1
 
 
 def _cmd_decide(card_id: str, answer: str, edited: str) -> None:
@@ -417,131 +324,6 @@ def _ask_llm(args) -> dict | None:
     return {"provider": "openai", "api_key": key} | ({"base_url": base_url} if base_url else {})
 
 
-def _claude_entry(claude: str, name: str, mcp: str) -> tuple[str, str, str]:
-    """What Claude Code's MCP server `name` is, from `claude mcp get`: (state, label, remove command).
-    state: "absent" | "this" (runs this ken-mcp on this home) | "foreign" (known to be something else)
-    | "unknown" (the call failed, or a URL we cannot match to this engine). The label shows the
-    command or the URL's host only, never the URL's path, user info or headers (tokens live there)."""
-    from urllib.parse import urlparse
-    remove = f"claude mcp remove {name}"
-    try:
-        r = subprocess.run([claude, "mcp", "get", name], capture_output=True, text=True, timeout=60,
-                           check=False, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
-        return "unknown", "an unreadable server", remove
-    if r.returncode != 0:
-        no_such = "no mcp server named" in (r.stdout + r.stderr).lower()
-        return ("absent" if no_such else "unknown"), "an unreadable server", remove
-    fields: dict[str, str] = {}
-    for line in r.stdout.splitlines():
-        text = line.strip()
-        if text.startswith("To remove this server, run:"):
-            remove = text.partition(":")[2].strip()
-        elif text.startswith("KEN_HOME="):
-            fields["KEN_HOME"] = text.partition("=")[2]
-        else:
-            key, sep, val = text.partition(":")
-            if sep and key in ("Command", "URL"):
-                fields[key] = val.strip()
-    if "URL" in fields:
-        return "unknown", f"a server at {urlparse(fields['URL']).hostname or '?'}", remove   # maybe this engine over HTTP: cannot tell
-    if "Command" in fields:
-        command = fields["Command"]
-        path = shutil.which(command) or command
-        same_file = os.path.realpath(path) == os.path.realpath(mcp)
-        home = os.path.realpath(os.path.expanduser(fields.get("KEN_HOME") or "~/.ken"))
-        same_home = home == os.path.realpath(db.db_path().parent)
-        if same_file and same_home:
-            return "this", command, remove
-        if same_file:
-            return "foreign", f"this ken-mcp on another data folder ({home})", remove
-        return "foreign", command, remove
-    return "unknown", "a server of another kind", remove
-
-
-def _register_claude(args) -> tuple[str | None, str]:
-    """Offer `claude mcp add ken`. Never fails the init: on any problem, print the command.
-    Returns (the name Claude Code reaches THIS engine under, or None; the command to connect by hand).
-    Never removes or replaces an existing server."""
-    claude = shutil.which("claude")
-    sibling = Path(sys.executable).with_name("ken-mcp")            # same venv as this `ken`
-    found = str(sibling) if sibling.exists() else shutil.which("ken-mcp")
-    mcp = found or "ken-mcp"
-
-    def add_args(name: str) -> list[str]:
-        cmd = ["mcp", "add", "--scope", "user", name]
-        if os.environ.get("KEN_HOME"):                               # the MCP must read the same home
-            cmd += ["-e", f"KEN_HOME={db.db_path().parent}"]
-        return cmd + ["--", mcp]
-
-    def hand(name: str) -> str:
-        return shlex.join(["claude", *add_args(name)])
-
-    by_hand = hand("ken")
-    if args.no_claude:
-        _say("skip", "skipped")
-        return None, by_hand
-    if not claude:
-        _say("skip", "Claude Code not found (`claude` is not on PATH)")
-        return None, by_hand
-    if not found:
-        _say("no", f"ken-mcp not found — install Ken as the README says, then run: {by_hand}")
-        return None, by_hand
-    if not args.add_to_claude:
-        if not sys.stdin.isatty():
-            _say("skip", f"not asked (no terminal). To use Ken from Claude Code, run: {by_hand}")
-            return None, by_hand
-        try:
-            yes = input("  Add Ken to Claude Code (all projects)? [y/N]: ").strip().lower() in ("y", "yes")
-        except (EOFError, KeyboardInterrupt):
-            yes = False
-            print()
-        if not yes:
-            _say("skip", f"skipped. Later, run: {by_hand}")
-            return None, by_hand
-
-    if _Step.current:
-        _Step.current.work()
-    remove_ken = ""
-    for name in ("ken", "ken-local"):
-        by_hand = hand(name)
-        try:
-            r = subprocess.run([claude, *add_args(name)], capture_output=True, text=True,
-                               timeout=60, check=False, stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.SubprocessError) as exc:
-            _say("no", f"`claude mcp add` failed ({exc.__class__.__name__}). Run by hand: {by_hand}")
-            return None, by_hand
-        out = (r.stdout + r.stderr).strip()
-        if r.returncode == 0:
-            _say("ok", f"added to Claude Code as the `{name}` MCP server")
-            if remove_ken:
-                _say("note", "Claude Code now has two Ken servers. To use only this one, turn off `ken`\n"
-                     f"in /mcp, or remove it: {remove_ken}")
-            return name, by_hand
-        if "already exists" not in out.lower():
-            _say("no", f"`claude mcp add` failed: {out.splitlines()[-1] if out else r.returncode}\n"
-                 f"Run by hand: {by_hand}")
-            return None, by_hand
-        state, label, remove = _claude_entry(claude, name, mcp)
-        if state == "this":
-            _say("ok", f"Claude Code already reaches this engine as `{name}`")
-            return name, by_hand
-        if state != "foreign":          # unknown (or gone meanwhile): never add a possible duplicate
-            _say("note", f"Claude Code's `{name}` is {label}; ken could not tell whether it is this engine —\n"
-                 "left unchanged.")
-            if name == "ken":
-                _say("note", f"If it is not, add this engine as `ken-local`: {hand('ken-local')}")
-                return None, hand("ken-local")
-            return None, by_hand
-        if name == "ken":
-            _say("note", f"Claude Code's `ken` is {label}, not this engine — left unchanged.\n"
-                 "Using `ken-local` for this engine.")
-            remove_ken = remove
-    _say("no", f"Claude Code's `ken-local` is {label}, not this engine — left unchanged.\n"
-         f"To connect this engine, free that name ({remove}), then run: {by_hand}")
-    return None, f"{remove} && {by_hand}"
-
-
 def _offer_service(args) -> bool:
     """Offer `ken service install`. True = the engine now runs in the background."""
     import contextlib
@@ -577,7 +359,7 @@ def _offer_service(args) -> bool:
 
 
 def _cmd_init(args) -> int:
-    """`ken init` — one guided first run: the model, home + database, Claude Code, the background."""
+    """`ken init` — one guided first run: the model, home + database, the background."""
     cfg = config.config_path()                                     # creates the 0700 home
     _banner()
     step = _Step("Model")
@@ -618,40 +400,29 @@ def _cmd_init(args) -> int:
     if llm is not None or add_http:
         _say("ok", "the terminal app reaches Ken on 127.0.0.1:8765, with a new token in config.yaml")
     step.end()
-    step = _Step("Claude Code")
-    name, _ = _register_claude(args)
-    step.end()
     step = _Step("Background")
     running = _offer_service(args)
     step.end()
-    _summary(running, have, name)
+    _summary(running, have)
     return 0
 
 
-def _summary(running: bool, llm: dict, name: str | None) -> None:
-    """The last screen: what is true now, and what to do next."""
+def _summary(running: bool, llm: dict) -> None:
+    """The last screen: what is true now, and what to do next. Ken adds itself to no app: each project
+    folder connects as its own agent (the README: Connect an agent)."""
     url = f"http://127.0.0.1:{config.section('http').get('port', 8765)}/mcp?agent=<name>"
     rows = [("Engine", "live in the background · starts at login" if running else "not running yet"),
             ("Data", f"{_tilde(db.db_path().parent)} (only you can read it)"),
-            ("Model", _model_label(llm)),
-            ("Apps", f"Claude Code → `{name}`" if name else "not connected yet")]
+            ("Model", _model_label(llm))]
     steps = [] if running else ["Start the engine: `ken run` (keep it running), and `ken-mcp --http` for the terminal app."]
-    if name:
-        steps.append('In Claude Code, say: "set up my world".'
-                     + ("" if name == "ken" else f" (There Ken is the `{name}` server.)"))
-    else:
-        steps.append(f'Connect Claude Code, in each project folder: claude mcp add --transport http --scope project ken "{url}"'
-                     " (a name per folder), then /mcp and Authenticate.")
-        steps.append('Then, in Claude Code, say: "set up my world".')
-    head = (_c("32;1", "✓ Ken is ready.") if running and name
-            else _c("33;1", "! Ken is installed. A step is left."))
+    steps.append(f'Connect Claude Code, in each project folder: claude mcp add --transport http --scope project ken "{url}"'
+                 " (a name per folder), then /mcp and Authenticate.")
+    steps.append('Then, in Claude Code, say: "set up my world".')
+    head = _c("32;1", "✓ Ken is ready.") if running else _c("33;1", "! Ken is installed. A step is left.")
     print(f"\n  {head}\n")
     for key, val in rows:
         print(f"    {_c('2', f'{key:<7}')} {val}")
-    if len(steps) == 1:
-        print(f"\n  {_c(_ACCENT, '→')} {steps[0]}")
-    else:
-        print("\n  " + _c("1", "Next:") + "".join(f"\n    {i}. {s}" for i, s in enumerate(steps, 1)))
+    print("\n  " + _c("1", "Next:") + "".join(f"\n    {i}. {s}" for i, s in enumerate(steps, 1)))
     print(f"\n  {_c('2', 'Another MCP client: the same address, with OAuth (the README: Connect an agent)')}\n")
 
 
@@ -668,19 +439,16 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--interval", type=float, default=1.0, help="seconds per tick")
 
     setupp = sub.add_parser(
-        "init", help="first-time setup: home, database, model, Claude Code, background service",
+        "init", help="first-time setup: home, database, model, background service",
         description="Create the Ken home (~/.ken or KEN_HOME) and database, write a minimal "
                     "config.yaml with your model choice (never overwrites one), and offer to "
-                    "add Ken to Claude Code and to run it in the background. Asks on a terminal; flags make it scriptable.")
+                    "run it in the background. Asks on a terminal; flags make it scriptable.")
     model = setupp.add_mutually_exclusive_group()
     model.add_argument("--claude-code", action="store_true", help="use your Claude Code login (no API key)")
     model.add_argument("--api-key", metavar="KEY", help="use an OpenAI (or compatible) API key")
     model.add_argument("--no-model", action="store_true",
                        help="no model for now: typed writes work; no judge, no `tell` parsing")
     setupp.add_argument("--base-url", metavar="URL", help="with --api-key: another OpenAI-compatible API")
-    claude = setupp.add_mutually_exclusive_group()
-    claude.add_argument("--add-to-claude", action="store_true", help="run `claude mcp add ken` without asking")
-    claude.add_argument("--no-claude", action="store_true", help="skip the Claude Code step")
     bg = setupp.add_mutually_exclusive_group()
     bg.add_argument("--service", action="store_true", help="install the background service without asking")
     bg.add_argument("--no-service", action="store_true", help="skip the background-service step")
@@ -702,7 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
     tokenp = sub.add_parser("token", help="callers and their tokens: add, list, revoke")
     tokenp.add_argument("action", choices=["add", "list", "revoke"])
     tokenp.add_argument("name", nargs="?", default="")
-    tokenp.add_argument("--rights", default="", help="for add: read, propose, decide, inbox, as-owner, or one kind: "
+    tokenp.add_argument("--rights", default="", help="for add: read, propose, decide, as-owner, or one kind: "
                         "read:tasks, propose:tasks (kinds: tasks, events, people, projects, assets, preferences, facts, "
                         "decisions; a kind an agent defines: plain read and propose only)")
     tokenp.add_argument("--token", default="", help="for revoke: one token's short id (else the whole principal)")
@@ -710,10 +478,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     cardsp = sub.add_parser("cards", help="the open consent cards")
     cardsp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
-
-    pushp = sub.add_parser("push", help="send the open cards to push.url (a 09:00 scheduler runs this)")
-    pushp.add_argument("--dry-run", action="store_true", help="print the message, send nothing")
-    pushp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
 
     decidep = sub.add_parser("decide", help="answer one card: ken decide ID yes|no")
     decidep.add_argument("card_id")
@@ -723,17 +487,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     maintp = sub.add_parser("maintain", help="run the maintainer pass now (done? and still-real? cards)")
     maintp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
-
-    dreamp = sub.add_parser("dream", help="run the Dreamer's night now: asks, looks and small fixes go to the Inbox")
-    dreamp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
-
-    evalp = sub.add_parser("eval", help="the card scoreboard; or `eval reconcile` / `eval context` / `eval durable` "
-                                        "(the gated evals)")
-    evalp.add_argument("suite", nargs="?", choices=["reconcile", "context", "durable"],
-                       help="reconcile: real reports → typed outcomes (real tiers); context: get_context cases; "
-                            "durable: notes the judge must keep or refuse (the real judge)")
-    evalp.add_argument("--cases", help="a cases .jsonl (default: evals/<suite>.jsonl in the repo)")
-    evalp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
 
     hookp = sub.add_parser("hook", help="Claude Code hooks in one project folder: install | uninstall FOLDER "
                                          "(stop, precompact, wait, sync: what the hooks run)")
@@ -772,9 +525,6 @@ def main() -> None:
         _cmd_decide(args.card_id, args.answer, args.edited)
         return
 
-    if args.cmd == "push":
-        raise SystemExit(_cmd_push(args.dry_run))
-
     if args.cmd == "init":
         if args.base_url and not args.api_key:
             raise SystemExit("ken init: --base-url needs --api-key")
@@ -807,13 +557,6 @@ def main() -> None:
         _cmd_activity()
         return
 
-    if args.cmd == "eval":
-        if args.suite:
-            from .evals import main as _eval_main
-            raise SystemExit(_eval_main(args.suite, args.cases))
-        _cmd_eval()
-        return
-
     if args.cmd == "maintain":
         async def _m() -> None:
             await db.init_db()
@@ -822,18 +565,6 @@ def main() -> None:
             print(f"ken: maintainer raised {d['loop_cards']} done? card(s), {d['stale_cards']} still-real? "
                   f"card(s); {d['expired_events']} event(s) expired")
         asyncio.run(_m())
-        return
-
-    if args.cmd == "dream":
-        async def _d() -> None:
-            await db.init_db()
-            from .dream import run_once
-            d = await run_once()
-            if d.get("error"):
-                raise SystemExit(f"ken: the Dreamer could not run: {d['error']}")
-            print(f"ken: {d['asks']} ask(s) and {d['looks']} look(s) in the Inbox; tidy: {d['tidy'] or 'none'}; "
-                  f"dropped: {d['dropped'] or 'none'}")
-        asyncio.run(_d())
         return
 
     # "run", its "serve" alias, and the bare `ken`: the long-lived engine loop.

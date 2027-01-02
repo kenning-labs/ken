@@ -8,7 +8,7 @@ import pytest
 
 from ken import db, mcp_server, principals
 
-from . import agent_token
+from . import agent_token, running
 
 OWNER = {"authorization": "Bearer owner-secret"}
 AGENT = {"authorization": "Bearer agent-secret"}
@@ -16,7 +16,13 @@ ROUTES = [("GET", "/tokens", None), ("POST", "/tokens", {"name": "coder", "right
           ("PATCH", "/tokens/coder", {"rights": ["read"]}), ("DELETE", "/tokens/coder", None),
           ("PUT", "/kinds/ideas", {"one": "idea", "description": "an idea", "fields": {"title": {"type": "text"}}}),
           ("POST", "/turns", {"text": "what is open?"}), ("GET", "/turns", None), ("GET", "/turns/t1", None),
-          ("POST", "/turns/t1/stop", None), ("POST", "/turns/t1/thumb", {"thumb": "up"}), ("GET", "/threads", None)]
+          ("POST", "/turns/t1/stop", None), ("GET", "/threads", None)]
+LIST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+
+
+async def _mcp(c, headers) -> int:
+    """One MCP call (tools/list) with `headers`: 200 when the token works."""
+    return (await c.post("/mcp", json=LIST, headers={"accept": "application/json, text/event-stream", **headers})).status_code
 
 
 @pytest.fixture
@@ -24,7 +30,7 @@ async def client(tmp_path):
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
     app = mcp_server.http_app("owner-secret")
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+    async with running(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         yield c
 
 
@@ -64,7 +70,7 @@ async def test_a_new_token_is_shown_once_and_stored_as_its_hash(client):
         rows = [dict(r) for r in await (await c.execute("SELECT * FROM tokens")).fetchall()]
     assert [r["hash"] for r in rows] == [full_hash] and new["token"] not in json.dumps(rows)
     me = {"authorization": f"Bearer {new['token']}"}
-    assert (await client.get("/today", headers=me)).status_code == 200    # the token works with its rights
+    assert await _mcp(client, me) == 200    # the token works with its rights
     assert (await client.get("/tokens", headers=me)).status_code == 403
 
 
@@ -88,11 +94,11 @@ async def test_revoke_one_token_then_the_principal(client):
     second = (await client.post("/tokens", headers=OWNER, json={"name": "phone"})).json()   # rotation: same rights
     r = await client.delete(f"/tokens/phone?token={first['id']}", headers=OWNER)
     assert r.status_code == 200 and r.json() == {"revoked": True}
-    assert (await client.get("/today", headers={"authorization": f"Bearer {first['token']}"})).status_code == 401
-    assert (await client.get("/today", headers={"authorization": f"Bearer {second['token']}"})).status_code == 200
+    assert await _mcp(client, {"authorization": f"Bearer {first['token']}"}) == 401
+    assert await _mcp(client, {"authorization": f"Bearer {second['token']}"}) == 200
     r = await client.delete("/tokens/phone", headers=OWNER)
     assert r.status_code == 200 and r.json() == {"revoked": True}
-    assert (await client.get("/today", headers={"authorization": f"Bearer {second['token']}"})).status_code == 401
+    assert await _mcp(client, {"authorization": f"Bearer {second['token']}"}) == 401
     r = await client.delete("/tokens/phone", headers=OWNER)
     assert r.status_code == 404 and r.json() == {"revoked": False}         # nothing left to revoke
 
@@ -155,7 +161,7 @@ async def test_a_revoked_name_is_plugged_in_again_and_its_old_tokens_stay_revoke
     assert {t["id"]: t["revoked"] for t in notes["tokens"]} == {first["id"]: True, second["id"]: False}
     assert (await principals.by_token(second["token"])).rights == frozenset({"propose"})
     assert await principals.by_token(first["token"]) is None                    # the old token: still no rights
-    assert (await client.get("/today", headers={"authorization": f"Bearer {first['token']}"})).status_code == 401
+    assert await _mcp(client, {"authorization": f"Bearer {first['token']}"}) == 401
     r = await client.post("/tokens", headers=OWNER, json={"name": "notes", "rights": ["propose"], "new": True})
     assert r.status_code == 409                                                 # live again: in use, as any live name
 
@@ -210,7 +216,7 @@ async def test_with_no_token_anywhere_no_caller_is_the_owner_of_these_routes(tmp
     db.configure(str(tmp_path / "ken.db"))
     await db.init_db()
     app = mcp_server.http_app(None)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765") as c:
+    async with running(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765") as c:
         r = await c.post("/tokens", headers={"content-type": "text/plain", "origin": "https://evil.example"},
                          content=json.dumps({"name": "evil", "rights": ["read", "as-owner"]}))
         assert r.status_code == 403 and "ken token add" in r.json()["error"]
@@ -220,7 +226,7 @@ async def test_with_no_token_anywhere_no_caller_is_the_owner_of_these_routes(tmp
                 assert (await _send(c, method, path, body, {"content-type": "text/plain"})).status_code == want, path
                 continue
             assert (await _send(c, method, path, body, {})).status_code == 403, path
-        assert (await c.get("/today")).status_code == 200                   # the tokenless owner keeps the rest
+        assert await _mcp(c, {}) == 200                                      # the tokenless owner keeps the rest
     assert await principals.listing() == [] and not await principals.any_token()
     await principals.add("phone", ["read"])                                 # the CLI makes the first token
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=mcp_server.http_app(None)), base_url="http://t") as c:
@@ -231,8 +237,8 @@ async def test_a_paused_agent_is_refused_on_every_call_until_the_owner_resumes_i
     await agent_token("agents", "agent-secret")
     made = (await client.post("/tokens", headers=OWNER, json={"name": "coder", "rights": ["read", "propose"]})).json()
     me = {"authorization": f"Bearer {made['token']}"}
-    calls = (("GET", "/today"), ("GET", "/pending"), ("POST", "/"), ("POST", "/mcp"))
-    assert (await client.get("/today", headers=me)).status_code == 200
+    calls = (("GET", "/threads"), ("POST", "/turns"), ("POST", "/mcp"))
+    assert await _mcp(client, me) == 200
     for who in (me, AGENT, {}):                                              # only the owner pauses
         assert (await client.patch("/tokens/coder", headers=who, json={"paused": True})).status_code in (401, 403)
     r = await client.patch("/tokens/coder", headers=OWNER, json={"paused": True})
@@ -246,8 +252,7 @@ async def test_a_paused_agent_is_refused_on_every_call_until_the_owner_resumes_i
     assert (await client.patch("/tokens/coder", headers=me, json={"paused": False})).status_code == 403
     r = await client.patch("/tokens/coder", headers=OWNER, json={"paused": False})
     assert r.status_code == 200 and r.json() == {"name": "coder", "paused": False}
-    for method, path in calls[:3]:                                           # the same token works again
-        assert (await client.request(method, path, headers=me, content=b"hello")).status_code == 200, path
+    assert await _mcp(client, me) == 200                                     # the same token works again
     assert not any(x["paused"] for x in (await client.get("/tokens", headers=OWNER)).json()["principals"])
     for body in ({"paused": "yes"}, {"paused": True, "rights": ["read"]}):
         assert (await client.patch("/tokens/coder", headers=OWNER, json=body)).status_code == 400, body
@@ -264,4 +269,4 @@ async def test_a_revoked_paused_name_comes_back_live(client):
     await client.delete("/tokens/coder", headers=OWNER)
     assert (await client.patch("/tokens/coder", headers=OWNER, json={"paused": False})).status_code == 404
     made = (await client.post("/tokens", headers=OWNER, json={"name": "coder", "rights": ["read"], "new": True})).json()
-    assert (await client.get("/today", headers={"authorization": f"Bearer {made['token']}"})).status_code == 200
+    assert await _mcp(client, {"authorization": f"Bearer {made['token']}"}) == 200

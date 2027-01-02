@@ -1,7 +1,5 @@
 """The web UI on the HTTP front door: its files (to anyone), and the owner's login. A session cookie
 is the owner only together with the X-Ken-UI header, so a page on another site cannot use it."""
-import asyncio
-import contextlib
 import json
 import os
 import re
@@ -10,6 +8,8 @@ import httpx
 import pytest
 
 from ken import db, mcp_server, principals, webui
+
+from . import running
 
 OWNER_TOKEN = "owner-secret"
 AGENT = {"authorization": "Bearer agent-secret"}
@@ -56,22 +56,6 @@ def _session(sid: str) -> dict:
     return {"cookie": f"{mcp_server.SESSION_COOKIE}={sid}"}
 
 
-@contextlib.asynccontextmanager
-async def _running(app):
-    """The app's lifespan (the MCP session manager), as a server runs it."""
-    to_app, from_app = asyncio.Queue(), asyncio.Queue()
-    task = asyncio.create_task(app({"type": "lifespan", "asgi": {"version": "3.0"}, "state": {}},
-                                   to_app.get, from_app.put))
-    await to_app.put({"type": "lifespan.startup"})
-    assert (await from_app.get())["type"] == "lifespan.startup.complete"
-    try:
-        yield
-    finally:
-        await to_app.put({"type": "lifespan.shutdown"})
-        await from_app.get()
-        await task
-
-
 # ── the files ─────────────────────────────────────────────────────────────────
 
 async def test_the_files_are_served_to_anyone_with_their_type_and_cache(world):
@@ -104,15 +88,14 @@ async def test_an_app_route_falls_back_to_the_index_and_a_missing_file_does_not(
 async def test_the_engine_routes_are_unchanged(world):
     wellknown = ("/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server")
     async with _client(_app()) as c:
-        for path in ("/today", "/pending", "/tokens", "/mcp"):
+        for path in ("/threads", "/tokens", "/mcp"):
             assert (await c.get(path)).status_code == 401, path      # never the app, never public
         for path in wellknown:                                       # the OAuth sign-in's documents: public, never the app
             r = await c.get(path)
             assert r.status_code == 200 and r.json() and INDEX not in r.text, path
         assert (await c.post("/mcp", json={})).status_code == 401
-        assert (await c.post("/", content="hello")).status_code == 401
         owner = {"authorization": f"Bearer {OWNER_TOKEN}"}
-        assert (await c.get("/today", headers=owner)).text == "Nothing open. Clear."
+        assert (await c.get("/threads", headers=owner)).json() == {"threads": []}
         for path in ("/mcp/x", "/.well-known/x"):                              # under an engine route: 404
             r = await c.get(path, headers=owner)
             assert r.status_code == 404 and INDEX not in r.text, path
@@ -120,8 +103,8 @@ async def test_the_engine_routes_are_unchanged(world):
             assert (await c.get(path, headers=owner)).status_code == 405, path
         r = await c.post("/mcp/", headers=owner, json={})                     # the trailing slash: a redirect
         assert r.status_code == 307 and r.headers["location"].endswith("/mcp")
-        r = await c.get("/today/", headers=owner)
-        assert r.status_code == 307 and r.headers["location"].endswith("/today")
+        r = await c.get("/threads/", headers=owner)
+        assert r.status_code == 307 and r.headers["location"].endswith("/threads")
 
 
 async def test_a_checkout_with_no_build_says_how_to_build_it(world, tmp_path, monkeypatch):
@@ -129,7 +112,7 @@ async def test_a_checkout_with_no_build_says_how_to_build_it(world, tmp_path, mo
     async with _client(_app()) as c:
         r = await c.get("/ledger")
         assert r.status_code == 503 and webui.BUILD in r.text
-        assert (await c.get("/today", headers={"authorization": f"Bearer {OWNER_TOKEN}"})).status_code == 200
+        assert (await c.get("/threads", headers={"authorization": f"Bearer {OWNER_TOKEN}"})).status_code == 200
 
 
 async def test_the_real_build_serves_its_index_and_assets(tmp_path):
@@ -233,16 +216,16 @@ async def test_only_the_owner_token_logs_in(world):
 async def test_the_cookie_is_the_owner_only_with_the_ui_header(world):
     async with _client(_app()) as c:
         sid = await _login(c)
-        r = await c.get("/pending", headers={**_session(sid), **UI})
-        assert r.status_code == 200 and r.text == "No open questions."
+        r = await c.get("/threads", headers={**_session(sid), **UI})
+        assert r.status_code == 200 and r.json() == {"threads": []}
         assert (await c.get("/tokens", headers={**_session(sid), **UI})).status_code == 200   # the owner's routes
         # no header: a page on another site could send the cookie, so it counts for nothing
-        for method, path in (("GET", "/pending"), ("GET", "/tokens"), ("POST", "/mcp"), ("POST", "/")):
+        for method, path in (("GET", "/threads"), ("GET", "/tokens"), ("POST", "/mcp")):
             r = await c.request(method, path, headers=_session(sid), content=b"{}")
             assert r.status_code == 401, (method, path)
-        assert (await c.get("/pending", headers={**_session(sid), "x-ken-ui": "true"})).status_code == 401
-        assert (await c.get("/pending", headers={**_session("forged"), **UI})).status_code == 401
-        assert (await c.get("/pending", headers=UI)).status_code == 401
+        assert (await c.get("/threads", headers={**_session(sid), "x-ken-ui": "true"})).status_code == 401
+        assert (await c.get("/threads", headers={**_session("forged"), **UI})).status_code == 401
+        assert (await c.get("/threads", headers=UI)).status_code == 401
 
 
 async def test_a_bad_bearer_beside_a_live_session_is_refused(world):
@@ -250,16 +233,16 @@ async def test_a_bad_bearer_beside_a_live_session_is_refused(world):
         sid = await _login(c)
         # a proxy that kept the session cookie must not turn a stranger's junk token into the owner
         for bad in ("Bearer junk", "Basic eA==", "junk"):
-            r = await c.get("/pending", headers={**_session(sid), **UI, "authorization": bad})
+            r = await c.get("/threads", headers={**_session(sid), **UI, "authorization": bad})
             assert r.status_code == 401, bad
-        ok = await c.get("/pending", headers={**_session(sid), **UI, "authorization": f"Bearer {OWNER_TOKEN}"})
+        ok = await c.get("/threads", headers={**_session(sid), **UI, "authorization": f"Bearer {OWNER_TOKEN}"})
         assert ok.status_code == 200
 
 
 async def test_the_ui_calls_an_mcp_tool_with_its_session(world):
     app = _app()
     call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "pending", "arguments": {}}}
-    async with _running(app), _client(app) as c:
+    async with running(app), _client(app) as c:
         sid = await _login(c)
         r = await c.post("/mcp", json=call, headers={**_session(sid), **UI, "accept": "application/json, text/event-stream"})
         assert r.status_code == 200, r.text
@@ -272,7 +255,7 @@ async def test_logout_ends_the_session_on_the_server(world):
         sid = await _login(c)
         r = await c.post("/logout", headers=_session(sid))
         assert r.status_code == 200 and "Max-Age=0" in r.headers["set-cookie"]
-        assert (await c.get("/pending", headers={**_session(sid), **UI})).status_code == 401   # the old cookie is dead
+        assert (await c.get("/threads", headers={**_session(sid), **UI})).status_code == 401   # the old cookie is dead
 
 
 async def test_a_session_ends_after_its_days(world):
@@ -280,14 +263,14 @@ async def test_a_session_ends_after_its_days(world):
     async with _client(_app()) as c:
         sid = await _login(c)
         clock[0] += mcp_server.SESSION_DAYS * 86_400_000 - 1
-        assert (await c.get("/pending", headers={**_session(sid), **UI})).status_code == 200
+        assert (await c.get("/threads", headers={**_session(sid), **UI})).status_code == 200
         clock[0] += 1
-        assert (await c.get("/pending", headers={**_session(sid), **UI})).status_code == 401
+        assert (await c.get("/threads", headers={**_session(sid), **UI})).status_code == 401
 
 
 async def test_a_tokenless_loopback_engine_needs_no_login(world):
     async with _client(_app(None)) as c:
-        assert (await c.get("/pending")).text == "No open questions."       # every caller is the owner, as before
+        assert (await c.get("/threads")).json() == {"threads": []}           # every caller is the owner, as before
         assert (await c.get("/")).text == INDEX
 
 
@@ -308,17 +291,17 @@ async def test_with_no_http_token_login_says_how_to_set_one(world):
 async def test_a_tokenless_engine_answers_only_its_own_machine(world):
     async with _client(_app(None)) as c:
         for host in ("127.0.0.1:8765", "localhost:5173", "localhost", "[::1]:8765", "LOCALHOST:1"):
-            r = await c.get("/pending", headers={"host": host})
+            r = await c.get("/threads", headers={"host": host})
             assert r.status_code == 200, host
         for host in ("evil.example", "evil.example:8765", "127.0.0.1.evil.example", "[::1].evil", "10.0.0.5:8765"):
-            r = await c.get("/pending", headers={"host": host})           # DNS rebinding: refused
+            r = await c.get("/threads", headers={"host": host})           # DNS rebinding: refused
             assert r.status_code == 403 and "http.token" in r.text, host
-        for path in ("/", "/pending"):
+        for path in ("/", "/threads"):
             r = await c.get(path, headers={"sec-fetch-site": "cross-site"})   # a page on another site
             assert r.status_code == 403, path
-        r = await c.post("/", content=b"hello", headers={"sec-fetch-site": "cross-site"})
+        r = await c.post("/mcp", content=b"{}", headers={"sec-fetch-site": "cross-site"})
         assert r.status_code == 403
-        assert (await c.get("/pending", headers={"sec-fetch-site": "same-origin"})).status_code == 200
+        assert (await c.get("/threads", headers={"sec-fetch-site": "same-origin"})).status_code == 200
     async with _client(_app(), host="ken.example.com") as c:                # a token: any Host, as before
-        r = await c.get("/today", headers={"authorization": f"Bearer {OWNER_TOKEN}", "sec-fetch-site": "cross-site"})
+        r = await c.get("/threads", headers={"authorization": f"Bearer {OWNER_TOKEN}", "sec-fetch-site": "cross-site"})
         assert r.status_code == 200

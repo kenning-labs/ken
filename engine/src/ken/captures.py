@@ -1,5 +1,5 @@
-"""The typed writes, as one module with three callers: the reconciler's tool loop, the
-MCP typed tools and the Dreamer's Inbox chat. Each PROPOSES through the gate — the single applier — and returns the TRUE
+"""The typed writes, as one module with two callers: the reconciler's tool loop and the
+MCP typed tools. Each PROPOSES through the gate — the single applier — and returns the TRUE
 outcome, so no caller can ever claim a save that was collapsed, carded, or refused.
 
 `CaptureResult.text` is the honest one-line relay for a model or a user; `.outcome` is the
@@ -196,7 +196,7 @@ class Captures:
     is the evidence, and the provenance the caller may write with (already clamped to
     its token's ceiling by the engine). `durable`: the caller is a typed MCP write, so the note of a
     person, a project or an asset (DESCRIBED) is checked: it must say what stays true, not how the thing
-    is today. Ken's own model turns (the reader of `tell`, the Dreamer's chat) leave it off."""
+    is today. Ken's own model turn (the reader of `tell`) leaves it off."""
 
     def __init__(self, ctx, *, judge=None, message: str = "", evidence: list | None = None,
                  provenance: Provenance | None = None, parse_when=None, rels: tuple = RELS,

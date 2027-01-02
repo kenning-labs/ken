@@ -398,11 +398,8 @@ async def test_a_forget_takes_the_ask_turns_that_name_the_record_out_for_good(tm
 
 
 async def test_kens_own_callers_never_get_ask_turns(tmp_path):
-    from ken import dream
     await _setup(tmp_path)
     await _turn("what did Ilse say about the orchard?", "She wants pears.")
-    find = {t.name: t for t in dream._tools()}["find"]
-    assert "asked" not in json.loads(await find.fn(query="orchard"))          # the Dreamer: another model
     assert "asked" not in await _find("orchard", None)                        # any call from Ken's own code
     assert (await _find("orchard"))["asked"]                                  # the owner's request
 

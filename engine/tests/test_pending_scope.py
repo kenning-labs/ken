@@ -1,13 +1,11 @@
-"""pending is scoped like events(answers=true): an agent token sees only the cards its own writes raised.
-And the Inbox's readable view never doubles a task name the model wrote after its id."""
+"""pending is scoped like events(answers=true): an agent token sees only the cards its own writes raised."""
 import json
 
-from ken import db, dream, mcp_server, principals
+from ken import db, mcp_server, principals
 from ken.contracts import Provenance, StructuredEntry
 from ken.memory import store
 
 from .test_card_answers import _raise
-from .test_dream_readable import _one_ask
 
 
 async def test_pending_shows_an_agent_only_the_cards_it_raised(tmp_path):
@@ -91,13 +89,3 @@ async def test_a_caller_that_may_not_read_a_record_never_sees_its_value_on_a_car
     blind = await cards(frozenset({"tasks"}))                           # read:tasks only
     assert all(c["existing"] is None and c["current"] is None for c in blind.values())
     assert "private" not in json.dumps(blind)
-
-
-async def test_an_id_right_before_its_name_is_dropped_not_doubled(tmp_path):
-    tid, item = await _one_ask(tmp_path)
-    # a prefix with a letter in it: an all-digit token is never an id, and ~2% of ids start with 8 digits
-    short = next(tid[:n] for n in range(8, len(tid) + 1) if any(c in "abcdef" for c in tid[:n]))
-    item["evidence"] = [f'Task {tid} "book the consulate appointment": status open',
-                        f"{short}: “book the consulate appointment” is open"]
-    out = await dream.readable(item)
-    assert out["evidence"] == ['"book the consulate appointment": status open', "“book the consulate appointment” is open"]

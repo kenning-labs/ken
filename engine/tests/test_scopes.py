@@ -4,7 +4,6 @@ checked in the engine for typed writes and for reconcile(), and reads by callers
 owner are logged."""
 import json
 
-import httpx
 import pytest
 
 from ken import db, mcp_server, principals
@@ -60,7 +59,7 @@ async def test_a_task_reader_sees_tasks_and_nothing_of_other_kinds(tmp_path):
     assert (await _as(CODER, "who_is", name="Ruth"))["known"] is False
     ctx = await _as(CODER, "get_context", task_id=tid)
     assert ctx["related"] == [] and ctx["events"] == [] and ctx["last_report"] is None
-    for tool, args in (("events", {}), ("inbox", {}), ("chat_history", {"source": "x"})):
+    for tool, args in (("events", {}), ("chat_history", {"source": "x"})):
         assert (await _as(CODER, tool, **args))["outcome"] == "forbidden", tool
 
 
@@ -86,11 +85,6 @@ async def test_a_scoped_caller_gets_only_the_outcome_and_the_cards_of_a_write(tm
     assert await _as(CODER, "add_task", text="review the notes") == {"outcome": "pending", "cards": ["c1"]}
     full = principals.Principal("agent", frozenset({"read", "propose"}))
     assert (await _as(full, "tell", text="done"))["text"] == "Ruth (the designer) is on it"
-    token, _ = await principals.add("coder", sorted(CODER.rights))
-    app = mcp_server.http_app(None)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-        r = await c.post("/", headers={"authorization": f"Bearer {token}"}, content=b"done")
-    assert r.text == "outcome: pending; cards: c1"
 
 
 async def _engine_write(tool, args, principal_id):

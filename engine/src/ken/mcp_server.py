@@ -12,9 +12,8 @@ token, max_body_bytes, rate_per_minute) and register from ANY machine, nothing
 to install there:
   claude mcp add --transport http ken https://<your-host>/mcp --header "Authorization: Bearer <token>"
 `http.token` is the owner's token; `ken token add` makes a caller with its own token and
-rights (principals.py). Every tool and route needs one right, checked by `principals.allowed()`.
-The same server answers `POST /` (text in, Ken's reply out — the iPhone Shortcut) and
-`GET /today`, and for the owner's token only `/tokens` and `/turns` (Ask, the owner's chat
+rights (principals.py). Every tool needs one right, checked by `principals.allowed()`.
+For the owner's token only, the same server answers `/tokens` and `/turns` (Ask, the owner's chat
 with Ken: ask.py). It also serves the web UI
 (webui.py): its files to anyone, its data only to the owner, through a session cookie from
 `POST /login`. The Bearer token is the only gate: set one before you
@@ -67,7 +66,6 @@ from .util import (
 
 _MAX_TEXT = 2000
 _MAX_SOURCE = 60
-NO_REPLY = "(no reply yet — is an engine running? start it with `ken run`)"
 QUEUED_NO_ENGINE = ("queued: the engine is not running, so this applies when the engine starts (`ken run`) — "
                     "do not retry it")
 QUEUED = "queued: the engine is busy and applies this when it gets to it — do not retry it"
@@ -216,17 +214,6 @@ async def _post(kind: ActionKind, text: str, *, meta: dict | None = None,
             "outcome": "queued", "cards": [], "result": []}
 
 
-async def reply_to(text: str, channel: str, timeout: float = 120.0) -> str:
-    """Plain-text talk-and-wait for the phone Shortcut: Ken's reply, or the card notice."""
-    # a caller that may write as the owner (a phone Shortcut, a device) speaks as the owner: it may move a slot they set by hand
-    meta = {"provenance": "user"} if principals.allowed(await _principal(), "as-owner") else None
-    body = await _post(ActionKind.MESSAGE, text, channel=channel, meta=meta, timeout=timeout)
-    if not principals.allowed(await _principal(), "read"):        # a scoped caller: the outcome only
-        cards = body.get("cards") or []
-        return f"outcome: {body.get('outcome')}" + (f"; cards: {', '.join(cards)}" if cards else "")
-    return str(body.get("text") or (CARD_RAISED if body.get("cards") else NO_REPLY))
-
-
 async def tell(text: str, source: str = "a coding session", timeout: float = 90.0,
                task_id: str = "", provenance: str = "agent", ref: str = "", at: str = "") -> str:
     """Free text to the reconciler, tagged with its source. With `task_id` it is a
@@ -255,17 +242,14 @@ async def tell(text: str, source: str = "a coding session", timeout: float = 90.
 
 
 async def typed(tool: str, args: dict, *, source: str = "", provenance: str = "agent",
-                timeout: float = 60.0, ref: str = "", own: bool = False) -> str:
+                timeout: float = 60.0, ref: str = "") -> str:
     """One typed write through the inbox: no model turn, judged, answered with the true
     outcome and the cards it raised. `ref` (a permalink) becomes the write's evidence ref.
     The note of a person, a project or an asset is stored as sent, so the gate checks it: a note
-    that tells how the thing is today is refused as VOLATILE. `own`: the owner's own tap in
-    the app, which is not checked. No MCP tool sets it."""
+    that tells how the thing is today is refused as VOLATILE."""
     meta = {"source": _tag(source) if source else "", "provenance": provenance}
     if ref:
         meta["ref"] = str(ref)[:2000]
-    if own:
-        meta["own"] = True
     body = await _post(ActionKind.TOOL, json.dumps({"tool": tool, "args": args}), meta=meta, timeout=timeout)
     return json.dumps(await _scoped(body, ("text", "outcome", "cards", "result", "secret", "questions"), reason=True))
 
@@ -325,21 +309,6 @@ def _age(ms: int, now: int) -> str:
         return f"{d}d overdue"
     h = (now - ms) // 3_600_000
     return f"{h}h overdue" if h >= 1 else "just now"
-
-
-async def today(now: int | None = None) -> str:
-    """The open tasks in deadline lanes, as plain text (the phone Shortcut's view)."""
-    now = now or now_ms()
-    out: list[str] = []
-    lanes = _lanes(await store.open_tasks(), now)
-    for label in LANES:
-        if lanes[label]:
-            out.append(f"{label}:")
-            out += [f"  - {t.text}" for t in lanes[label]]
-    return "\n".join(out) or "Nothing open. Clear."
-
-
-DIGEST_CARDS = 8                 # a phone push stays under ~4 KB (ntfy's message cap) at this many
 
 
 _ACT_SHOW = {   # act:<verb>: question, yes, no, done if yes, done if no, what a yes does, what a no does
@@ -430,24 +399,6 @@ def render_card(c: dict) -> str:
         out += [f"   first: {t}" for t in a.get("commitments") or []]
         out.append(f"   {APP_ONLY}")
     out.append(f"   id {c['card_id']}")
-    return "\n".join(out)
-
-
-async def pending_digest(channel: str | None = None) -> str:
-    """The open cards as short plain text — what a scheduled host routine, a phone Shortcut or
-    `ken push` delivers at 09:00. Empty string when nothing waits (so nothing is sent); capped
-    at DIGEST_CARDS cards so a backlog never turns the message into an attachment. `channel` = only the
-    cards that caller raised (a caller with no `decide` right)."""
-    cards = await pending_cards(channel=channel)
-    if not cards:
-        return ""
-    n = len(cards)
-    out = [f"Ken · {n} open question{'s' if n > 1 else ''}"]
-    for i, c in enumerate(cards[:DIGEST_CARDS], 1):
-        out.append(f"{i}. " + render_card(c))
-    if n > DIGEST_CARDS:
-        out.append(f"… and {n - DIGEST_CARDS} more: ken cards")
-    out.append("Answer in any Ken-connected agent (decide), or: ken decide <id> yes|no")
     return "\n".join(out)
 
 
@@ -1376,7 +1327,7 @@ async def find(query: str, now: int | None = None) -> str:
         return json.dumps({"tasks": [], "events": [], "beliefs": [], "hint": FIND_HINT})
     turns = []
     if db.fts5():
-        # the owner's request, never Ken's own callers (the Dreamer, whose model may be another provider's)
+        # the owner's request only (a direct call from Ken's own code has no principal)
         owner = (p := _PRINCIPAL.get()) is not None and p.id == principals.OWNER_ID
         hits = await store.search(query, tasks=_can("tasks"), events=_can("events"), kinds=_READABLE.get(),
                                   turns=owner, bm25=owner, limit=20 if owner else 200, now=now)
@@ -1536,107 +1487,6 @@ async def answer(card_id: str, approved: bool, edited: str = "", timeout: float 
     return json.dumps(out)
 
 
-async def inbox_chat(item_id: str, text: str, timeout: float = 150.0) -> str:
-    """One user turn on an Inbox item, answered by the Dreamer in the engine (it holds the model and the
-    write path). The thread lives on the item, so every client shows the same talk."""
-    from . import dream
-    if not principals.allowed(await _principal(), "inbox"):
-        return json.dumps({"outcome": "forbidden", "text": "the Inbox is the owner's: this token cannot talk in it"})
-    item = await dream.get(item_id)
-    if item is None or item["status"] != "open":
-        return json.dumps({"outcome": "no_item", "text": f"no open item {item_id!r} in the Inbox"})
-    body = await _post(ActionKind.TOOL, json.dumps({"tool": "inbox_chat", "args": {"item_id": item_id, "text": text}}),
-                       meta={"source": "Dreamer Inbox", "provenance": "user"}, timeout=timeout)
-    # this turn's own actions and cards come in the engine's answer to THIS action, never from the thread
-    return json.dumps({"reply": body.get("text"), "outcome": body.get("outcome"), "actions": body.get("actions") or [],
-                       "cards": body.get("cards") or [], "item": await dream.get(item_id),
-                       **({"secret": body["secret"]} if "secret" in body else {})}, ensure_ascii=False)
-
-
-_RECORD_CARDS = ("SELECT ask_id, evidence FROM pending WHERE kind=?1 OR kind LIKE '%:' || ?1 "
-                 "OR kind LIKE 'identity:' || ?1 || ':%'")
-
-
-async def _record_cards(kind: str) -> tuple[list[str], list[str]]:
-    """The open cards on one record, in any conversation: (the Dreamer's own Apply left them, everyone else's)."""
-    async with db.get_db() as c:
-        rows = await (await c.execute(_RECORD_CARDS, (kind,))).fetchall()
-    mine = [r["ask_id"] for r in rows if any(e.source == "Dreamer" for e in store.evidence_load(r["evidence"]))]
-    return mine, [r["ask_id"] for r in rows if r["ask_id"] not in mine]
-
-
-async def inbox_apply(item_id: str, add: str | None = None) -> str:
-    """Apply one proposed Inbox fix as the user's own instruction: remember() the note as it is NOW
-    plus each added sentence it still lacks, with the fix's links, then approve the card(s) that
-    write raised (the tap was the consent). Refused while someone else's card on the record is open
-    (a second card on a record would replace the first). A card an earlier Apply left behind (Ken
-    was busy) is approved, not a block. Success is read back from the record, never assumed.
-    `add`: the user's own version of the sentences, in place of the proposed ones (at most 1000
-    characters; empty is refused: a fix the user does not want is closed with inbox_close). It is stored
-    on the item first, even when the Apply is then blocked, so the item shows what was applied and a
-    retry applies the same words. A card an earlier Apply left behind holds the OLD words: it is declined,
-    and the new words are written. The fix's links stay (to drop one, skip the fix)."""
-    from . import dream
-    if not principals.allowed(await _principal(), "inbox"):
-        return json.dumps({"outcome": "forbidden", "text": "the Inbox is the owner's: this token cannot apply a fix"})
-    item = await dream.get(item_id)
-    if item is None or item["kind"] != "tidy" or item["status"] != "open":
-        return json.dumps({"outcome": "no_item", "text": f"no open fix {item_id!r} in the Inbox"})
-    rec, kind = item["record"], item["record"]["id"]
-    mine, theirs = await _record_cards(kind)
-    if add is not None:                                 # the user's words replace the proposal, before any write
-        edited = " ".join(str(add).split())
-        if not edited:
-            return json.dumps({"outcome": "error", "text": "add is empty: to drop this fix, close it with inbox_close"})
-        if len(edited) > 1000:
-            return json.dumps({"outcome": "error", "text": "add is too long: keep a fix under 1000 characters"})
-        if found := filters.secret(edited):             # stored on the item below, so checked here, not in _post
-            return json.dumps(_blocked(found))
-        item = await dream.set_fix(item_id, edited) or item
-        for card_id in mine:                            # an earlier Apply's card holds the old words
-            await decide(card_id, False)
-        mine = []
-    if theirs:
-        await gate.release(theirs)                      # a card held for its agent's answer: the owner's now, to clear
-        return json.dumps({"outcome": "blocked", "text": f"a card about {rec['name']} waits in Ken wants to check: "
-                                                         "answer it first, then apply this fix"
-                                                         + (". Your wording is kept for then." if add is not None else "")})
-    ns = kind.split(".", 1)[0]
-    now = next((e for e in await store.get_structured(ns + ".") if e.kind == kind), None)
-    if now is None:
-        await dream.close(item_id, "the record is gone")
-        return json.dumps({"outcome": "no_record", "text": f"{rec['name']} is no longer in Ken, so the fix was closed"})
-    adds = item.get("adds") or ([item["add"]] if item.get("add") else [])
-    missing = [x for x in adds if norm(x) not in norm(now.content)]
-    cards = mine
-    if not mine:
-        args = {"kind": rec["kind"], "name": kind.split(".", 1)[1], "note": " ".join([now.content.rstrip(), *missing])}
-        if item.get("links"):
-            args["links"] = item["links"]
-        ref = f"dreamer:{item.get('night', '')} " + json.dumps(item.get("sources") or [], ensure_ascii=False)
-        out = json.loads(await typed("remember", args, source="Dreamer", provenance="user", ref=ref[:2000], own=True))
-        if out.get("outcome") == "queued":
-            return json.dumps({"outcome": "queued", "text": "Ken is busy. Press Apply again in a minute."})
-        if out.get("outcome") == "secret_blocked":     # the note as it is now holds a secret
-            return json.dumps(out)
-        cards = out.get("cards") or []
-    for card_id in cards:                                 # the tap was the consent
-        await decide(card_id, True)
-    # read back: every added sentence is in the note and every link exists, or it was not saved
-    after = next((e for e in await store.get_structured(ns + ".") if e.kind == kind), None)
-    linked = {(lk["src"], lk["dst"]) for lk in await store.links_of([kind])}
-    ns_of = {"person": "people", "project": "projects", "asset": "assets"}
-    want = [f"{ns_of.get(str(lk.get('kind')).lower())}.{slug(str(lk.get('name') or ''))}" for lk in item.get("links") or []]
-    ok = (after is not None and all(norm(x) in norm(after.content) for x in adds)
-          and all((kind, w) in linked or (w, kind) in linked for w in want))
-    left, _ = await _record_cards(kind)
-    if ok:
-        await dream.close(item_id, "applied")
-        return json.dumps({"outcome": "applied", "text": f"Saved to {rec['name']}."})
-    return json.dumps({"outcome": "not_saved", "text": f"{rec['name']} did not change"
-                       + (": a card from this fix still waits in Ken wants to check" if left else "")})
-
-
 async def decide(card_id: str, approved: bool, edited: str = "", timeout: float = 30.0) -> str:
     """Answer one open card on the USER's behalf: the one tap every client makes, anchored to
     the card so the refusal enters the reconciler's history. The outcome is the engine's own word
@@ -1668,18 +1518,18 @@ async def decide(card_id: str, approved: bool, edited: str = "", timeout: float 
 TOOL_NAMES = frozenset({"tasks", "get_context", "who_is", "find", "add_task", "complete_task", "discard_task",
                         "reschedule_task", "log_event", "remember", "forget", "tell", "pending", "decide",
                         "hydrate", "world", "schedule_task", "assign_task", "link_tasks", "events", "chat_history",
-                        "inbox", "inbox_close", "inbox_apply", "inbox_chat", "changes", "reads", "cards", "card",
+                        "changes", "reads", "cards", "card",
                         "answer", "define_kind", "propose_agent", "claim_agent", "clarify"})
 
-# The right each tool and each plain-HTTP route needs (principals.RIGHTS). `allowed()` checks it on
-# every call; a tool or route missing here fails at build time and in the table test.
+# The right each tool needs (principals.RIGHTS). `allowed()` checks it on every call; a tool missing
+# here fails at build time and in the table test.
 # `read:any` / `propose:any` = at least one kind: the rows (reads) or the capture (writes, in the engine)
 # are then checked kind by kind. Plain `read` = every kind: a view that mixes kinds or holds Ken's text.
 REQUIRES = {
     **{t: "read:tasks" for t in ("tasks", "get_context")},
     "events": "read:events",
     **{t: "read:any" for t in ("who_is", "find", "world", "pending", "changes", "cards", "card")},
-    **{t: "read" for t in ("chat_history", "inbox", "hydrate")},
+    **{t: "read" for t in ("chat_history", "hydrate")},
     **{t: "propose:tasks" for t in ("add_task", "complete_task", "discard_task", "reschedule_task", "schedule_task",
                                     "assign_task", "link_tasks")},
     "log_event": "propose:events",
@@ -1690,14 +1540,12 @@ REQUIRES = {
     **{t: "propose:any" for t in ("propose_agent", "claim_agent")},
     **{t: "decide" for t in ("decide", "answer")},
     "reads": "decide",                                  # who read what: the owner's view, as who changed what
-    **{t: "inbox" for t in ("inbox_chat", "inbox_apply", "inbox_close")},
 }
-ROUTE_REQUIRES = {"POST /": "propose:any", "GET /today": "read:tasks", "GET /pending": "read:any"}
-# the routes only the owner principal may call (http_app's not_owner); every HTTP route is here or above
+# the routes only the owner principal may call (http_app's not_owner); every other HTTP route is public
 OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "PATCH /tokens/{name}", "DELETE /tokens/{name}",
                           "PUT /kinds/{plural}",
                           "POST /turns", "GET /turns", "GET /turns/{turn_id}", "POST /turns/{turn_id}/stop",
-                          "POST /turns/{turn_id}/thumb", "GET /threads"})
+                          "GET /threads"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
 _AS_OF = (" `as_of` (a token that may decide): a local ISO date or datetime (a date alone: the end of that day); "
           "the answer as the ledger stood then, with times relative to then. A forgotten record never comes back. "
@@ -1728,14 +1576,13 @@ TOOL_LABELS = {
     "tasks": ("List tasks", "read"), "events": ("List events", "read"), "get_context": ("Get the context of a task", "read"),
     "who_is": ("Look up a record", "read"), "world": ("Show everything Ken knows", "read"), "find": ("Search Ken", "read"),
     "chat_history": ("Read a chat thread with Ken", "read"), "pending": ("List questions for the user", "read"),
-    "inbox": ("List the Inbox", "read"), "changes": ("List what changed", "read"), "reads": ("List who read Ken", "read"),
+    "changes": ("List what changed", "read"), "reads": ("List who read Ken", "read"),
     "add_task": ("Add a task", "write"), "complete_task": ("Mark a task done", "write"),
     "reschedule_task": ("Move a task's deadline", "write"), "assign_task": ("Give a task an owner", "write"),
     "link_tasks": ("Make a task wait on another", "write"), "schedule_task": ("Plan a time for a task", "write"),
     "log_event": ("Log what happened", "write"), "remember": ("Save a person, project, fact, preference or decision", "write"),
     "tell": ("Tell Ken what happened", "write"), "hydrate": ("Set up the world", "write"),
-    "inbox_chat": ("Answer an Inbox item in words", "write"), "inbox_apply": ("Apply a fix from the Inbox", "write"),
-    "inbox_close": ("Close an Inbox item", "write"), "decide": ("Answer a question for the user", "write"),
+    "decide": ("Answer a question for the user", "write"),
     "cards": ("List cards", "read"), "card": ("Show a card", "read"), "answer": ("Answer a card", "write"),
     "discard_task": ("Drop a task", "remove"), "forget": ("Forget a saved belief", "remove"),
     "define_kind": ("Propose a record kind", "write"), "clarify": ("Answer Ken's question about your write", "write"),
@@ -2032,7 +1879,7 @@ def build_server():
         "Propose a new agent: a caller of Ken with its own name, rights and token. It is always a card: the agent "
         "exists only after the user says yes. `name` = 1-40 characters: a-z, 0-9 and '-'. `rights` = a list, each a "
         "right you hold yourself: read, propose, read:<kind>, propose:<kind> (a kind in tasks, events, people, projects, "
-        "assets, preferences, facts, decisions); decide, inbox and as-owner only if you hold them. A wider ask is "
+        "assets, preferences, facts, decisions); decide and as-owner only if you hold them. A wider ask is "
         "refused, and no card is made. `why` = one short sentence for the user. `platform` = where it runs (up to 40 "
         "characters). `commitments` = up to 5 short texts: its first commitments, made on the yes. Refused too: a name "
         "in use or with an open card, and a 4th open agent card of yours. After the yes, call claim_agent(card_id) "
@@ -2131,49 +1978,6 @@ def build_server():
         mine = None if principals.allowed(await _principal(), "decide") else _caller()
         return json.dumps(await pending_cards(channel=mine))
 
-    @tool(name="inbox", description=(
-        "The Dreamer's Inbox: what its nightly read of Ken found. kind ask = needs the user's decision "
-        "(quick = answers it suggests, the first its recommendation); kind look = worth knowing, no decision. "
-        "Each item cites its evidence, with commitment ids you can act on. `status`: open (default) | closed (with the outcome) | all. "
-        "`readable`: true puts commitment names in place of ids and dates in plain words, and gives each fix (tidy) its "
-        "`show` (question, button labels, receipt), for a page that shows the items as they are. Show an open "
-        "item to the user, then record their answer with inbox_close."))
-    async def inbox_tool(status: str = "open", readable: bool = False) -> str:
-        from . import dream
-        items = await dream.items(str(status or "open").lower())
-        return json.dumps({"items": await dream.readable(items) if readable else items}, ensure_ascii=False)
-
-    @tool(name="inbox_chat", description=(
-        "Talk with the Dreamer about one open Inbox item: a quick answer the user tapped, or their own words. "
-        "The Dreamer answers and carries out what the user asks (move, close, drop, add or book commitments), then "
-        "closes the item when the talk reaches a decision. Returns the reply, whether the item closed, what was "
-        "done, and the item with its whole thread. The user's token only."))
-    async def inbox_chat_tool(item_id: str, text: str) -> str:
-        return await inbox_chat(item_id, text)
-
-    @tool(name="inbox_apply", description=(
-        "Apply one proposed fix from the Inbox (kind tidy): its `add` is appended to the record's note as it "
-        "is now, with its links. Pass `add` to apply the user's own version of the sentences instead (after "
-        "they changed the wording); the item then shows what was applied. The user's tap is the consent, so nothing waits for a second yes. If an "
-        "outside agent's card on the same record waits in pending, nothing changes: answer that card first. "
-        "To skip a fix, use inbox_close. The user's token only."))
-    async def inbox_apply_tool(item_id: str, add: str | None = None) -> str:
-        return await inbox_apply(item_id, add)
-
-    @tool(name="inbox_close", description=(
-        "Close one Inbox item with the user's answer: a quick answer they picked, or their own words. The "
-        "Dreamer reads it the next night and never asks the same again. Carry out the answer with the other "
-        "tools first (move, close or add commitments), then close the item. The user's token only."))
-    async def inbox_close_tool(item_id: str, outcome: str) -> str:
-        from . import dream
-        if not principals.allowed(await _principal(), "inbox"):
-            return json.dumps({"outcome": "forbidden", "text": "the Inbox is the owner's: this token cannot close it"})
-        if found := filters.secret(outcome):           # stored on the item and read by the Dreamer's model
-            return json.dumps(_blocked(found))
-        ok = await dream.close(item_id, outcome)
-        return json.dumps({"outcome": "closed" if ok else "no_item",
-                           "text": "closed" if ok else f"no open Inbox item {item_id!r}"})
-
     @tool(name="decide", description=(
         "Answer one card on the user's behalf after asking them: approved true/false; `edited` = the "
         "user's corrected value on an approve."))
@@ -2209,29 +2013,6 @@ def build_server():
         return await answer(card_id, approved, edited)
 
     return srv
-
-
-def plain(md: str) -> str:
-    """Flatten Ken's markdown for plain-text surfaces (a phone notification, Speak Text)."""
-    md = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", md)             # [text](url) -> text
-    md = re.sub(r"\*\*(\S|\S[^*\n]*\S)\*\*", r"\1", md)          # **bold**
-    md = re.sub(r"\*(\S|\S[^*\n]*\S)\*", r"\1", md)              # *italic*; `5 * 3` survives
-    md = md.replace("`", "")
-    md = re.sub(r"^\s{0,3}#{1,6}\s*", "", md, flags=re.MULTILINE)        # # headers
-    md = re.sub(r"^(\s*)[-*]\s+", r"\1• ", md, flags=re.MULTILINE)       # - list -> •
-    return md.strip()
-
-
-def message_of(body: str) -> str:
-    """The message in a request body: `{"text": "..."}` or the raw text; one line, capped
-    like a tool call — an interface never hands the engine an unbounded body."""
-    text = str(body or "").strip()
-    if text.startswith("{"):
-        try:
-            text = json.loads(text).get("text", text)
-        except Exception:  # noqa: BLE001, S110 — a body that only looks like JSON is still a message
-            pass
-    return " ".join(str(text or "").split())[:_MAX_TEXT]
 
 
 def _limit(cfg: dict, key: str, default: int) -> int:
@@ -2271,9 +2052,9 @@ def _issuer(cfg: dict, port) -> str:
 
 
 def http_app(token: str | None, host: str = "127.0.0.1"):
-    """One ASGI app: the MCP endpoint at /mcp, plus `POST /` (text in, plain reply out),
-    `GET /today` and `GET /pending` for clients that speak no MCP. When any token exists (in
-    config, or made with `ken token add`), the Bearer check is the gate on every route and the
+    """One ASGI app: the MCP endpoint at /mcp, the owner's routes (Ask, the tokens, the kinds) and the
+    OAuth sign-in. When any token exists (in config, or made with `ken token add`), the Bearer check
+    is the gate on every route and the
     transport's Host check is off (a tunnel rewrites the Host header); with none, the SDK keeps
     its loopback-only Host check. The token that matched sets the caller's principal.
     The web UI: GET / and a GET of a path no route has serve its files (webui.py), to anyone;
@@ -2292,39 +2073,6 @@ def http_app(token: str | None, host: str = "127.0.0.1"):
     cfg = config.section("http")
     port = cfg.get("port", 8765)
     auth = oauth.Provider(_issuer(cfg, port), token)   # OAuth sign-in for /mcp: an app connects as one agent
-
-    async def refused(route: str) -> PlainTextResponse | None:
-        """None when the caller may use the route (its readable kinds and its read-log row are set);
-        else the 403."""
-        right, p = ROUTE_REQUIRES[route], await _principal()
-        if not principals.allowed(p, right):
-            return PlainTextResponse(FORBIDDEN.format(right), 403)
-        if right.startswith("read") and p.id != principals.OWNER_ID:
-            await principals.log_read(p.id, route)
-        _READABLE.set(principals.readable(p))         # this request only: the gate resets it after
-        return None
-
-    @srv.custom_route("/", methods=["POST"])
-    async def inbox(request: Request) -> PlainTextResponse:
-        if no := await refused("POST /"):
-            return no
-        text = message_of((await request.body()).decode(errors="replace"))
-        if not text:
-            return PlainTextResponse("(empty message — no text in the request body)")
-        # the caller the token matched, as for the MCP tools: a caller without `as-owner` stays
-        # world input (its provenance ceiling, and who raised its cards)
-        return PlainTextResponse(plain(await reply_to(text, _caller())))
-
-    @srv.custom_route("/today", methods=["GET"])
-    async def today_route(_: Request) -> PlainTextResponse:
-        return await refused("GET /today") or PlainTextResponse(await today())
-
-    @srv.custom_route("/pending", methods=["GET"])
-    async def pending_route(_: Request) -> PlainTextResponse:
-        if no := await refused("GET /pending"):
-            return no
-        mine = None if principals.allowed(await _principal(), "decide") else _caller()   # else only its own cards
-        return PlainTextResponse(await pending_digest(channel=mine) or "No open questions.")
 
     # The owner's routes (OWNER_ROUTES): the callers and their tokens, the owner's kinds and Ask. Not MCP
     # tools: every OAuth app acts as the owner, so a tool would let any app make tokens.
@@ -2490,15 +2238,6 @@ def http_app(token: str | None, host: str = "127.0.0.1"):
             return no
         turn = await ask.stop(request.path_params["turn_id"])
         return JSONResponse(turn) if turn else JSONResponse({"error": "no such turn"}, 404)
-
-    @srv.custom_route("/turns/{turn_id}/thumb", methods=["POST"])
-    async def turns_thumb(request: Request) -> JSONResponse:
-        """{thumb: "up" | "down" | null} -> the turn."""
-        if no := await not_ask(request):
-            return no
-        body = await json_body(request)
-        code, out = await ask.thumb(request.path_params["turn_id"], (body or {}).get("thumb", "?"))
-        return JSONResponse(out, code)
 
     # The web UI's login on a self-hosted engine. A tokenless loopback engine needs none: every caller
     # there is the owner. ponytail: sessions in memory, per process; a restart ends them (log in again).

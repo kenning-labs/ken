@@ -8,7 +8,7 @@ from ken import ask, db, mcp_server, principals
 from ken.assistant import Context
 from ken.captures import OUTCOME, Captures, Proposer
 from ken.consent.judge import _SYSTEM as JUDGE_SYSTEM
-from ken.consent.judge import DURABLE_MIN, Decision, DecisionsJudge, JudgeError, LlmJudge, Verdict
+from ken.consent.judge import DURABLE_MIN, Decision, JudgeError, LlmJudge, Verdict
 from ken.contracts import (
     VOLATILE,
     Action,
@@ -16,7 +16,6 @@ from ken.contracts import (
     Evidence,
     Proposal,
     Provenance,
-    StructuredEntry,
 )
 from ken.conversation import bus
 from ken.engine import Engine
@@ -140,36 +139,16 @@ async def test_other_kinds_and_other_writes_are_never_asked(tmp_path):
     assert await _audit(VOLATILE) == []
 
 
-async def test_kens_own_turns_and_the_owners_tap_are_not_checked(tmp_path):
+async def test_kens_own_turns_are_not_checked(tmp_path):
     judge = Says(0.0)
-    eng = await _engine(tmp_path, judge)
-    # the reader of `tell` and the Dreamer's chat build Captures with no `durable`: Ken wrote that text itself
+    await _engine(tmp_path, judge)
+    # the reader of `tell` builds Captures with no `durable`: Ken wrote that text itself
     ctx = Context(conversation_id=bus.MAIN, now=now_ms(), message="tell")
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="reader")
     cap = Captures(ctx, judge=judge, message="tell", evidence=[Evidence(ref="m1", source="user")],
                    provenance=Provenance.USER_INSTRUCTED)
     assert (await cap.remember("project", "Crumbly Design", TODAY)).outcome == "applied"
-    # the owner's own tap in the app (inbox_apply sends `own`): not checked
-    body = await _typed(eng, "remember", {"kind": "asset", "name": "Design canvas", "note": TODAY},
-                        provenance="user", own=True)
-    assert body["outcome"] == "applied"
     assert not any(p.durable for p in judge.seen)
-
-
-async def test_inbox_apply_marks_its_write_as_the_owners_own_and_no_tool_can(tmp_path, monkeypatch):
-    await _engine(tmp_path, None)
-    sent = []
-
-    async def post(kind, text, *, meta=None, **_):
-        sent.append(meta)
-        return {"outcome": "applied", "cards": []}
-    monkeypatch.setattr(mcp_server, "_post", post)
-    await mcp_server.typed("remember", {"kind": "project", "name": "x", "note": "y"}, source="Dreamer", provenance="user")
-    await mcp_server.typed("remember", {"kind": "project", "name": "x", "note": "y"}, own=True)
-    assert "own" not in sent[0] and sent[1]["own"] is True          # a source tag never sets it
-    srv = mcp_server.build_server()
-    for tool in await srv.list_tools():                             # no MCP tool takes it as an argument
-        assert "own" not in (tool.input_schema.get("properties") or {}), tool.name
 
 
 # ── the model is down, or gives no answer: the write goes on ─────────────────
@@ -186,57 +165,10 @@ async def test_no_model_and_no_answer_keep_the_write(tmp_path):
     assert len(await store.get_structured("assets.")) == 4 and await _audit(VOLATILE) == []
 
 
-async def test_decisions_outage_with_nothing_to_compare_keeps_the_write(tmp_path):
-    class Down:
-        label, last_error, calls = "decisions", "timeout", 0
-
-        async def decide(self, questions, evidence):
-            self.calls += 1                                         # and no answer (None), as on a timeout
-    client = Down()
-    eng = await _engine(tmp_path, DecisionsJudge(client))
-    body = await _typed(eng, "remember", {"kind": "asset", "name": "Design canvas", "note": TODAY}, provenance="user")
-    assert body["outcome"] == "applied" and client.calls == 1
-
-
 # ── the judge's request ──────────────────────────────────────────────────────
 
-class _Client:
-    label, last_error = "decisions", None
-
-    def __init__(self, answers):
-        self.answers, self.asked = answers, []
-
-    async def decide(self, questions, evidence):
-        self.asked.append(questions)
-        return self.answers
-
-
-async def test_decisions_judge_asks_the_one_question_also_with_nothing_to_compare():
-    client = _Client({"durable": {"type": "predicate", "probability": 0.08}})
-    judge = DecisionsJudge(client)
-    flagged = Proposal(intent="structured:assets.design_canvas", content=TODAY, durable=True)
-    d = await judge(flagged, message="", existing=[])
-    assert [q["name"] for q in client.asked[0]] == ["durable"] and client.asked[0][0]["type"] == "predicate"
-    assert d.verdict is Verdict.KEEP and d.durable == 0.08 and d.volatile and d.reason.endswith("durable 0.08")
-    # with entries to compare it rides in the same request as the verdict
-    entry = StructuredEntry(id="assets.pricing_sheet", kind="assets.pricing_sheet", subject="you", content="The pricing sheet.",
-                            evidence=[], provenance=Provenance.USER_STATED)
-    client.answers = {"verdict": {"type": "choice", "choice": "keep", "confidence": 0.9},
-                      "grounded": {"type": "predicate", "probability": 0.97},
-                      "durable": {"type": "predicate", "probability": 0.91}}
-    d = await judge(flagged, message="remember ...", existing=[entry])
-    assert [q["name"] for q in client.asked[1]] == ["verdict", "grounded", "durable"] and len(client.asked) == 2
-    assert d.durable == 0.91 and not d.volatile and d.reason == "decisions 0.90 grounded 0.97 durable 0.91"
-
-
-async def test_an_unmarked_proposal_adds_no_question_and_no_call():
-    client = _Client({})
-    judge = DecisionsJudge(client)
+async def test_an_unmarked_proposal_adds_no_durable_question():
     plain = Proposal(intent="structured:assets.design_canvas", content=TODAY)
-    d = await judge(plain, message="", existing=[])                 # as before: nothing to ask, no call
-    assert client.asked == [] and d.durable is None and d.reason == "decisions nothing to compare"
-    await judge(plain, message="remember ...", existing=[])
-    assert [q["name"] for q in client.asked[0]] == ["grounded"]
     model = Model('{"verdict":"keep"}')
     await LlmJudge(model)(plain, message="", existing=[])
     assert model.system == JUDGE_SYSTEM                             # the LLM judge's prompt is as before

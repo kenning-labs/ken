@@ -117,8 +117,8 @@ loop over all of Ken's tools, as you. The app starts a turn (`POST /turns`) and 
 "Reading your commitments…". `esc` stops the turn (`POST /turns/{id}/stop`). A turn takes 30 to 90 seconds; after 3
 minutes the app stops it and says so.
 
-The answer shows Ken's words, one dim line for each write of the turn, and the rows of a table, a group, a person or
-an entry. Another message type shows its words only. A card that the turn raised asks y or n in the chat. `d` on a
+The answer shows Ken's words and one dim line for each write of the turn. A card that the turn raised asks y or n in
+the chat. `d` on a
 card sends your words with its `card_id` (the card's own thread). `d` on a commitment sends them with its title and
 id. When Ken refuses a message, the chat shows why, and your text stays in the input.
 

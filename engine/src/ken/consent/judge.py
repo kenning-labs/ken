@@ -9,9 +9,7 @@ proposal — it NEVER authors content, and it NEVER drops one. Its three verdict
 - conflict  — clashes with an existing belief (named by target_id) → the gate asks.
 
 The real judge is LLM-backed on the user's configured **fast tier** (structured
-JSON: a verdict enum + an optional target id + a one-line reason). With
-`decisions.enabled`, OpenAI Decisions judges first and the LLM judge is only the
-fallback when a Decisions call fails (FallbackJudge). The gate injects
+JSON: a verdict enum + an optional target id + a one-line reason). The gate injects
 it, so a test can inject a deterministic fake and exercise every route with no
 network. The judge is domain-free: it reasons over the closed noun set and the
 generic reconcile targets, never over any one domain's specifics.
@@ -25,12 +23,9 @@ text. That is a refusal the caller sees, never a silent drop, and the judge writ
 from __future__ import annotations
 
 import json
-import logging
 from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
-
-_log = logging.getLogger("ken.judge")
 
 
 class Verdict(str, Enum):
@@ -178,99 +173,3 @@ def _parse(raw: str) -> Decision:
     return Decision(verdict, target_id=target, reason=str(data.get("reason", "")),
                     durable=float(said) if isinstance(said, bool) else None)
 
-
-# ── the Decisions judge (OpenAI Decisions: typed choice, calibrated confidence) ──
-
-_DECIDE_INSTRUCTIONS = (
-    "An agent proposes to store one item in the user's memory. Pick its fate: keep it as "
-    "new, collapse it onto the existing entry it duplicates (same thing, SAME value), or "
-    "flag it as a conflict with the existing belief it contradicts (same subject, DIFFERENT "
-    "value). When unsure between keep and collapse, keep."
-)
-_DECIDE_GROUNDED = (
-    "The proposed content is supported by what the user actually said: it is neither "
-    "invented nor distorted, and it adds nothing the user did not state."
-)
-_DECIDE_MAX_EXISTING = 120   # 1 + 2 per entry <= 241 choices, a bounded question
-
-
-class DecisionsJudge:
-    """The judge as ONE typed `choice` question to OpenAI Decisions: the verdict comes
-    back as a value with a calibrated confidence — nothing to parse, no malformed JSON
-    possible. Values: `keep`, plus `collapse:<id>` and `conflict:<id>` per existing entry
-    (an event never conflicts). Confidence rides in `Decision.reason` so the audit trail
-    shows it. The same request also asks one `predicate` — is the proposal GROUNDED in
-    what the user said? — whose probability rides in the reason too
-    (`decisions 0.90 grounded 0.12`): the silent-failure class (a fabricated or distorted
-    save) becomes visible in the audit trail. Asked only when there is a user message to
-    ground against. A proposal marked `durable` gets one more `predicate`, also when
-    nothing is stored to compare: its probability is `Decision.durable` and rides in the
-    reason (`durable 0.08`). `client` is a `ken.decisions.Decisions` (or any object with the same
-    `decide`), injected — no network in tests."""
-
-    def __init__(self, client) -> None:
-        self._client = client
-
-    async def __call__(self, proposal, *, message: str, existing: list) -> Decision:
-        if len(existing) > _DECIDE_MAX_EXISTING:   # it would see only part of the slice: a
-            raise JudgeError(                       # duplicate beyond the cut would save silently
-                f"decisions judge: {len(existing)} entries to compare, more than {_DECIDE_MAX_EXISTING}")
-        choices = {"keep": "new: not the same thing as any existing entry"}
-        rows = []
-        for e in existing[:_DECIDE_MAX_EXISTING]:
-            eid = str(getattr(e, "id", None) or getattr(e, "kind", "?"))
-            label = getattr(e, "text", None) or getattr(e, "content", None) \
-                or getattr(e, "summary", "")
-            rows.append({"id": eid, "kind": getattr(e, "kind", ""), "text": label})
-            choices[f"collapse:{eid}"] = f"duplicates [{eid}] (same thing, same value): {label}"
-            if proposal.intent != "event":
-                choices[f"conflict:{eid}"] = f"contradicts [{eid}] (same subject, different value): {label}"
-        evidence = {"user_message": message or "", "proposed": {"intent": proposal.intent,
-                    "content": proposal.content}, "existing": rows}
-        # nothing stored to compare (the first task, event or person): keep is the only
-        # choice, and the API rejects a choice question with fewer than 2 choices (a 400)
-        compare = bool(existing)
-        questions = [{"type": "choice", "name": "verdict", "instructions": _DECIDE_INSTRUCTIONS,
-                      "choices": [{"value": v, "description": d} for v, d in choices.items()]}] if compare else []
-        if message:
-            questions.append({"type": "predicate", "name": "grounded",
-                              "instructions": _DECIDE_GROUNDED})
-        if getattr(proposal, "durable", False):
-            questions.append({"type": "predicate", "name": "durable", "instructions": _DURABLE})
-        if not questions:
-            return keep(reason="decisions nothing to compare")
-        answers = await self._client.decide(questions, evidence)
-        if compare:
-            ans = (answers or {}).get("verdict") or {}
-            if ans.get("type") != "choice":     # outage, HTTP error or refusal: loud, no guess
-                cause = ans.get("type") or getattr(self._client, "last_error", None) or "no answer"
-                raise JudgeError(f"decisions judge failed: {cause}")
-            choice, conf = str(ans.get("choice")), float(ans.get("confidence") or 0.0)
-            if choice not in choices:                   # cannot happen by contract; loud anyway
-                raise JudgeError(f"decisions gave an unknown value: {choice!r}")
-        g = (answers or {}).get("grounded") or {}
-        grounded = g.get("probability") if g.get("type") == "predicate" else None
-        d = (answers or {}).get("durable") or {}
-        durable = d.get("probability") if d.get("type") == "predicate" else None
-        verdict, _, target = choice.partition(":") if compare else ("keep", "", "")
-        who = getattr(self._client, "label", "decisions")      # decisions | jev: the audit says who judged
-        reason = (f"{who} {conf:.2f}" if compare else f"{who} nothing to compare") + (
-            f" grounded {float(grounded):.2f}" if grounded is not None else "") + (
-            f" durable {float(durable):.2f}" if durable is not None else "")
-        return Decision(Verdict(verdict), target_id=target or None, reason=reason,
-                        durable=float(durable) if durable is not None else None)
-
-
-class FallbackJudge:
-    """Ask `primary`; when it cannot reach a verdict (a JudgeError: HTTP error, timeout,
-    refusal), ask `fallback` instead. A fallback failure propagates as before — loud."""
-
-    def __init__(self, primary: Judge, fallback: Judge) -> None:
-        self._primary, self._fallback = primary, fallback
-
-    async def __call__(self, proposal, *, message: str, existing: list) -> Decision:
-        try:
-            return await self._primary(proposal, message=message, existing=existing)
-        except Exception as exc:  # noqa: BLE001 — any primary failure (a JudgeError, a malformed
-            _log.warning("primary judge failed, using the fallback: %r", exc)  # reply) falls back
-            return await self._fallback(proposal, message=message, existing=existing)

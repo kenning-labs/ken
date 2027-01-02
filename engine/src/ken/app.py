@@ -12,8 +12,7 @@ import logging
 from urllib.parse import urlparse
 
 from . import config, db
-from .consent.judge import DecisionsJudge, FallbackJudge, LlmJudge
-from .decisions import build_decisions
+from .consent.judge import LlmJudge
 from .engine import Engine
 from .llm import build_llm, resolve_model
 
@@ -22,18 +21,12 @@ def build_engine() -> Engine:
     """The engine with its own model and judge, from config.
 
     The judge runs on the FAST tier; with no key its LLM is None, so the gate applies directly
-    (a self-hoster with no key still runs). OpenAI Decisions is on by default with an OpenAI key
-    (`decisions.enabled: false` turns it off; `decisions.provider: jev` = TypeSafe Jev): it is
-    then the PRIMARY judge, and the LLM judge answers only when it fails. reconcile() reads on the REASONING tier (override key ``Assistant``)."""
+    (a self-hoster with no key still runs). reconcile() reads on the REASONING tier (override
+    key ``Assistant``)."""
     llm_cfg = config.section("llm")
     eng = Engine()
     judge_llm = build_llm(llm_cfg, model=resolve_model(llm_cfg, tier="fast", agent="Judge"))
-    judge = LlmJudge(judge_llm) if judge_llm is not None else None
-    decisions = build_decisions(config.section("decisions"), llm_cfg)
-    if decisions is not None:
-        dj = DecisionsJudge(decisions)
-        judge = FallbackJudge(dj, judge) if judge is not None else dj
-    eng.judge = judge
+    eng.judge = LlmJudge(judge_llm) if judge_llm is not None else None
     eng.llm = reasoning_llm("Assistant")
     return eng
 

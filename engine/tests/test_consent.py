@@ -618,8 +618,7 @@ async def test_act_reject_says_not_sent(tmp_path):
     assert await _feedback() == ["Not sent."]
 
 
-async def test_every_resolve_leaves_a_card_outcome_row_and_eval_reads_it(tmp_path):
-    from ken.__main__ import eval_rows
+async def test_every_resolve_leaves_a_card_outcome_row(tmp_path):
     await _setup(tmp_path)
     a1 = await _open_ask(bus.MAIN, "goals.race")
     assert await gate.resolve(a1, approved=True, conversation_id=bus.MAIN) == "applied"
@@ -631,26 +630,6 @@ async def test_every_resolve_leaves_a_card_outcome_row_and_eval_reads_it(tmp_pat
     r0, r1 = json.loads(reasons[0]), json.loads(reasons[1])
     assert (r0["author"], r0["ask_type"], r0["outcome"]) == ("Goal", "belief", "approved") and r0["age_ms"] >= 0
     assert (r1["author"], r1["ask_type"], r1["outcome"]) == ("slack", "act", "rejected")
-    # an old, still-open card counts as ignored
-    async with db.get_db() as c:
-        await c.execute("INSERT INTO pending (ask_id, conversation_id, kind, content, author, ask_type, created_at) "
-                        "VALUES ('old', ?, 'task:x', 'x', 'slack', 'task', ?)", (bus.MAIN, now_ms() - 2 * 86_400_000))
-        await c.commit()
-    rows = await eval_rows()
-    assert rows[("Goal", "belief")] == {"cards": 1, "approved": 1, "rejected": 0, "ignored": 0}
-    assert rows[("slack", "act")] == {"cards": 1, "approved": 0, "rejected": 1, "ignored": 0}
-    assert rows[("slack", "task")]["ignored"] == 1
-
-
-async def test_an_agent_name_with_a_space_still_scores(tmp_path):
-    from ken.__main__ import eval_rows
-    await _setup(tmp_path)
-    await gate.apply(Proposal(intent="act:reply", content="ok", provenance=Provenance.USER_INSTRUCTED,
-                              meta={"channel": "c"}), conversation_id=bus.MAIN, author="Slack Triage")
-    async with db.get_db() as c:
-        ask_id = (await (await c.execute("SELECT ask_id FROM pending")).fetchone())["ask_id"]
-    assert await gate.resolve(ask_id, approved=False, conversation_id=bus.MAIN) == "rejected"
-    assert (await eval_rows())[("Slack Triage", "act")] == {"cards": 1, "approved": 0, "rejected": 1, "ignored": 0}
 
 
 async def test_an_act_card_names_where_it_lands_and_quotes_what_it_answers(tmp_path):

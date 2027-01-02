@@ -23,8 +23,8 @@
 
 
 
-  • Talk to Ken in plain words. Try: remind me to call the bank on monday · when is my dentist appointment · artem is
-    an advisor now · who is artem
+  • Talk to Ken in plain words. Try: remind me to call the bank on monday · when is my dentist appointment · who is
+    artem · how do I connect codex
 
   ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
   │ › █Tell Ken something, or ask                                                                                    │

@@ -237,7 +237,7 @@ function draw(b: Block, w: number): L[] {
 const placeholder = () => (S.card ? "Your words about this card" : S.about ? `Your words about "${cut(S.about.title, 30)}"` : S.ask ? "Press y or n, or type" : "Tell Ken something, or ask")
 function chatScreen(W: number, H: number) {
   const hd = header(W), w = W - 4, inp = field(S.draft, placeholder(), w, 4), room = Math.max(3, H - 3 - hd.length - inp.length), lines: L[] = []
-  const bs = S.chat.length || S.card || S.about || S.ask ? S.chat : [{ kind: "say", dim: 1, text: "Talk to Ken in plain words. Try: remind me to call the bank on monday · when is my dentist appointment · artem is an advisor now · who is artem" }]
+  const bs = S.chat.length || S.card || S.about || S.ask ? S.chat : [{ kind: "say", dim: 1, text: "Talk to Ken in plain words. Try: remind me to call the bank on monday · when is my dentist appointment · who is artem · how do I connect codex" }]
   bs.forEach((b, i) => { if (i) lines.push([]); lines.push(...reveal(draw(b, w), b.born)) })
   const prompt = S.card ? cardBox(S.card, w, "discuss")
     : S.about ? box([...taskLines(S.about, Math.min(w, 76) - 4), [], ...wrap("Move it, split it, hand it to an agent: Ken acts on your words.", Math.min(w, 76) - 4).map((l): L => [[l, "d"]])], Math.min(w, 76))

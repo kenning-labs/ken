@@ -64,9 +64,16 @@ const cut = (t: string, w: number) => (t.length <= w ? t : t.slice(0, Math.max(1
 const keys = (pairs: string[][]): L => pairs.flatMap(([k, v], i): L => [[i ? "   " : ""], [k, "b"], [` ${v}`, "d"]])
 const fitKeys = (pairs: string[][], w: number) => { let p = pairs; while (p.length > 1 && len(keys(p)) > w) p = p.slice(0, -1); return keys(p) }
 const stack = (H: number, top: L[], bottom: L[]) => [...top, ...Array(Math.max(0, H - top.length - bottom.length)).fill([]), ...bottom]
-function box(lines: L[], bw: number): L[] {
+function box(lines: L[], bw: number, k = "d"): L[] {
   const iw = bw - 4
-  return [[[`╭${"─".repeat(bw - 2)}╮`, "d"]], ...lines.map((l): L => { const c = cutParts(l, iw); return [["│ ", "d"], ...c, [" ".repeat(Math.max(0, iw - len(c)))], [" │", "d"]] }), [[`╰${"─".repeat(bw - 2)}╯`, "d"]]]
+  return [[[`╭${"─".repeat(bw - 2)}╮`, k]], ...lines.map((l): L => { const c = cutParts(l, iw); return [["│ ", k], ...c, [" ".repeat(Math.max(0, iw - len(c)))], [" │", k]] }), [[`╰${"─".repeat(bw - 2)}╯`, k]]]
+}
+// a text input: a box in the accent, "› ", the last rows of the text, then the caret: a "cur" cell, where App puts the
+// terminal's own cursor. With no text, the hint, dim. One row: the end of the text
+function field(text: string, hint: string, w: number, rows: number): L[] {
+  const ls = rows > 1 ? wrap(text, w - 7).slice(-rows) : [text.slice(-(w - 7))]
+  return box((ls.length ? ls : [""]).map((l, i, all): L => [[i ? "  " : "› ", "a"], [l],
+    ...(i === all.length - 1 ? [[" ", "cur"], ...(text ? [] : [[hint, "d"]])] as L : [])]), w, "a")
 }
 function cardLines(c: Card, iw: number, mode: string) {          // mode: "pane" (the details pane), "discuss" (your words go to Ken), "ask" (Ken asks in the chat)
   const f = face(c.from), q = wrap(c.q, iw - 2)
@@ -163,7 +170,7 @@ function paneOf(card: Card | null, task: Task | null, w: number): { body: L[]; k
   if (c) {
     const done = c.kind === "done"
     return { body: [[[done ? "Done: " : "Drop "], [`"${c.task.title}"`, "b"], [done ? "" : "?"]], [], [[done ? "What came of it?" : "Why?"], ["  enter to skip", "d"]],
-      band([[" › ", "a"], [c.text.slice(-(w - 4))], [" ", "cur"], ...(c.text ? [] : [[done ? " sent, a date moved, a new step…" : " not needed, done elsewhere…", "d"] as P])], w), [],
+      ...field(c.text, done ? "sent, a date moved, a new step…" : "not needed, done elsewhere…", w, 1), [],
       ...wrap(done ? `Ken asks because ${whyAsk(c.task)}. Your note can add the next step or change a date or a person.` : "Ken keeps the reason with the commitment.", w).map((l): L => [[l, "d"]])],
       keys: [["enter", done ? "done" : "drop"], ["esc", done ? "cancel" : "keep it"]] }
   }
@@ -228,13 +235,8 @@ function draw(b: Block, w: number): L[] {
   return [...wrap(b.text!, w - 2).map((l, i): L => [[i ? "  " : "• ", i ? "" : "a"], [l, b.dim ? "d" : ""]]), ...src]
 }
 const placeholder = () => (S.card ? "Your words about this card" : S.about ? `Your words about "${cut(S.about.title, 30)}"` : S.ask ? "Press y or n, or type" : "Tell Ken something, or ask")
-function inputLines(w: number): L[] {
-  if (!S.draft) return [band([[" › ", "a"], [" ", "cur"], [` ${placeholder()}`, "d"]], w)]
-  const last = wrap(S.draft, w - 4).slice(-4)
-  return last.map((c, i) => band([[i ? "   " : " › ", i ? "" : "a"], [c], ...(i === last.length - 1 ? [[" ", "cur"] as P] : [])], w))
-}
 function chatScreen(W: number, H: number) {
-  const hd = header(W), w = W - 4, inp = inputLines(w), room = Math.max(3, H - 3 - hd.length - inp.length), lines: L[] = []
+  const hd = header(W), w = W - 4, inp = field(S.draft, placeholder(), w, 4), room = Math.max(3, H - 3 - hd.length - inp.length), lines: L[] = []
   const bs = S.chat.length || S.card || S.about || S.ask ? S.chat : [{ kind: "say", dim: 1, text: "Talk to Ken in plain words. Try: remind me to call the bank on monday · when is my dentist appointment · artem is an advisor now · who is artem" }]
   bs.forEach((b, i) => { if (i) lines.push([]); lines.push(...reveal(draw(b, w), b.born)) })
   const prompt = S.card ? cardBox(S.card, w, "discuss")
@@ -628,23 +630,23 @@ function chunk(p: P): TextChunk {
     if (k === "a" || k === "ab") fg = T.acc
     if (k === "r") fg = T.red
     if (k === "band" || k === "glow") bg = T[k]
-    if (k === "cur") attributes |= TextAttributes.INVERSE
     if (/^c\d$/.test(k)) fg = T.t[+k[1]]
   }
   // a row is one line: a line break in its text would start a new line at column 0 and cover the row below
   return { __isChunk: true, text: p[0].replace(/[\r\n\t]/g, " "), fg: fg && c(fg), bg: bg && c(bg), attributes }
 }
 const Line = memo(({ ps }: { ps: L; k: string }) => <text content={new StyledText((ps.length ? ps : [[" "]] as L).map(chunk))} />, (a, b) => a.k === b.k)
-let rend: { destroy: () => void } | null = null
+let rend: ReturnType<typeof useRenderer> | null = null
 const NAMES: Record<string, string> = { up: "ArrowUp", down: "ArrowDown", return: "Enter", enter: "Enter", linefeed: "Enter", escape: "Escape",
   tab: "Tab", backspace: "Backspace", delete: "Delete", pageup: "PageUp", pagedown: "PageDown", space: " " }
 
 export function App({ connect, open }: { connect: (ui: Ui) => Promise<Ken>; open: (url: string) => Promise<boolean> }) {
   const { width: W, height: H } = useTerminalDimensions()
   const [, setN] = useState(0)
-  rend = useRenderer()
+  const r = rend = useRenderer()
   redraw = () => setN((n) => n + 1)
   useEffect(() => {
+    r.setCursorStyle({ style: "block", blinking: !still, color: c(T.acc) })
     void start(connect, open)
     const a = setInterval(tick, 35), b = setInterval(refresh, 30_000)
     return () => { clearInterval(a); clearInterval(b) }
@@ -668,7 +670,13 @@ export function App({ connect, open }: { connect: (ui: Ui) => Promise<Ken>; open
   })
   const lines = screen(W, H)
   while (lines.length < H) lines.push([])
-  return <box flexDirection="column">{lines.slice(0, H).map((l, i) => { const f = cutParts([["  "], ...l], W - 2); return <Line key={i} k={JSON.stringify(f)} ps={f} /> })}</box>
+  const shown = lines.slice(0, H).map((l) => cutParts([["  "], ...l], W - 2))
+  // the terminal's own cursor sits on the caret cell of the input (field), and hides when no input shows. INVERSE
+  // cannot draw it: OpenTUI swaps the colours of the cell and also sends SGR 7, so the terminal swaps them back
+  let at = [0, 0]
+  shown.forEach((l, y) => l.reduce((x, p) => { if (!("px" in p) && p[1] === "cur") at = [x + 1, y + 1]; return x + plen(p) }, 0))
+  useEffect(() => { r.setCursorPosition(at[0], at[1], at[1] > 0) })
+  return <box flexDirection="column">{shown.map((f, i) => <Line key={i} k={JSON.stringify(f)} ps={f} />)}</box>
 }
 export { S, refresh }
 

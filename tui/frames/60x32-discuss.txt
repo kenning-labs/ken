@@ -10,8 +10,6 @@
 
 
 
-
-
   ╭──────────────────────────────────────────────────────╮
   │ ▎ dreamer · Update person                      02:10 │
   │ ▎ Update what Ken knows about Artem?                 │
@@ -28,5 +26,7 @@
   │ Artem. If no: Artem stays as it is; dreamer is told. │
   ╰──────────────────────────────────────────────────────╯
 
-   › tuesday 11
+  ╭──────────────────────────────────────────────────────╮
+  │ › tuesday 11█                                        │
+  ╰──────────────────────────────────────────────────────╯
   enter send to Ken   esc back to the card list

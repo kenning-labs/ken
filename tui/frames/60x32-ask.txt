@@ -23,10 +23,10 @@
     Done: "Send Artem the bench notes"
 
     What came of it?  enter to skip
-     › sent. he wants a call on tuesday
+    ╭────────────────────────────────────────────────────╮
+    │ › sent. he wants a call on tuesday█                │
+    ╰────────────────────────────────────────────────────╯
 
     Ken asks because it had a deadline. Your note can add
     the next step or change a date or a person.
-
-
   enter done   esc cancel

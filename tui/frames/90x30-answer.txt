@@ -14,8 +14,6 @@
 
 
 
-
-
    › when is my dentist appointment?
 
   • Dentist check-up: Sat 2 Jan at 11:00, 60 min.
@@ -26,5 +24,7 @@
   • Artem: Co-founder of Kenning Labs; owns the bench
      └ from Ken chat, Sat 14 Nov
 
-   ›   Tell Ken something, or ask
+  ╭────────────────────────────────────────────────────────────────────────────────────╮
+  │ › █Tell Ken something, or ask                                                      │
+  ╰────────────────────────────────────────────────────────────────────────────────────╯
   enter send   tab console

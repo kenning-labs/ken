@@ -5,11 +5,11 @@
   Waits for you  3                                              │ Drop "Plan the week"?
     ▎ Update what Ken knows about Artem? Adviso…  dreamer 02:10 │
     ▎ Save this idea? Agents that forget their…  grok-bot 12:41 │ Why?  enter to skip
-    ▎ Move this task? Build head of content → Mon 10…  hq 14:02 │  › the monday review covers it
-                                                                │
-  Today  Fri 1 Jan                                              │ Ken keeps the reason with the commitment.
+    ▎ Move this task? Build head of content → Mon 10…  hq 14:02 │ ╭──────────────────────────────────────────────────╮
+                                                                │ │ › the monday review covers it█                   │
+  Today  Fri 1 Jan                                              │ ╰──────────────────────────────────────────────────╯
       ! 3d late Send Artem the bench notes                      │
-    ▎ due       Renew the fly.io card                           │
+    ▎ due       Renew the fly.io card                           │ Ken keeps the reason with the commitment.
     ✓ 11:30     Review the Grok Bot radar                       │
       16:00     Build head of content                           │
   ›   18:30     Plan the week                                   │

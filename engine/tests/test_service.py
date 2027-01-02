@@ -66,6 +66,37 @@ def test_mac_install_writes_the_plist_and_bootstraps(env, monkeypatch):
     assert ["launchctl", "bootout", f"gui/{uid}/com.kenninglabs.ken"] in env["calls"]
 
 
+def _bootstrap_fails(env, monkeypatch, times):
+    """bootstrap fails `times` times with launchd's "5: Input/output error" (the old job has not exited yet)."""
+    left = [times]
+
+    def fake_run(cmd):
+        env["calls"].append(cmd)
+        if cmd[1] == "bootstrap" and left[0] > 0:
+            left[0] -= 1
+            return subprocess.CompletedProcess(cmd, 5, "", "Bootstrap failed: 5: Input/output error")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(service, "_run", fake_run)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+
+
+def test_mac_install_waits_for_the_old_job_to_exit(env, monkeypatch):
+    _mac(monkeypatch)
+    _with_http(env)
+    _bootstrap_fails(env, monkeypatch, 2)
+    assert service.main("install") == 0
+    boots = [c[-1] for c in env["calls"] if c[1] == "bootstrap"]
+    assert [b.rsplit("/", 1)[-1] for b in boots] == ["com.kenninglabs.ken.plist"] * 3 + ["com.kenninglabs.ken-mcp.plist"]
+
+
+def test_mac_install_gives_up_after_10_s(env, monkeypatch, capsys):
+    _mac(monkeypatch)
+    _bootstrap_fails(env, monkeypatch, 99)
+    assert service.main("install") == 2
+    assert sum(c[1] == "bootstrap" for c in env["calls"]) == 20
+    assert "Bootstrap failed: 5" in capsys.readouterr().err
+
+
 def test_without_a_ken_script_it_falls_back_to_this_python(env, monkeypatch):
     _mac(monkeypatch)
     monkeypatch.setattr(service.shutil, "which", lambda name: None)

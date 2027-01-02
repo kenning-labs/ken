@@ -19,6 +19,7 @@ STATES=(
   "chat tab"
   "asking @asking tab type:what_projects_do_i_have? enter"
   "asked @ask tab type:what_projects_do_i_have? enter"
+  "askmd @ask tab type:how_do_i_connect_codex? enter"
   "stopped @asking tab type:what_projects_do_i_have? enter esc"
   "askfailed @ask tab type:why_did_it_stop? enter"
   "asknotsent @ask tab type:hello enter"
@@ -56,6 +57,11 @@ tones() { KEN_HOME=$home bun -e "import { tone } from './data.ts'; console.log($
 [ "$(tones '[tone("finances"), tone("hq"), tone("finances")].join(" ")')" = "0 1 0" ] \
   && [ "$(tones '[tone("coder"), tone("hq")].join(" ")')" = "2 1" ] \
   && grep -q '"coder": 2' "$home/tui.json" || { echo "FAIL: the tone file"; fail=1; }
+# Markdown in Ken's words (the frames show no style): bold and code keep their style with no marks, a word with _ or
+# * in it stays whole, and the rows count only what shows
+[ "$(KEN_HOME=$home bun -e 'import { md } from "./ken.tsx"
+console.log(md("**Codex** runs `ken init` in my_project_dir, 2 * 3", 30).map((l) => l.filter((p) => p[0]).map((p) => `${p[0]}/${(p[1] || "").trim()}`).join("|")).join(" ~ "))')" \
+  = "Codex/b| runs /|ken init/a| in/ ~ my_project_dir, 2 * 3/" ] || { echo "FAIL: Markdown in the chat"; fail=1; }
 rm -rf "$home"
 got=$(bun frame.tsx 44 14)
 grep -q "Make the window bigger." <<< "$got" || { echo "FAIL: 44×14 does not ask for a bigger window"; fail=1; }

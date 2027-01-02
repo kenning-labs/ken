@@ -53,6 +53,11 @@
   - Removed with no change in behaviour: `server.json`, `glama.json`, the MCP Registry workflow, `.dockerignore`,
     `docs/ken-cloud.md`, `docs/install.md` (the README is the install), and the internal `agents/`, `tools/` and
     `capabilities.py` modules (the reconciler is `ken/assistant.py`).
+- The terminal app draws the Markdown in Ken's words, so no mark shows raw: `**bold**` is bold, `` `code` `` and
+  code blocks are in the accent colour (a code line stays on one row when it fits, else it breaks at a space),
+  `#` headings are bold, list items get `•` or their number with a hanging indent, and `[text](url)` shows as
+  "text (url)". Of the rest (italics, tables, quotes, rules) only the words stay. This holds for Ask's answers and
+  for Ken's other replies in the chat; cards and your own text do not change.
 - The terminal app shows a cursor in its text inputs: the chat and the "What came of it?" and "Why?" lines. It is
   the terminal's own cursor, a blinking block in the accent colour (it does not blink when the system asks for
   reduced motion). Before, no cursor showed: OpenTUI swaps the colours of an inverse cell and also sends the inverse

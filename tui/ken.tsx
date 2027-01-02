@@ -60,6 +60,65 @@ const wrap = (s: string, w: number) => s.split("\n").flatMap((line, i, all) => {
   const ws = words(line.slice(lead.length), Math.max(8, w - lead.length))
   return (ws.length ? ws : [""]).map((l, j) => (j ? pad : lead) + l)          // "- " alone (a draft): the row stays
 })
+// ---- Ken's words in Markdown (Ask answers): bold, `code`, code blocks, headings, lists and links are drawn; of any
+// other mark only the words stay, so no Markdown ever shows raw. The rows count the visible characters only ----
+const INLINE = /\\(?<esc>[\\`*_[\]()#+\-.!|>~])|(?<m>\*\*\*?|(?<!\w)__)(?<bold>.+?)\k<m>|`(?<code>[^`]+)`|!?\[(?<text>[^\]]*)\]\((?<url>[^)\s]+)\)|<(?<auto>https?:\/\/[^>\s]+)>|~~(?<strike>.+?)~~|(?<![\w*_\\])(?<e>[*_])(?![\s*_])(?<em>.+?)(?<![\s\\])\k<e>(?![\w*_])/g
+function inline(s: string, k: string): L {          // *em* and ~~strike~~: plain words (no italic in this app)
+  const out: L = []
+  let at = 0
+  for (const m of s.matchAll(INLINE)) {
+    const g = m.groups!
+    out.push([s.slice(at, m.index), k])
+    at = m.index + m[0].length
+    if (g.code) out.push([g.code, `${k} a`])
+    else if (g.url) out.push(...(g.text && g.text !== g.url ? [...inline(g.text, k), [` (${g.url})`, k]] as L : [[g.url, k]] as L))
+    else if (g.bold) out.push(...inline(g.bold, `${k} b`))
+    else out.push(...(g.esc || g.auto ? [[g.esc || g.auto, k]] as L : inline(g.strike || g.em, k)))
+  }
+  return [...out, [s.slice(at), k]]
+}
+// parts as rows of w, broken at spaces, and a word longer than a row at the row's end. lead starts the first row, pad
+// the others
+function flow(ps: L, w: number, lead = "", pad = lead): L[] {
+  const rows: [string, string][][] = [[]], room = () => Math.max(8, w - (rows.length > 1 ? pad : lead).length)
+  const cells = ps.flatMap((p) => { const [t, c = ""] = p as [string, string?]; return [...t].map((ch): [string, string] => [ch, c]) })
+  let word: [string, string][] = []
+  for (const cell of [...cells, [" ", ""] as [string, string]]) {
+    if (cell[0] !== " ") { word.push(cell); continue }
+    while (word.length) {
+      const row = rows[rows.length - 1], n = room()
+      if (row.length + (row.length ? 1 : 0) + word.length <= n) {          // the space between two words of one style takes it
+        row.push(...(row.length ? [[" ", row[row.length - 1][1] === word[0][1] ? word[0][1] : ""] as [string, string]] : []), ...word); word = []
+      }
+      else if (row.length) rows.push([])
+      else { row.push(...word.slice(0, n)); word = word.slice(n); if (word.length) rows.push([]) }
+    }
+  }
+  return rows.map((r, i) => r.reduce((o: L, [ch, k]) => { const l = o[o.length - 1] as [string, string]; if (o.length > 1 && l[1] === k) l[0] += ch; else o.push([ch, k]); return o }, [[i ? pad : lead]]))
+}
+function md(s: string, w: number, k = ""): L[] {
+  const out: L[] = [], gap = () => { if (out.length && out[out.length - 1].length) out.push([]) }
+  let fence = false
+  for (let line of s.replace(/\s+$/, "").split("\n")) {
+    line = line.trimEnd()
+    if (/^\s*(```|~~~)/.test(line)) { fence = !fence; continue }
+    if (fence) {          // a code line: on one row when it fits, with its own spaces; else broken at its spaces
+      const lead = `  ${line.match(/^\s*/)![0]}`
+      if (!line.trim()) gap()
+      else out.push(...(lead.length + [...line.trim()].length <= w ? [[[lead], [line.trim(), `${k} a`]] as L] : flow([[line.trim(), `${k} a`]], w, lead, `${lead}  `)))
+      continue
+    }
+    line = line.replace(/^(\s*>)+ ?/, "")          // a quote: its words
+    if (!line.trim()) { gap(); continue }
+    if (/^\s*([-*_])(\s*\1){2,}$/.test(line) || (line.includes("|") && /^[\s|:-]+$/.test(line))) continue          // a rule; a table's line under its head
+    const h = line.match(/^\s*#{1,6}\s+(.*?)(\s+#+)?$/), row = line.match(/^\s*\|(.*)\|$/), li = line.match(/^(\s*)([-*+•]|\d+[.)])\s+(.*)$/)
+    if (h) out.push(...flow(inline(h[1], `${k} b`), w))
+    else if (row) out.push(...flow(inline(row[1].split("|").map((x) => x.trim()).join(" · "), k), w))          // a table row: its cells
+    else if (li) { const lead = `${li[1]}${/\d/.test(li[2]) ? `${li[2].slice(0, -1)}.` : "•"} `; out.push(...flow(inline(li[3], k), w, lead, " ".repeat(lead.length))) }
+    else { const lead = line.match(/^\s*/)![0]; out.push(...flow(inline(line.trim(), k), w, lead)) }
+  }
+  return out
+}
 const cut = (t: string, w: number) => (t.length <= w ? t : t.slice(0, Math.max(1, w - 1)).trimEnd() + "…")
 const keys = (pairs: string[][]): L => pairs.flatMap(([k, v], i): L => [[i ? "   " : ""], [k, "b"], [` ${v}`, "d"]])
 const fitKeys = (pairs: string[][], w: number) => { let p = pairs; while (p.length > 1 && len(keys(p)) > w) p = p.slice(0, -1); return keys(p) }
@@ -223,16 +282,17 @@ function consoleScreen(W: number, H: number) {
 }
 function draw(b: Block, w: number): L[] {
   const body = (s: string, c: string) => wrap(s, w - 3).map((l): L => [["   "], [l, c]])
-  const tree = (s: string, c: string) => wrap(s, w - 5).map((l, i): L => [[i ? "     " : "   └ ", "d"], [l, c]])
+  const twig = (ls: L[]) => ls.map((l, i): L => [[i ? "     " : "   └ ", "d"], ...l])
+  const tree = (s: string, c: string) => twig(wrap(s, w - 5).map((l): L => [[l, c]]))
   const head = (t: string) => wrap(t, w - 2).map((l, i): L => [[i ? " " : "•", "a"], [` ${l}`, "b"]])
   const list = (ts: Task[]) => ts.map((t): L => [[" "], ...taskLine(t, false, false, w - 1)])
   const src = (b.src || []).flatMap((s) => tree(s, "d"))
   if (b.kind === "you") return wrap(b.text!, w - 4).map((l, i) => band([[i ? "   " : " › ", "d"], [l]], w))
   if (b.kind === "ken") return [...head(b.title!), ...list(b.rows!), ...(b.note ? tree(b.note, "d") : [])]
   if (b.kind === "answer") return [...head(b.title!), ...src]
-  if (b.kind === "card") return [[["•", "d"], [" "], [b.card!.from, tc(b.card!.from)], [` · ${b.card!.tag}`, "d"]], ...body(b.card!.row, "d"), ...(b.you ? [[["   › ", "d"], [cut(b.you, w - 5)]] as L] : []), ...tree(b.answer!, ""), ...src]
-  if (b.kind === "error") return [...wrap(b.text!, w - 2).map((l, i): L => [[i ? "  " : "✗ ", "r"], [l]]), ...src]
-  return [...wrap(b.text!, w - 2).map((l, i): L => [[i ? "  " : "• ", i ? "" : "a"], [l, b.dim ? "d" : ""]]), ...src]
+  if (b.kind === "card") return [[["•", "d"], [" "], [b.card!.from, tc(b.card!.from)], [` · ${b.card!.tag}`, "d"]], ...body(b.card!.row, "d"), ...(b.you ? [[["   › ", "d"], [cut(b.you, w - 5)]] as L] : []), ...twig(md(b.answer!, w - 5)), ...src]
+  if (b.kind === "error") return [...md(b.text!, w - 2).map((l, i): L => [[i ? "  " : "✗ ", "r"], ...l]), ...src]
+  return [...md(b.text!, w - 2, b.dim ? "d" : "").map((l, i): L => [[i ? "  " : "• ", i ? "" : "a"], ...l]), ...src]          // Ken's words
 }
 const placeholder = () => (S.card ? "Your words about this card" : S.about ? `Your words about "${cut(S.about.title, 30)}"` : S.ask ? "Press y or n, or type" : "Tell Ken something, or ask")
 function chatScreen(W: number, H: number) {
@@ -665,7 +725,7 @@ export function App({ connect, open }: { connect: (ui: Ui) => Promise<Ken>; open
   useEffect(() => { r.setCursorPosition(at[0], at[1], at[1] > 0) })
   return <box flexDirection="column">{shown.map((f, i) => <Line key={i} k={JSON.stringify(f)} ps={f} />)}</box>
 }
-export { S, refresh }
+export { S, md, refresh }
 
 if (import.meta.main) {
   if (process.argv[2] === "call") process.exit(await callCli(process.argv.slice(3)))

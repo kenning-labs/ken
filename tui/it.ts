@@ -281,9 +281,9 @@ const asked = turn("what projects do i have?")
 check(asked?.thread === "tui" && asked.status === "done" && JSON.parse(asked.steps).some((x: any) => x.tool === "tasks"),
   `a question goes to Ask, in the app's own thread (${asked?.thread}, ${asked?.status})`)
 check(!used.includes("find") && !used.includes("tell"), `... and not to find or tell (the app called ${[...new Set(used)].join(", ")})`)
-const shown2 = frame(), at = shown2.findIndex((l) => l.includes("- Water the plants"))
+const shown2 = frame(), at = shown2.findIndex((l) => l.includes("• Water the plants"))
 check(shown2.some((l) => l.includes("You have two open projects.")) && at > 0 && /^ {6}\S/.test(shown2[at + 1]),
-  `the answer renders, and a list line that wraps keeps its indent ("${shown2[at + 1]?.trimEnd()}")`)
+  `the answer renders, its list with •, and a list line that wraps keeps its indent ("${shown2[at + 1]?.trimEnd()}")`)
 await say("wait for me")
 await until(() => turn("wait for me")?.status === "working" && C.turn)
 check(frame().some((l) => l.includes("esc stop")), "a turn at work: esc stops it")

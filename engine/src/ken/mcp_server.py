@@ -21,7 +21,8 @@ The same server answers `POST /` (text in, Ken's reply out — the iPhone Shortc
 and chat) and `/turns` (Ask, the owner's chat with Ken: ask.py). It also serves the web UI
 (webui.py): its files to anyone, its data only to the owner, through a session cookie from
 `POST /login`. The Bearer token is the only gate: set one before you
-expose it.
+expose it. An app may also sign in to /mcp with OAuth (oauth.py): the owner picks on a consent page
+which agent it acts as, and its token is then that agent's.
 """
 from __future__ import annotations
 
@@ -38,6 +39,7 @@ import re
 import secrets
 import sys
 import time
+import urllib.parse
 from collections import Counter
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta
@@ -2276,6 +2278,18 @@ def _foreign(headers: dict) -> str | None:
     return None
 
 
+def _issuer(cfg: dict, port) -> str:
+    """`http.url`: the engine's own address, the one issuer of every OAuth address (oauth.py). Default
+    http://127.0.0.1:<http.port>. Anything but an http(s) origin with no path stops the server at start."""
+    url = cfg.get("url") or f"http://127.0.0.1:{port}"
+    p = urllib.parse.urlparse(url) if isinstance(url, str) else None
+    if not (p and p.scheme in ("http", "https") and p.hostname and p.path in ("", "/") and not (p.query or p.fragment
+                                                                                                or p.username)):
+        raise SystemExit(f"ken mcp: http.url must be an http(s) address with no path, like http://127.0.0.1:{port}, "
+                         f"not {url!r}")
+    return url.rstrip("/")
+
+
 def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | None = None):
     """One ASGI app: the MCP endpoint at /mcp, plus `POST /` (text in, plain reply out),
     `GET /today` and `GET /pending` for clients that speak no MCP. When any token exists (in
@@ -2291,10 +2305,13 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
     from starlette.requests import Request, cookie_parser
     from starlette.responses import JSONResponse, PlainTextResponse
 
-    from . import webui
+    from . import oauth, webui
 
     srv = build_server()
     head = webui.hosted(config.section("ui"))   # a host's addresses for the page (Ken Cloud), else none
+    cfg = config.section("http")
+    port = cfg.get("port", 8765)
+    auth = oauth.Provider(_issuer(cfg, port), token)   # OAuth sign-in for /mcp: an app connects as one agent
 
     async def refused(route: str) -> PlainTextResponse | None:
         """None when the caller may use the route (its readable kinds and its read-log row are set);
@@ -2582,6 +2599,10 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
             finally:
                 await ask.close()
     app.router.lifespan_context = lifespan
+    try:
+        app.router.routes.extend(oauth.routes(auth, lambda: _PRINCIPAL.get() is principals.OWNER, port))
+    except ValueError as exc:                    # the library's issuer check: https, or a loopback host
+        raise SystemExit(f"ken mcp: http.url: {exc}") from None
     accepted = _tokens({"token": token, "agent_tokens": agent_tokens or {}})
     # the first path segment of each engine route, the path token's `t` and `.well-known` (OAuth clients
     # probe it): never the UI's, never public
@@ -2609,7 +2630,6 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
                 return p
         return None
 
-    cfg = config.section("http")
     max_body, rate = _limit(cfg, "max_body_bytes", 256 * 1024), _limit(cfg, "rate_per_minute", 60)
     # ponytail: in memory, per process, a fixed one-minute window (up to 2x the rate across a window
     # edge). Ken Cloud runs one engine process per user; a shared store if one engine ever runs several.
@@ -2648,12 +2668,14 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         return msgs.pop(0) if msgs else await receive()
 
     def public(method: str, path: str) -> bool:
-        """The web UI's files and its login: open to anyone, as they hold no data."""
-        return ui_get(method, path) or f"{method} {path}" in PUBLIC_ROUTES
+        """The web UI's files and its login, and the OAuth sign-in (its consent page checks the owner itself):
+        open to anyone, as they hold no data."""
+        return ui_get(method, path) or f"{method} {path}" in PUBLIC_ROUTES or path in oauth.PATHS
 
     async def gated(scope, receive, send):
         p, anyone = principals.OWNER, False      # no token anywhere: the loopback-only owner, as before
         stored = ""                              # a stored token that matched: touched once its call works
+        signed_in = False                        # an OAuth grant (oauth.py): never the Ken app itself
         if scope["type"] == "http" and (accepted or await principals.any_token()):
             path = scope["path"]
             if prefix and path.startswith(prefix + "/") and hmac.compare_digest(path[:len(prefix)], prefix):
@@ -2665,16 +2687,21 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
                 if p is None and header.startswith(b"Bearer "):
                     try:
                         p = await principals.by_token(token := header[7:].decode(errors="replace"))
+                        stored = principals._hash(token) if p is not None else ""
+                        # an OAuth app, as its agent (or You): on /mcp only, as on Ken Cloud, so no app signed
+                        # in reaches the owner's routes (/tokens, /turns) or the consent page with its token
+                        if p is None and path == "/mcp" and (grant := await auth.grant(token)):
+                            (p, stored), signed_in = grant, True
                     except principals.Paused as exc:     # a live token the owner paused: say so, plainly
                         return await PlainTextResponse(str(exc), 403)(scope, receive, send)
-                    stored = token if p is not None else ""
                 if p is None and not header and ui_owner(headers):
                     p = principals.OWNER         # the web UI with a live session; a call that names a token
                                                  # stands or falls on that token, never on a cookie beside it
                 if p is None and public(scope["method"], path):
                     p, anyone = principals.NOBODY, True    # no right at all: only the UI's files and login
                 if p is None:
-                    resp = PlainTextResponse("unauthorized: the Bearer token does not match", 401)
+                    resp = (oauth.challenge(auth, bool(header), scope.get("query_string", b"").decode("latin-1"))
+                            if path == "/mcp" else PlainTextResponse("unauthorized: the Bearer token does not match", 401))
                     return await resp(scope, receive, send)
         elif scope["type"] == "http" and (why := _foreign(dict(scope["headers"]))):
             resp = PlainTextResponse(f"forbidden: this engine has no token, so it answers only the apps on its "
@@ -2702,12 +2729,12 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
 
             async def send(msg):                 # a stored token is "used" only by a call that worked
                 if msg["type"] == "http.response.start" and msg["status"] < 400:
-                    await principals.touch(stored)
+                    await principals.touch_hash(stored)
                 await plain(msg)
         tok, ptok, rtok = _CALLER.set(p.channel), _PRINCIPAL.set(p), _READABLE.set(None)
         # the Ken app: its own header, from the owner (a session, the owner's token, or a tokenless loopback
         # engine). Ken Cloud's gateway passes the header on only for the app's own calls.
-        atok = _APP.set(scope["type"] == "http" and p.id == principals.OWNER_ID
+        atok = _APP.set(scope["type"] == "http" and p.id == principals.OWNER_ID and not signed_in
                         and dict(scope["headers"]).get(b"x-ken-ui") == b"1")
         try:
             await app(scope, receive, send)

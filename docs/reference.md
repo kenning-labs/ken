@@ -98,6 +98,25 @@ with no MCP (a phone Shortcut, a script, an n8n flow). Each takes the same token
 | `GET /pending` | the open cards | read |
 | `/turns` | Ask, below | the owner only |
 
+### Sign-in for apps (OAuth 2.1)
+
+`/mcp` answers a call with no token `401` with `WWW-Authenticate: Bearer resource_metadata=...`, so an MCP
+app can sign in. Every address starts with `http.url` (default `http://127.0.0.1:<http.port>`):
+
+| Route | What it does |
+|---|---|
+| `GET /.well-known/oauth-protected-resource/mcp` | who signs apps in for `/mcp` (RFC 9728). With `?agent=<name>`, the resource is `/mcp?agent=<name>` |
+| `GET /.well-known/oauth-authorization-server` | the endpoints below (RFC 8414) |
+| `POST /register` | an app registers (RFC 7591). Redirects: `http` on this computer (any port), and the callbacks of claude.ai, claude.com and chatgpt.com |
+| `GET /authorize` | PKCE (S256); goes to the consent page |
+| `GET /connect`, `POST /connect` | the consent page and its answer: the owner only (a loopback browser on the engine's port, or your `http.token`), with a one-time nonce; a form from another site is refused |
+| `POST /token` | code or refresh token: an access token (1 h) and a new refresh token (the old one stops working) |
+| `POST /revoke` | the app signs out: that grant and its agent token end |
+
+A grant acts as one principal, on `/mcp` only (never on `/tokens`, `/turns` or the consent page). As an agent, it is one more token of that agent (`ken token list` shows it), so its
+rights, Pause and `ken token revoke` apply at once. As **You**, it works while `http.token` stays the same. Ken keeps
+each token as its sha256 only. An engine with no token signs no app in.
+
 The owner's routes for agents and their tokens (`/tokens`) take the web UI's session only, so no
 agent can make tokens. So does `PUT /kinds/<plural>` `{one, description, fields, new?}`, the Ledger's "Add a
 kind" and "Edit kind": your own kind, saved at once with no card after the same check as `define_kind`. A bad

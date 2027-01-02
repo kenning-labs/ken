@@ -242,6 +242,25 @@ CREATE TABLE IF NOT EXISTS tokens (
   last_used_at INTEGER                         -- when it last authenticated (at most once a minute)
 );
 
+-- OAuth sign-in (oauth.py): the apps that registered, and the grants the owner allowed on the consent page.
+-- A grant's tokens are kept as sha256 only. It names one principal: 'owner', or an agent with `token` = the hash
+-- of that agent's row in `tokens`, so that row's revoke, pause and last use are the grant's own.
+CREATE TABLE IF NOT EXISTS oauth_clients (
+  client_id   TEXT PRIMARY KEY,
+  info        TEXT NOT NULL,                   -- json: the registration (OAuthClientInformationFull)
+  created_at  INTEGER NOT NULL,                -- seconds
+  used        INTEGER NOT NULL DEFAULT 0       -- 1 = the owner allowed it once: it is kept
+);
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+  hash        TEXT PRIMARY KEY,                -- sha256 of the access or refresh token
+  kind        TEXT NOT NULL,                   -- access | refresh
+  client_id   TEXT NOT NULL,
+  principal   TEXT NOT NULL,                   -- 'owner' or an agent's id
+  token       TEXT NOT NULL,                   -- an agent: the hash of its token row; the owner: of http.token
+  scopes      TEXT NOT NULL,
+  expires_at  INTEGER NOT NULL                 -- seconds
+);
+
 -- what each caller other than the owner read: one row per tool call or route, kept 90 days
 CREATE TABLE IF NOT EXISTS read_log (
   principal   TEXT NOT NULL,

@@ -85,6 +85,8 @@ llm:
 #   host: 0.0.0.0            # or "*" = every interface, IPv4 and IPv6 (an IPv6-only network)
 #   port: 8765
 #   token: "YOUR_SECRET"
+#   url: http://127.0.0.1:8765   # this engine's own address: every OAuth address (the sign-in of an app
+#                            # to /mcp) starts with it. Default http://127.0.0.1:<port>; https off this machine.
 #   agent_tokens:
 #     codex: "ANOTHER_SECRET"
 #   max_body_bytes: 262144   # a larger request body answers 413, for every caller (256 KB)

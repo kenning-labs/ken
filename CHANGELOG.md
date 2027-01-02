@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The terminal app shows a cursor in its text inputs: the chat and the "What came of it?" and "Why?" lines. It is
+  the terminal's own cursor, a blinking block in the accent colour (it does not blink when the system asks for
+  reduced motion). Before, no cursor showed: OpenTUI swaps the colours of an inverse cell and also sends the inverse
+  code, so the terminal swapped them back.
+  - The input has a rounded frame in the accent colour, with `›` and the hint inside.
+
 - `ken service install` keeps `ken-net` running too, so Ken stays on your tailnet with no open terminal.
   - On the Mac that runs Ken: when `ken-net` is on PATH and config.yaml has an `http` section, a third job keeps
     `ken-net serve` running (`com.kenninglabs.ken-net`, `ken-net.service`).

@@ -15,8 +15,6 @@
 
 
 
-
-
    › what is late?
 
   • Three commitments are late or due by Monday.
@@ -26,5 +24,7 @@
      ▎ due Fri 1   Renew the fly.io card
      ▎ due Mon 4   Tax return draft
 
-   ›   Tell Ken something, or ask
+  ╭────────────────────────────────────────────────────────────────────────────────────╮
+  │ › █Tell Ken something, or ask                                                      │
+  ╰────────────────────────────────────────────────────────────────────────────────────╯
   enter send   tab console

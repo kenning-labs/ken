@@ -22,11 +22,11 @@
 
 
 
-
-
    › what projects do i have?
 
   • You stopped Ken.
 
-   ›   Tell Ken something, or ask
+  ╭──────────────────────────────────────────────────────╮
+  │ › █Tell Ken something, or ask                        │
+  ╰──────────────────────────────────────────────────────╯
   enter send   tab console

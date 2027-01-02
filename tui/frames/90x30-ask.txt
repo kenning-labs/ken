@@ -5,13 +5,13 @@
   Waits for you  3                              │ Done: "Send Artem the bench notes"
     ▎ Update what Ken knows abo…  dreamer 02:10 │
     ▎ Save this idea? Agents t…  grok-bot 12:41 │ What came of it?  enter to skip
-    ▎ Move this task? Build head of…   hq 14:02 │  › sent. he wants a call on tuesday
-                                                │
-  Today  Fri 1 Jan                              │ Ken asks because it had a deadline.
-  ›   ! 3d late Send Artem the bench notes      │ Your note can add the next step or
-    ▎ due       Renew the fly.io card           │ change a date or a person.
-    ✓ 11:30     Review the Grok Bot radar       │
-      16:00     Build head of content           │
+    ▎ Move this task? Build head of…   hq 14:02 │ ╭────────────────────────────────────╮
+                                                │ │ › ent. he wants a call on tuesday█ │
+  Today  Fri 1 Jan                              │ ╰────────────────────────────────────╯
+  ›   ! 3d late Send Artem the bench notes      │
+    ▎ due       Renew the fly.io card           │ Ken asks because it had a deadline.
+    ✓ 11:30     Review the Grok Bot radar       │ Your note can add the next step or
+      16:00     Build head of content           │ change a date or a person.
       18:30     Plan the week                   │
                                                 │
   Next 7 days                                   │

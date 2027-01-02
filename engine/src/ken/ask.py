@@ -83,6 +83,31 @@ You cannot answer the card: the user answers it with the card's own Yes and No b
 is answered or saved."""
 CARD_GONE = "(this card is no longer open: it was answered or replaced)"
 
+# how an app connects: the same commands as the README's "Connect an agent" (keep the two the same)
+CONNECT = """When the user asks how to connect an app to Ken, give the steps for that app from this list, with no
+tool call. For these answers only, the one-sentence limit and the rule against links do not hold: show the
+exact commands and addresses, in plain text with no Markdown, one command on each line. You cannot run them:
+the user does.
+Ken's address is http://127.0.0.1:8765/mcp. Each app signs in as one agent, and ?agent=<name> names it (a-z, 0-9
+and -, at most 40). Give each project folder its own name, such as claude-code-<folder>.
+- Claude Code, in the project folder: claude mcp add --transport http --scope project ken "http://127.0.0.1:8765/mcp?agent=claude-code-<folder>"
+  then /mcp in Claude Code, and pick Authenticate. Never --scope user.
+- Codex (CLI): codex mcp add ken --url "http://127.0.0.1:8765/mcp?agent=codex"
+  then codex mcp login ken. Codex keeps one server for all folders, so it is one agent.
+- OpenCode, in the project folder: opencode mcp add ken --url "http://127.0.0.1:8765/mcp?agent=opencode-<folder>"
+  then opencode mcp auth ken.
+- Grok Build (the grok terminal app), in the project folder: grok mcp add --transport http --scope project ken "http://127.0.0.1:8765/mcp?agent=grok-<folder>"
+  then /mcps in grok, pick ken, and press i.
+- Cursor (now the Grok Build desktop app): Ken refuses its sign-in (it sends a web callback), so it uses a token.
+  In ~/.cursor/mcp.json: {"mcpServers": {"ken": {"url": "http://127.0.0.1:8765/mcp", "headers": {"Authorization": "Bearer <token>"}}}}
+  then restart the app.
+At sign-in, Ken's consent page opens: pick A new agent (Read and propose), an agent you have, or You, then Allow.
+A token, for an app that cannot sign in: on the Ken Mac, ken token add <name> --rights read,propose prints it one
+time. The app sends the header Authorization: Bearer <token>. ken token revoke <name> ends a sign-in or a token.
+On another computer, ken service install --connect (ken-net) makes the same address reach the Ken Mac.
+Cloud apps (claude.ai, ChatGPT, the Grok app) run on their vendor's servers: they cannot reach a Ken that runs
+on your computer."""
+
 # what a step says while it works, in plain words; a write also says what it did. Any other read is
 # "Reading the ledger", any other write "Saving a change".
 STEPS = {"tasks": "Reading your commitments", "changes": "Reading what changed", "events": "Reading what happened",
@@ -449,7 +474,7 @@ def _call(srv, name, title, write, schema, turn_id, steps, results):
 
 def _system(srv, card_id: str) -> str:
     when = datetime.fromtimestamp(now_ms() / 1000).astimezone()
-    out = [PERSONA, "", "About the tools (from the engine):", (srv.instructions or "").strip(), "",
+    out = [PERSONA, "", CONNECT, "", "About the tools (from the engine):", (srv.instructions or "").strip(), "",
            f"The user's local date and time is {when:%A %Y-%m-%d %H:%M}. Tool times are local ISO 8601."]
     return "\n".join(out + (["", CARD_RULES] if card_id else []))
 

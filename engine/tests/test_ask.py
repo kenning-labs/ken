@@ -4,6 +4,7 @@ model and an httpx.MockTransport for Jev."""
 import asyncio
 import contextlib
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -656,3 +657,11 @@ def test_ui_fixture_matches_the_contracts():
     if not path.exists():
         pytest.skip("no ui/ checkout")
     assert json.loads(path.read_text()) == want, "the UI's Ask fixture drifted: KEN_UI_FIXTURE=write pytest -k ui_fixture"
+
+
+def test_system_tells_how_to_connect_an_app():
+    """Ask can tell the owner how to connect an app: each client's steps and the agent's address are in its prompt."""
+    text = ask._system(SimpleNamespace(instructions=""), "")
+    for app in ("claude mcp add", "codex mcp login", "opencode mcp auth", "grok mcp add", ".cursor/mcp.json"):
+        assert app in text
+    assert "http://127.0.0.1:8765/mcp?agent=" in text and "ken token add" in text

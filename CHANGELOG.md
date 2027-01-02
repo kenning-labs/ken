@@ -8,6 +8,12 @@
   code, so the terminal swapped them back.
   - The input has a rounded frame in the accent colour, with `›` and the hint inside.
 
+- Ask tells you how to connect an app to Ken: ask "how do I connect codex". Its prompt holds the steps for
+  Claude Code, Codex, OpenCode, Grok Build and Cursor, the token way, another machine and cloud apps, with the
+  exact commands (for these answers only, it shows commands and addresses). The README table "Connect an agent"
+  has the same commands. The terminal app's empty chat suggests the question.
+  - Cursor (now the Grok Build desktop app) connects with a token: its OAuth sign-in registers a web callback
+    on cursor.com, which Ken refuses.
 - `ken service install` keeps `ken-net` running too, so Ken stays on your tailnet with no open terminal.
   - On the Mac that runs Ken: when `ken-net` is on PATH and config.yaml has an `http` section, a third job keeps
     `ken-net serve` running (`com.kenninglabs.ken-net`, `ken-net.service`).

@@ -27,18 +27,22 @@ ken init
 
 ## Connect an agent
 
-Each app signs in to Ken as one agent, with OAuth. In the project folder of the app:
+Each app signs in to Ken as one agent, with OAuth. `?agent=<name>` names it (a-z, 0-9, `-`): give each project
+folder its own name. Run the add in the project folder of the app (Ask in the terminal app gives the same steps):
 
-```bash
-claude mcp add --transport http --scope project ken "http://127.0.0.1:8765/mcp?agent=<name>"
-```
+| App | Add Ken | Sign in |
+|---|---|---|
+| Claude Code | `claude mcp add --transport http --scope project ken "http://127.0.0.1:8765/mcp?agent=<name>"` (never `--scope user`) | `/mcp`, pick **Authenticate** |
+| Codex (CLI) | `codex mcp add ken --url "http://127.0.0.1:8765/mcp?agent=codex"` (one server for all folders) | `codex mcp login ken` |
+| OpenCode | `opencode mcp add ken --url "http://127.0.0.1:8765/mcp?agent=<name>"` | `opencode mcp auth ken` |
+| Grok Build (`grok`) | `grok mcp add --transport http --scope project ken "http://127.0.0.1:8765/mcp?agent=<name>"` | `/mcps`, pick ken, press `i` |
+| Cursor (Grok Build desktop) | `~/.cursor/mcp.json`: `{"mcpServers": {"ken": {"url": "http://127.0.0.1:8765/mcp", "headers": {"Authorization": "Bearer <token>"}}}}` | a token (Ken refuses its web callback), then restart it |
 
-In Claude Code, run `/mcp` and pick **Authenticate**. On Ken's consent page, pick **A new agent** (Read and
-propose), an agent you have, or **You**, then click **Allow**. Claude Code keeps one sign-in per address: give each
-folder its own name (a-z, 0-9, `-`), and never use `--scope user`. Then say "set up my world" in Claude Code.
-Another MCP client that signs in with OAuth uses the same address. For a client that cannot sign in,
+On Ken's consent page, pick **A new agent** (Read and propose), an agent you have, or **You**, then click
+**Allow**. Then say "set up my world" in the app. For a client that cannot sign in,
 `ken token add <name> --rights read,propose` on the Ken Mac prints a token one time: send it as
-`Authorization: Bearer <token>`. `ken token revoke <name>` ends that agent's sign-in or token.
+`Authorization: Bearer <token>`. `ken token revoke <name>` ends that agent's sign-in or token. Cloud apps
+(claude.ai, ChatGPT, the Grok app) cannot reach a Ken on your computer.
 
 ## Claude Code hooks
 

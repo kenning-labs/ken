@@ -9,22 +9,22 @@
 # reports; without one, `tell` reports are not processed (outcome no_model) and writes are not
 # judged; the typed MCP writes still work.
 #
-# Models are chosen by TIER: the judge uses `fast`; the reader of `tell` reports uses
-# `reasoning`, and so does the Dreamer when it has no model of its own. To pin one job to a
-# specific model, add it under `overrides`: Judge, Assistant (the `tell` reader) or Dreamer.
+# Models are chosen by TIER: the judge uses `fast`; the reader of `tell` reports and Ask use
+# `reasoning`. To pin one job to a specific model, add it under `overrides`: Judge, Assistant
+# (the `tell` reader) or Ask.
 llm:
   provider: "openai"
   api_key: "YOUR_OPENAI_API_KEY"
   tiers:
-    fast: "gpt-5.6-luna"          # the judge, when Decisions cannot answer
-    reasoning: "gpt-5.6-terra"    # reading `tell` reports
+    fast: "gpt-5.6-luna"          # the judge
+    reasoning: "gpt-5.6-terra"    # reading `tell` reports, Ask
   # overrides:                    # optional — pin one job to any model
-  #   Dreamer: "gpt-5.6-sol"
+  #   Ask: "gpt-5.6-sol"
   # api_style: "chat"             # tool calls over /v1/chat/completions, for a host with no /v1/responses (default: responses)
   # daily_cap: 1000               # model calls a local day (default 1000; 0 = no cap). Over it, Ken works as with
   #                               # no model until midnight: writes go through the gate unjudged, `tell` and Ask
-  #                               # say that today's limit is reached. A tool loop counts once; so does one
-  #                               # Decisions call. Counted per process: a restart starts the count again.
+  #                               # say that today's limit is reached. A tool loop counts once. Counted per
+  #                               # process: a restart starts the count again.
 
 # No API key? Already paying for Claude? Use your own Claude Code login instead: the engine
 # runs `claude -p` (headless Claude Code) on this machine. Install Claude Code, run `claude`
@@ -38,37 +38,6 @@ llm:
 #   # claude_bin: "/path/to/claude"   # optional, when `claude` is not on PATH
 # Each call starts a process, so an answer takes a few seconds more than an API call.
 # For your own machine only: a hosted service for other people needs an API key.
-
-# OpenAI Decisions — typed, calibrated answers. ON BY DEFAULT whenever llm is OpenAI with a
-# real key: it is the consent judge (keep / collapse / conflict);
-# the LLM judge answers only when a Decisions call fails. It bills per input token (about
-# $0.10 per 1M). Any other provider or base_url (claude-code, OpenRouter, Ollama) leaves it off.
-# decisions:
-#   enabled: false        # turn it off
-#   model: "gpt-6-luna"
-#   api_key: "YOUR_OPENAI_API_KEY"   # its own OpenAI key: keeps Decisions on when llm is another provider (DeepSeek, Kimi…)
-# The same job on TypeSafe's Jev (typesafe.ai): the same questions, its own key.
-# decisions:
-#   provider: jev
-#   api_key: "YOUR_TYPESAFE_API_KEY"
-#   model: "jev-latest"
-
-
-# The Dreamer (optional, off by default): once a night it reads everything Ken holds with a
-# reasoning model. What needs you goes to the Inbox (MCP `inbox`, at most 6 a night, often none);
-# small fixes to your records wait there too, until you apply them (`inbox_apply`). Its own `llm` block replaces the section above
-# (set every key it needs), so it can run on any OpenAI-compatible host. DeepSeek V4.1 Flash at max effort costs about one
-# cent a night on a filled world. Run it now with `ken dream`.
-# dreamer:
-#   enabled: true
-#   hour: 3                       # the first tick after 03:00 local
-#   llm:
-#     base_url: "https://api.deepseek.com"
-#     api_key: "YOUR_DEEPSEEK_API_KEY"
-#     api_style: "chat"
-#     model: "deepseek-flash"
-#     reasoning_effort: "max"
-
 
 # Claude Code hooks (`ken hook install <project folder>`): a session in that folder syncs a short report to
 # Ken after 30 minutes with no turn, at least every hour while it works, and before it compacts. A headless
@@ -102,13 +71,6 @@ llm:
 # You. get_context never reports your own name as an unknown person.
 # user:
 #   name: Alex
-
-# Push at 09:00 (`ken push`, run by launchd/cron): the open cards as one short message to
-# any endpoint that takes a text body — an ntfy topic, a webhook, an iOS Shortcut URL.
-# Nothing waits → nothing is sent. See "Cards in the terminal and a morning push" in docs/reference.md.
-# push:
-#   url: https://ntfy.sh/<your-private-topic>
-#   headers: {Title: Ken}
 
 # The `tell` reader's memory preload (optional). "full" sends every note in full on every turn.
 # "index" sends one line per record, opens the records a message names, and lets the model

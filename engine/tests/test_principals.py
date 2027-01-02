@@ -64,12 +64,10 @@ async def test_every_tool_and_route_names_one_known_right(tmp_path, monkeypatch)
     monkeypatch.setattr(mcp_server, "build_server", lambda: built.append(real()) or built[-1])
     mcp_server.http_app("owner-secret")
     routes = {f"{m} {r.path}" for r in built[0]._custom_starlette_routes for m in r.methods - {"HEAD"}}
-    # every plain-HTTP route needs one right, is the owner's alone, or is the web UI's (no data): a new
-    # route in none fails here
-    assert routes == set(mcp_server.ROUTE_REQUIRES) | mcp_server.OWNER_ROUTES | mcp_server.PUBLIC_ROUTES
-    assert not set(mcp_server.ROUTE_REQUIRES) & mcp_server.OWNER_ROUTES
-    assert not (set(mcp_server.ROUTE_REQUIRES) | mcp_server.OWNER_ROUTES) & mcp_server.PUBLIC_ROUTES
-    for right in set(mcp_server.REQUIRES.values()) | set(mcp_server.ROUTE_REQUIRES.values()):
+    # every plain-HTTP route is the owner's alone, or the web UI's (no data): a new route in neither fails here
+    assert routes == mcp_server.OWNER_ROUTES | mcp_server.PUBLIC_ROUTES
+    assert not mcp_server.OWNER_ROUTES & mcp_server.PUBLIC_ROUTES
+    for right in set(mcp_server.REQUIRES.values()):
         assert principals.valid_right(right) or right in ("read:any", "propose:any"), right
 
 
@@ -88,20 +86,24 @@ async def test_each_tool_refuses_a_caller_without_its_right_and_serves_one_with_
         assert "forbidden" not in served, (name, served)
 
 
-async def test_each_route_refuses_a_caller_without_its_right(tmp_path, no_engine):
+async def test_a_call_with_no_token_or_a_wrong_one_is_refused(tmp_path, no_engine):
     await _setup(tmp_path)
-    tokens = {}
-    for right in ALL_RIGHTS:
-        tokens[right], _ = await principals.add(right.replace(":", "-"), [right])
+    await principals.add("reader", ["read"])
     app = mcp_server.http_app(None)                        # no config token: the stored tokens turn the gate on
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-        for route, right in mcp_server.ROUTE_REQUIRES.items():
-            method, path = route.split(" ")
-            for held, token in tokens.items():
-                r = await c.request(method, path, headers={"authorization": f"Bearer {token}"}, content=b"hello")
-                assert (r.status_code == 403) == (not _grants(held, right)), (route, held, r.status_code, r.text)
-        assert (await c.get("/today")).status_code == 401                         # no token at all
-        assert (await c.get("/today", headers={"authorization": "Bearer nope"})).status_code == 401
+        assert (await c.get("/threads")).status_code == 401                       # no token at all
+        assert (await c.get("/threads", headers={"authorization": "Bearer nope"})).status_code == 401
+
+
+async def test_a_token_that_lists_the_old_inbox_right_still_loads(tmp_path):
+    await _setup(tmp_path)
+    token, _ = await principals.add("phone", ["read"])
+    async with db.get_db() as c:                           # as an older Ken stored it
+        await c.execute("UPDATE principals SET rights=? WHERE id='phone'", (json.dumps(["read", "inbox"]),))
+        await c.commit()
+    p = await principals.by_token(token)
+    assert p.id == "phone" and principals.allowed(p, "read:tasks")
+    assert not principals.valid_right("inbox")             # a new token cannot take it
 
 
 async def test_a_revoked_token_stops_and_the_rights_follow_the_principal(tmp_path):

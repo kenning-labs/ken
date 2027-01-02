@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Breaking: the parked features are gone.
+  - The Dreamer and its Inbox: the MCP tools `inbox`, `inbox_chat`, `inbox_apply` and `inbox_close`, `ken dream`
+    and the `dreamer:` config block. The `inbox` right is gone: a stored token that lists it still loads, and
+    `ken token add` refuses it. An old database keeps its `dream_items` table; a new one has none.
+  - The OpenAI Decisions and TypeSafe Jev judge. The `decisions:` and `ask.decisions` config blocks are ignored: the
+    fast-tier model judges each write.
+  - Ask's message types (table, card, list, timeline and the rest) and its thumbs. An Ask answer is text, and a
+    turn no longer has `type`, `data`, `sources`, `jev` or `thumb`. `POST /turns/<id>/thumb` is gone.
+  - `ken eval` and its cases (`engine/evals/`), `ken push` and the `push:` config block, and `DASHBOARD.md`.
+  - The plain HTTP routes `POST /`, `GET /today` and `GET /pending`. Use the MCP tools (`tell`, `tasks`,
+    `pending`) at `/mcp`.
+  - `ken init` no longer adds Ken to Claude Code at user scope, and `--add-to-claude` and `--no-claude` are
+    gone. Its last screen prints the per-project command: connect each project folder as its own agent.
+  - `ken-net serve` checks the engine's gate with `GET /threads` (before: `GET /today`).
 - Ken updates itself to each new release: a `v*` tag whose commit is on `main`, never plain `main`.
   - `ken service install` (and `--connect`) adds a job that runs `ken update` every hour
     (`com.kenninglabs.ken-update`; on Linux `ken-update.timer`), when the git clone is in `~/src/ken` (or

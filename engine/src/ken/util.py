@@ -60,8 +60,7 @@ def title_of(kind: str) -> str:
 
 def display_name(kind: str) -> str:
     """A record's name as a heading reads it: a person's every word capitalized ('Artem Kuzmich'),
-    any other record's first letter ('Ken gtm'). Stored names stay lowercase keys; this is display only.
-    Every surface uses it: card subjects (gate) and Inbox fixes (dream)."""
+    any other record's first letter ('Ken gtm'). Stored names stay lowercase keys; this is display only."""
     t = title_of(kind)
     return t.title() if kind.startswith("people.") else t[:1].upper() + t[1:]
 

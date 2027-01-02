@@ -16,8 +16,8 @@ import pytest
 from ken import ask, db, mcp_server, oauth, principals
 from ken.engine import Engine
 
+from . import running
 from .test_ask import FakeLLM
-from .test_web_ui import _running
 
 PORT = 47391                                   # ASGI only: nothing listens on it
 BASE = f"http://127.0.0.1:{PORT}"
@@ -34,7 +34,7 @@ async def app(tmp_path):
     await db.init_db()
     (tmp_path / "config.yaml").write_text(f"http:\n  token: {OWNER_TOKEN}\n  port: {PORT}\n")
     a = mcp_server.http_app(OWNER_TOKEN)
-    async with _running(a):
+    async with running(a):
         yield a
 
 
@@ -135,7 +135,7 @@ async def test_the_metadata_and_the_401_point_to_the_sign_in(app):
                                                  f'/mcp?agent=hq", scope="ken"')
         bad = await c.post("/mcp", json={}, headers={"authorization": "Bearer nope", **ACCEPT})
         assert 'error="invalid_token"' in bad.headers["www-authenticate"] and "?agent" not in bad.headers["www-authenticate"]
-        assert "www-authenticate" not in (await c.get("/today")).headers        # only /mcp starts a sign-in
+        assert "www-authenticate" not in (await c.get("/threads")).headers      # only /mcp starts a sign-in
         prm = (await c.get("/.well-known/oauth-protected-resource/mcp?agent=hq")).json()
         assert prm["resource"] == f"{BASE}/mcp?agent=hq" and prm["authorization_servers"] == [BASE + "/"]
         assert (await c.get("/.well-known/oauth-protected-resource/mcp")).json()["resource"] == f"{BASE}/mcp"
@@ -214,8 +214,7 @@ async def test_you_acts_as_the_owner(app):
         code, out = await _tool(c, tok["access_token"], "reads")
         assert code == 200 and "forbidden" not in json.dumps(out)
         me = {"authorization": f"Bearer {tok['access_token']}"}
-        assert (await c.get("/tokens", headers=me)).status_code == 401          # /mcp only: no owner route
-        assert (await c.get("/today", headers=me)).status_code == 401
+        assert (await c.get("/tokens", headers=me)).status_code == 401          # /mcp and Ask only: no other owner route
         assert (await c.get("/connect?request=x", headers=me)).status_code == 404   # loopback here, not the token
 
 
@@ -223,7 +222,6 @@ async def test_a_grant_as_you_may_use_ask_and_no_other_grant_may(app, monkeypatc
     """The terminal app on another machine signs in as You and chats through Ask (/turns). An agent's grant, a grant
     that was signed out and a grant as You under an old http.token are refused there."""
     monkeypatch.setattr(ask, "_llm", lambda: FakeLLM("Nothing is late."))
-    monkeypatch.setattr(ask, "_decisions", lambda: None)
     async with _client(app) as c:
         you = await _sign_in(c, **{"as": "owner"})
         me = {"authorization": f"Bearer {you['access_token']}"}
@@ -240,7 +238,7 @@ async def test_a_grant_as_you_may_use_ask_and_no_other_grant_may(app, monkeypatc
         assert (await c.post("/turns", json={"text": "hi"}, headers=agent)).status_code == 403
         assert (await c.get("/tokens", headers=me)).status_code == 401          # Ask only: no other owner route
     other = mcp_server.http_app("another-" + "y" * 32)                          # http.token changed
-    async with _running(other), _client(other) as c:
+    async with running(other), _client(other) as c:
         assert (await c.get("/threads", headers=me)).status_code == 401
     async with _client(app) as c:
         assert (await c.post("/revoke", data={"token": you["refresh_token"]})).status_code == 200
@@ -308,7 +306,7 @@ async def test_a_new_owner_token_ends_the_grants_as_you(app, tmp_path):
     async with _client(app) as c:
         tok = await _sign_in(c, **{"as": "owner"})
     other = mcp_server.http_app("another-" + "y" * 32)                          # http.token changed
-    async with _running(other), _client(other) as c:
+    async with running(other), _client(other) as c:
         assert (await _tool(c, tok["access_token"], "tasks"))[0] == 401
 
 

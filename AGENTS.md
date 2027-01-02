@@ -11,9 +11,9 @@ commitments, people, projects, preferences and events in one SQLite file. AI app
 context and propose writes through typed MCP tools. Every write goes through a consent gate: a
 judge checks it, and a write the judge is not sure of becomes a card that the owner answers.
 
-Agents run **outside** Ken, as MCP clients. Ken itself runs four model jobs: the judge, the
-reader of free-text `tell` reports (`reconcile()`, author tag "ken"), the nightly Dreamer, and Ask
-(`ask.py`), the owner's own chat with Ken.
+Agents run **outside** Ken, as MCP clients. Ken itself runs three model jobs: the judge, the
+reader of free-text `tell` reports (`reconcile()`, author tag "ken"), and Ask (`ask.py`), the
+owner's own chat with Ken.
 
 ## Where things are
 
@@ -24,8 +24,8 @@ reader of free-text `tell` reports (`reconcile()`, author tag "ken"), the nightl
 | `engine/src/ken/consent/` | the gate and the judge: the only path to a write |
 | `engine/src/ken/captures.py` | the typed writes behind the MCP tools |
 | `engine/src/ken/assistant.py` | the reader of `tell` reports (the reconciler) |
-| `engine/src/ken/ask.py` | Ask: the owner's chat, its message types and the Jev pick |
-| `engine/src/ken/dream.py`, `maintain.py` | the nightly check and the stale-task pass |
+| `engine/src/ken/ask.py` | Ask: the owner's chat |
+| `engine/src/ken/maintain.py` | the stale-task pass |
 | `engine/src/ken/memory/store.py`, `db.py` | the store and the schema |
 | `engine/tests/` | the tests |
 
@@ -57,11 +57,8 @@ push for secrets.
 4. **One concern for each pull request.** Add or change the tests for the behavior you change.
 5. **A change to an MCP tool** also changes `TOOL_LABELS` in `mcp_server.py` and the tools table
    in `docs/reference.md`.
-6. **A change to the `tell` prompt** in `assistant.py` needs a new run of
-   `ken eval reconcile`. Give the result in the pull request. A change to the judge's durable
-   question (`consent/judge.py`) needs a new run of `ken eval durable`.
-7. **No agents inside the engine.** The engine runs `reconcile()`, the judge, the maintainer,
-   the Dreamer and the owner's Ask, and nothing else. Do not add an in-engine agent, a connector or a scheduler
+6. **No agents inside the engine.** The engine runs `reconcile()`, the judge, the maintainer
+   and the owner's Ask, and nothing else. Do not add an in-engine agent, a connector or a scheduler
    for one. A new job that needs data from outside is an MCP client.
 
 ## If you are an agent that uses Ken

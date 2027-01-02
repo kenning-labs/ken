@@ -19,7 +19,6 @@ STATES=(
   "chat tab"
   "asking @asking tab type:what_projects_do_i_have? enter"
   "asked @ask tab type:what_projects_do_i_have? enter"
-  "askrows @ask tab type:what_is_late? enter"
   "stopped @asking tab type:what_projects_do_i_have? enter esc"
   "askfailed @ask tab type:why_did_it_stop? enter"
   "asknotsent @ask tab type:hello enter"

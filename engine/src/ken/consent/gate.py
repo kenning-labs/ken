@@ -1314,7 +1314,7 @@ async def _task_act(verb: str, meta: dict, content: str, *, conversation_id: str
 
 
 async def _outcome_row(ask_id: str, p, *, approved: bool, outcome: str | None = None, extra: dict | None = None) -> None:
-    """The eval row `ken eval` reads: who proposed what kind of card, the tap, and how long it
+    """The audit row of a card's answer: who proposed what kind of card, the tap, and how long it
     waited. JSON, so an author name with a space parses. Written only for a REAL outcome —
     never for a stale re-raise or a no_pending tap. `kind` (what the card was about) and `channel`
     (pending.raised_by: who raised it, set once) let events(answers=true) hand each agent the
@@ -1468,8 +1468,7 @@ async def _show(ask_id: str) -> None:
 
 
 async def release(ask_ids) -> None:
-    """Show each held card in `ask_ids` to the owner now (the rest: nothing): its hold ran out, or the owner acts
-    on its record (inbox_apply)."""
+    """Show each held card in `ask_ids` to the owner now (the rest: nothing): its hold ran out."""
     for ask_id in ask_ids:
         if await _unhold(ask_id, live=False):
             await _show(ask_id)

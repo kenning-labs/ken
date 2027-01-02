@@ -283,21 +283,6 @@ CREATE TABLE IF NOT EXISTS stats (
   last_at     INTEGER
 );
 
--- the Dreamer's Inbox: what one night found that needs the user (ask) or is worth a look
--- (look). The whole item is `body` JSON; `outcome` is how it closed (the user's quick answer,
--- their own words, or "expired" after a week), which the next night reads so it never asks twice.
-CREATE TABLE IF NOT EXISTS dream_items (
-  id         TEXT PRIMARY KEY,
-  night      TEXT NOT NULL,            -- local date of the run, YYYY-MM-DD
-  kind       TEXT NOT NULL,            -- ask | look
-  body       TEXT NOT NULL,            -- {title, preview, body[], evidence[], quick[], why_now}
-  status     TEXT NOT NULL DEFAULT 'open',   -- open | closed
-  outcome    TEXT,
-  created_at INTEGER NOT NULL,
-  closed_at  INTEGER
-);
-CREATE INDEX IF NOT EXISTS idx_dream_items_status ON dream_items(status, created_at);
-
 -- Ask (ask.py): the owner's chat with Ken, one row per turn. thread = 'chat', a key the client picks,
 -- or 'card:<card id>'. Read and written only through the owner's /turns routes.
 CREATE TABLE IF NOT EXISTS chat_turns (
@@ -308,11 +293,13 @@ CREATE TABLE IF NOT EXISTS chat_turns (
   status    TEXT NOT NULL,                   -- working | done | stopped | failed
   steps     TEXT NOT NULL DEFAULT '[]',      -- json: the tools Ken called; a write with its receipt
   reply     TEXT,                            -- the model's whole answer (lead line, then paragraphs)
-  type      TEXT,                            -- the message type shown (one of ask.CONTRACTS)
-  data      TEXT,                            -- json: that type's data, from tool results only
-  sources   TEXT,                            -- json: [{kind, name, id?}] the entities it read
-  jev       TEXT,                            -- json: {pick, confidence, by, options}, or NULL
-  thumb     TEXT,                            -- up | down | NULL: with jev, Jev's eval set
+  -- type, data, sources, jev, thumb: the old Ask message types. No turn writes them now; a forget
+  -- still reads type, data and sources in an old turn (store._unchat)
+  type      TEXT,
+  data      TEXT,
+  sources   TEXT,
+  jev       TEXT,
+  thumb     TEXT,
   unsearched INTEGER,                         -- 1: a forget took it out of the search index, for good
   at        INTEGER NOT NULL,
   done_at   INTEGER

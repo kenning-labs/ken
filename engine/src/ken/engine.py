@@ -64,8 +64,6 @@ class Engine:
         self.judge = None                          # the judge for every write (app sets it)
         self._last_heartbeat = 0                   # throttles the liveness write
         self._last_sched_min = -1                  # the time-driven work runs once a minute
-        self._chatting: set[str] = set()   # Inbox items with a Dreamer turn running
-        self._background: set = set()      # those turns' tasks (a reference, so none is collected mid-run)
 
     # ── respond (the inbound half) ───────────────────────────────────────────
 
@@ -123,20 +121,6 @@ class Engine:
             tool, args = str(spec.get("tool", "")), dict(spec.get("args") or {})
         except (ValueError, TypeError, AttributeError):
             tool, args = "", {}
-        if tool == "inbox_chat":                       # one Dreamer turn on one Inbox item
-            if not principals.allowed(p, "inbox"):          # the Inbox is the owner's
-                await self._reply(cid, action.id, "the Inbox is the user's", outcome="forbidden")
-                return
-            item_id = str(args.get("item_id") or "")
-            if item_id in self._chatting:                 # one turn per item at a time
-                await self._reply(cid, action.id, "The Dreamer is still answering your last message.", outcome="busy")
-                return
-            # a reasoning turn takes a minute or two: it runs beside the loop, which keeps answering
-            self._chatting.add(item_id)
-            t = asyncio.create_task(self._inbox_chat(action, item_id, str(args.get("text") or "")))
-            self._background.add(t)
-            t.add_done_callback(self._background.discard)
-            return
         if tool not in self._TOOLS:
             await self._audit("tool_unknown", action.id, tool or (action.text or "")[:80])
             await self._reply(cid, action.id, f"no such tool: {tool!r}", outcome="invalid")
@@ -150,11 +134,10 @@ class Engine:
         ctx.provenance = _provenance_of(action, p)
         ctx.principal = p or principals.NOBODY
         # a typed write stores the caller's text as sent, so a description is checked for durable text
-        # (contracts.DESCRIBED); `own` = the owner's own tap in the app (inbox_apply), which is not
+        # (contracts.DESCRIBED)
         cap = Captures(ctx, judge=self.judge, message=ctx.message,
                        evidence=[Evidence(ref=str((action.meta or {}).get("ref") or action.id), source=source)],
-                       provenance=ctx.provenance, parse_when=parse_when,
-                       durable=not (action.meta or {}).get("own"))
+                       provenance=ctx.provenance, parse_when=parse_when, durable=True)
         try:
             r = await getattr(cap, tool)(**args)
         except TypeError as exc:                       # wrong arguments: say so, write nothing
@@ -166,20 +149,8 @@ class Engine:
             return
         await self._reply(cid, action.id, r.text, outcome=r.outcome, tool=tool, via=source)
 
-    async def _inbox_chat(self, action, item_id: str, text: str) -> None:
-        from . import dream
-        try:
-            r = await dream.chat(item_id, text, judge=self.judge, action_id=action.id)
-            await self._reply(action.conversation_id, action.id, r["reply"], outcome=r["outcome"], tool="inbox_chat",
-                              extra={"actions": r["actions"], "closed": r["closed"]})
-        except Exception as exc:  # noqa: BLE001 — a failed turn answers, never leaves the client waiting
-            await self._audit("tool_error", action.id, f"inbox_chat: {exc!r}")
-            await self._reply(action.conversation_id, action.id, f"The Dreamer could not answer: {exc}", outcome="error")
-        finally:
-            self._chatting.discard(item_id)
-
     async def _reply(self, cid: str, action_id: str, text: str, *, outcome: str,
-                     tool: str = "", via: str = "", silent: bool = False, extra: dict | None = None) -> None:
+                     tool: str = "", via: str = "", silent: bool = False) -> None:
         """The structured answer to one inbound action: text for a human, `outcome` and
         `result` for code, and the cards this action raised. Posted as Ken. `silent` draws
         nothing in a stream and enters no model history (an empty text does the latter)."""
@@ -190,8 +161,6 @@ class Engine:
             body["questions"] = questions
         if via:
             body["via"] = via
-        if extra:
-            body.update(extra)
         if silent:
             body["silent"] = True
         await bus.append_renderable(Renderable(
@@ -199,7 +168,7 @@ class Engine:
             body=body, at=now_ms()))
 
     async def _reconcile(self, action) -> None:
-        """A message (`tell`, `POST /`): one reconcile() turn, written and answered as Ken in the
+        """A message (`tell`): one reconcile() turn, written and answered as Ken in the
         conversation it came from. No agent is looked up. (ARCHITECTURE.md)"""
         cid, meta = action.conversation_id, action.meta or {}
         p = await principals.of_action(action)
@@ -255,7 +224,7 @@ class Engine:
 
     async def tick(self) -> None:
         """One turn: hear the user (pump the inbox), then the once-a-minute time-driven
-        work (the maintainer, the Dreamer)."""
+        work (the maintainer, the held cards, the backup)."""
         # heartbeat FIRST (throttled), so the header goes live the moment the loop is
         # running. A truly dead engine is still caught by the process supervisor.
         hb = real_ms()        # liveness stays on the wall clock, even under KEN_NOW
@@ -269,7 +238,6 @@ class Engine:
         if now_min != self._last_sched_min:
             self._last_sched_min = now_min
             await self._run_maintainer(now)
-            await self._run_dreamer(now)
             await self._release_held()
             await self._run_backup()
 
@@ -294,14 +262,6 @@ class Engine:
             await gate.release_expired()
         except Exception as exc:  # noqa: BLE001 — audited, never fatal
             await self._audit("release_error", "gate", repr(exc))
-
-    async def _run_dreamer(self, now: int) -> None:
-        """Start the Dreamer's night when it is due (it runs in the background); never fatal."""
-        try:
-            from . import dream
-            await dream.run_scheduled(now)
-        except Exception as exc:  # noqa: BLE001 — audited, never fatal
-            await self._audit("dream_error", "dreamer", repr(exc))
 
     async def _audit(self, kind: str, ref: str, reason: str) -> None:
         from . import db as _db

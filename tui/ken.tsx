@@ -476,26 +476,13 @@ async function asked(text: string, c: Card | null, about: Task | null): Promise<
   } else void refresh()
   return turnBlocks(t, c, text)
 }
-// the answer: its words (lead, then the paragraphs), what it wrote, then the rows of its message type when the chat
-// has a block for it. A type new to this app shows its words only: they always carry the answer
+// the answer: its words (lead, then the paragraphs) and what it wrote
 function turnBlocks(t: any, c: Card | null, you: string): Block[] {
   const src = (t.steps || []).filter((s: any) => s.write && s.text).map((s: any) => s.text)
   const text = t.late && t.status === "stopped" ? `Ken did not answer in ${ASK_WAIT / 60_000} minutes, so the app stopped it.`
     : [t.lead, ...(t.more || [])].filter(Boolean).join("\n\n")
   const kind = t.status === "done" || (t.status === "stopped" && !t.late) ? "say" : "error"
-  return [c ? { kind: "card", card: c, you, answer: text, src } : { kind, text, src, dim: t.status === "stopped" ? 1 : 0 },
-    ...(t.status === "done" && t.data ? element(t.type, t.data) : [])]
-}
-function element(type: string, d: any): Block[] {
-  const n = (k: number) => `${k} commitment${k === 1 ? "" : "s"}`
-  const rows = (rs: any[]) => rs.map((r) => taskOf({ ...r, text: r.status === "dropped" ? `${r.name} (dropped)` : r.name }, !!r.status && r.status !== "open"))
-  const list = (title: string, rs: any[]): Block => ({ kind: "ken", title, rows: rows(rs) })
-  const said = (e: any) => (e.note ? `${e.name}: ${e.note}` : e.name)
-  if (type === "table" && d.of === "commitments") return [list(n(d.rows.length), d.rows)]
-  if (type === "group") return d.groups.map((g: any) => list(`${g.key ?? `no ${d.by}`} · ${n(g.rows.length)}`, g.rows))
-  if (type === "person") return [{ kind: "answer", title: said(d) }, ...(d.commitments?.length ? [list(n(d.commitments.length), d.commitments)] : [])]
-  if (type === "entry") return [{ kind: "answer", title: said(d), src: d.updated ? [`updated ${ago(d.updated)}${d.by ? ` by ${d.by}` : ""}`] : [] }]
-  return []
+  return [c ? { kind: "card", card: c, you, answer: text, src } : { kind, text, src, dim: t.status === "stopped" ? 1 : 0 }]
 }
 async function submit() {
   const text = S.draft.trim(), c = S.card, about = S.about

@@ -17,8 +17,8 @@ from ken.engine import Engine
 from ken.memory import store
 from ken.util import new_id, now_ms
 
+from . import running
 from .test_ask import FakeLLM, _done
-from .test_web_ui import _running
 
 WRITER = principals.Principal("writer", frozenset({"read", "propose"}))
 SCOUT = principals.Principal("scout", frozenset({"read:tasks", "propose:tasks"}))
@@ -76,7 +76,7 @@ async def test_wider_rights_are_refused_at_once_with_no_card(tmp_path):
     # the engine checks it too: it is the one authority, whatever the front door did
     body = await _propose("scout", "helper", ["propose:people"])
     assert body["outcome"] == "forbidden" and not body["cards"]
-    body = await _propose("writer", "helper", ["inbox"])
+    body = await _propose("writer", "helper", ["decide"])
     assert body["outcome"] == "forbidden" and not body["cards"]
     assert await mcp_server.pending_cards() == []
     # a right the caller holds is fine, a narrower one too; the owner may give any right
@@ -133,7 +133,7 @@ async def test_the_proposer_claims_a_working_token_once(tmp_path):
     # an MCP call with the token is authorized with exactly those rights
     head = {"authorization": f"Bearer {token}", "accept": "application/json, text/event-stream"}
     app = mcp_server.http_app(None)
-    async with _running(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as c:
+    async with running(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as c:
         async def tool(name, **args):
             call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}
             r = await c.post("/mcp", json=call, headers=head)
@@ -265,9 +265,8 @@ async def test_an_agent_card_is_answered_only_in_the_ken_app(tmp_path, monkeypat
                               evidence=[Evidence(ref="m1", source="user")]), conversation_id=bus.MAIN, author="ken")
     (plain,) = [c["card_id"] for c in await mcp_server.pending_cards() if c["type"] != "agent"]
     owner, ui = {"authorization": "Bearer owner-secret"}, {"x-ken-ui": "1"}
-    monkeypatch.setattr(ask, "_decisions", lambda: None)
     app = mcp_server.http_app("owner-secret")
-    async with _running(app), _pumping(), httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+    async with running(app), _pumping(), httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                                             base_url="http://127.0.0.1") as c:
         async def tool(headers, name, **args):
             call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}
@@ -383,7 +382,7 @@ async def test_the_app_mark_is_per_http_call_in_any_order_and_at_once(tmp_path):
     four = (await _propose("owner", "auditor", ["read:tasks"]))["cards"][0]
     owner, ui = {"authorization": "Bearer owner-secret"}, {"x-ken-ui": "1"}
     app = mcp_server.http_app("owner-secret")
-    async with _running(app), _pumping(), httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+    async with running(app), _pumping(), httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                                             base_url="http://127.0.0.1") as c:
         async def decide(headers, card_id):
             call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",

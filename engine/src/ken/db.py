@@ -17,6 +17,7 @@ import sqlite3
 import time
 from contextlib import asynccontextmanager, closing, contextmanager
 from contextvars import ContextVar
+from datetime import datetime
 from pathlib import Path
 
 try:
@@ -402,6 +403,28 @@ def configure(path: str | None = None) -> Path:
 def db_path() -> Path:
     return _DB_PATH if _DB_PATH is not None else configure()
 
+
+
+def backup_daily(keep: int = 7) -> Path | None:
+    """One copy of ken.db a day, in backups/ next to it (ken-daily-YYYY-MM-DD.db), the newest
+    `keep` kept. The file name is the day stamp: no copy for today → make one. It sits on the
+    same disk: it guards against a bad write or a bad upgrade, not against a dead disk."""
+    src = db_path()
+    if not src.exists():
+        return None
+    out = src.parent / "backups" / f"ken-daily-{datetime.now():%Y-%m-%d}.db"  # noqa: DTZ005 — local day
+    if out.exists():
+        return None
+    out.parent.mkdir(mode=0o700, exist_ok=True)
+    tmp = out.with_suffix(".tmp")
+    tmp.unlink(missing_ok=True)
+    with closing(sqlite3.connect(src)) as a, closing(sqlite3.connect(tmp)) as b:
+        a.backup(b)                       # a consistent copy while the engine writes
+    tmp.chmod(0o600)
+    tmp.replace(out)                      # a half copy never carries today's name
+    for old in sorted(out.parent.glob("ken-daily-*.db"))[:-keep]:
+        old.unlink()
+    return out
 
 # ── engine singleton lock ────────────────────────────────────────────────────
 # Exactly one engine may tick a given ~/.ken at a time (two would double-drain the

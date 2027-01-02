@@ -46,12 +46,12 @@ model calls a local day: over it, Ken works as with no model until midnight. Mor
 |---|---|
 | `tasks`, `get_context` | open (or closed) commitments, each in a deadline lane (overdue, today, this week, someday; a deadline that is a date alone is due all that day; with `status=all`, who changed each last; each with its last report; `mine=true`: only the caller's own, the commitments you gave to that agent); everything that matters for one commitment, with the evidence for each item |
 | `who_is`, `find`, `world`, `events` | one record of any kind, or of one `kind` (with its history: who changed it, when), a full-text search (whole words in any form, and word starts; for you, rare words first and your earlier Ask chats), your whole world (each row with who changed it last; each decision and preference with what it affects), what happened in a date range (with `answers=true`, also your yes/no on cards; an agent sees only the answers to its own cards) |
-| `changes`, `reads` | what changed in Ken in a time window (default: today) and who changed it: you, an agent or Ken, with the card it went through, and counts by kind, hour, who and answer; who read Ken (the owner's view) |
+| `changes` | what changed in Ken in a time window (default: today) and who changed it: you, an agent or Ken, with the card it went through, and counts by kind, hour, who and answer |
 | `add_task`, `complete_task`, `discard_task`, `reschedule_task`, `schedule_task` | commitment writes |
 | `assign_task`, `link_tasks` | who does a commitment (a person, or an agent by its token name); which commitment waits on which |
 | `log_event`, `remember`, `forget` | events, people, projects, preferences, facts, decisions (a decision or a preference can name what it `affects`); a record of a kind an agent defined takes `fields`, which the gate checks against the kind |
 | `define_kind` | propose a new kind of record with typed fields (text, url, date, enum, ref); always a card, and the kind exists only after your yes |
-| `propose_agent`, `claim_agent` | propose a new agent (a name, rights, a platform, why, up to 5 first commitments); always a card, and the agent may get only rights that the proposer holds. You answer that card in the Ken app only (`decide` elsewhere gives `app_only`). After your yes, the agent that proposed it takes the new token once, within 7 days. An agent that you proposed gets its token in the app (Agents, the agent, Make its token) |
+| `propose_agent`, `claim_agent` | propose a new agent (a name, rights, a platform, why, up to 5 first commitments); always a card, and the agent may get only rights that the proposer holds. You answer that card on the Ken machine only: `ken decide`, or the terminal app there (`decide` from any other client, an app signed in as You too, gives `app_only`). After your yes, the agent that proposed it takes the new token once, within 7 days. An agent that you proposed gets its token from `ken token add <name>` |
 | `tell`, `chat_history` | a free-text report, which Ken turns into the right writes; one client's earlier `tell` messages and Ken's replies |
 | `clarify` | an agent answers Ken's question about its own write (`questions` in a write's answer): is it the same record, which value is true now. What still needs your yes stays a card; a question it does not answer comes to you after 10 minutes |
 | `hydrate` | day zero: build your world in batches you confirm |
@@ -84,8 +84,8 @@ model there is none. Other kinds, events and commitments are not checked.
 
 ## HTTP
 
-`ken-mcp --http` serves the MCP endpoint at `/mcp`, the web UI, Ask (`/turns`, `/threads`: the owner only,
-below) and the sign-in for apps. Each takes a token (`Authorization: Bearer <token>`).
+`ken-mcp --http` serves the MCP endpoint at `/mcp`, Ask (`/turns`, `/threads`: the owner only, below) and
+the sign-in for apps. Any other path answers 404. Each takes a token (`Authorization: Bearer <token>`).
 
 ### Sign-in for apps (OAuth 2.1)
 
@@ -96,26 +96,20 @@ app can sign in. Every address starts with `http.url` (default `http://127.0.0.1
 |---|---|
 | `GET /.well-known/oauth-protected-resource/mcp` | who signs apps in for `/mcp` (RFC 9728). With `?agent=<name>`, the resource is `/mcp?agent=<name>` |
 | `GET /.well-known/oauth-authorization-server` | the endpoints below (RFC 8414) |
-| `POST /register` | an app registers (RFC 7591). Redirects: `http` on this computer (any port), and the callbacks of claude.ai, claude.com and chatgpt.com |
+| `POST /register` | an app registers (RFC 7591). Redirects: `http` on this computer (any port) only |
 | `GET /authorize` | PKCE (S256); goes to the consent page |
 | `GET /connect`, `POST /connect` | the consent page and its answer: the owner only (a loopback browser on the engine's port, or your `http.token`), with a one-time nonce; a form from another site is refused |
 | `POST /token` | code or refresh token: an access token (1 h) and a new refresh token (the old one stops working) |
 | `POST /revoke` | the app signs out: that grant and its agent token end |
 
-A grant acts as one principal, on `/mcp` only (never on `/tokens`, `/turns` or the consent page). As an agent, it is one more token of that agent (`ken token list` shows it), so its
-rights, Pause and `ken token revoke` apply at once. As **You**, it works while `http.token` stays the same. Ken keeps
+A grant acts as one principal, on `/mcp` (as **You**, on Ask too), never on the consent page. As an agent, it is one more
+token of that agent (`ken token list` shows it), so its rights and `ken token revoke` apply at once. As **You**, it works while `http.token` stays the same. Ken keeps
 each token as its sha256 only. An engine with no token signs no app in.
-
-The owner's routes for agents and their tokens (`/tokens`) take the web UI's session only, so no
-agent can make tokens. So does `PUT /kinds/<plural>` `{one, description, fields, new?}`, the Ledger's "Add a
-kind" and "Edit kind": your own kind, saved at once with no card after the same check as `define_kind`. A bad
-one is 400 with the reason, and nothing is saved. With `"new": true`, a kind that exists is 409. A built-in
-kind's name is reserved, so it never changes.
 
 ## Ask: your chat with Ken
 
 Ask is your own chat with Ken. Ken answers with its own tools, on the `reasoning` model under
-`llm:` (to pin a model: `llm.overrides.Ask`). Only your token, or the web UI's login, can use it:
+`llm:` (to pin a model: `llm.overrides.Ask`). Only your token, or an app signed in as You, can use it:
 an agent's token gets 403. What Ask writes is yours, as if you typed it (source "Ken chat").
 
 The routes: `POST /turns` `{text, thread?, card_id?}` starts a turn (202). Poll

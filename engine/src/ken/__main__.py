@@ -91,10 +91,13 @@ def _cmd_cards() -> None:
 
 def _cmd_decide(card_id: str, answer: str, edited: str) -> None:
     """`ken decide ID yes|no` — the same tap any client makes, through the engine (it must
-    be running: the reply is the gate's own outcome)."""
+    be running: the reply is the gate's own outcome). It is the owner's own client, so it also answers a card
+    that adds an agent."""
+    from . import mcp_server
     from .mcp_server import decide
 
     async def _go() -> None:
+        mcp_server._OWNER_CLIENT.set(True)
         await db.init_db()
         if not db.engine_is_running():         # fail fast: never queue an answer to apply later, unseen
             print("no engine running — start `ken run` first, then decide")

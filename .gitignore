@@ -31,9 +31,8 @@ config.yaml
 .vscode/
 .gstack/
 
-# the web UI: dependencies, and the build the engine serves (CI builds it; see CONTRIBUTING.md)
+# dependencies and builds of the terminal app
 node_modules/
-engine/src/ken/web/
 tui/dist/
 tui/.*.bun-build
 engine/src/ken/ken-tui

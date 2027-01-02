@@ -13,10 +13,8 @@ to install there:
   claude mcp add --transport http ken https://<your-host>/mcp --header "Authorization: Bearer <token>"
 `http.token` is the owner's token; `ken token add` makes a caller with its own token and
 rights (principals.py). Every tool needs one right, checked by `principals.allowed()`.
-For the owner's token only, the same server answers `/tokens` and `/turns` (Ask, the owner's chat
-with Ken: ask.py). It also serves the web UI
-(webui.py): its files to anyone, its data only to the owner, through a session cookie from
-`POST /login`. The Bearer token is the only gate: set one before you
+For the owner only, the same server answers `/turns` and `/threads` (Ask, the owner's chat
+with Ken: ask.py). The Bearer token is the only gate: set one before you
 expose it. An app may also sign in to /mcp with OAuth (oauth.py): the owner picks on a consent page
 which agent it acts as, and its token is then that agent's.
 """
@@ -30,9 +28,7 @@ import hmac
 import importlib.metadata
 import inspect
 import json
-import os
 import re
-import secrets
 import sys
 import time
 import urllib.parse
@@ -84,11 +80,12 @@ def _blocked(kind: str) -> dict:
 # principal. What the caller may do is `principals.allowed()`, never the channel's shape.
 _CALLER: ContextVar[str] = ContextVar("ken_caller", default="mcp:user")
 _PRINCIPAL: ContextVar[principals.Principal | None] = ContextVar("ken_principal", default=None)
-# the call comes from the Ken app itself: the owner with the `X-Ken-UI: 1` header (the HTTP gate sets it). Only
-# such a call answers a card that adds an agent: an OAuth app is the owner too, and could else approve its own.
-_APP: ContextVar[bool] = ContextVar("ken_app", default=False)
-APP_ONLY = "answer this card in the Ken app"
-OWNER_CLAIM = ("an agent you proposed as the owner gets its token in the Ken app: Agents, the agent, Make its token "
+# the call comes from the owner's own client on the Ken machine: `ken decide`, or a call with the owner's token
+# (`http.token`, which the terminal app there reads from config.yaml; the HTTP gate sets it). Only such a call
+# answers a card that adds an agent: an OAuth app signed in as You is the owner too, and could else approve its own.
+_OWNER_CLIENT: ContextVar[bool] = ContextVar("ken_owner_client", default=False)
+APP_ONLY = "answer this card on the Ken machine: ken decide, or the terminal app there"
+OWNER_CLAIM = ("an agent you proposed as the owner gets its token on the Ken machine: ken token add <name> "
                "(shown once)")
 
 
@@ -491,13 +488,8 @@ HYDRATE_PLAN = [
 ]
 
 
-def _hydrate_done() -> str:
-    """What the app says to the user after the last batch is decided: the set-up is over, and where to see it.
-    KEN_APP_URL (optional) = the address of a web app that shows the world (a host sets it; a plain install has none)."""
-    url = (os.environ.get("KEN_APP_URL") or "").strip()
-    where = f"Go back to Ken to see it: {url}" if url else "Ask me anything about it."
-    return ("After the last card is decided, end with exactly one short line to the user: "
-            f"'Your world is ready. {where}' Then stop: do not start new work.")
+HYDRATE_DONE = ("After the last card is decided, end with exactly one short line to the user: "
+                "'Your world is ready. Ask me anything about it.' Then stop: do not start new work.")
 
 
 async def hydrate(items: str | list = "", source: str = "hydrate", provenance: str = "agent") -> str:
@@ -520,7 +512,7 @@ async def hydrate(items: str | list = "", source: str = "hydrate", provenance: s
                     "says what stays true for months: what the thing is, why it matters, where to look (a link). "
                     "It never tells how the thing is today: no count, version, list of contents, progress or "
                     f"'not yet' state. Ken leaves out an item whose note does ({VOLATILE}).",
-            "when_done": _hydrate_done(),
+            "when_done": HYDRATE_DONE,
         })
     if isinstance(items, str):
         try:
@@ -921,7 +913,6 @@ async def who_is(name: str, kind: str = "") -> str:
 
 
 CHANGES_MAX = 200                # changes(): the newest rows; `more` says some were cut
-READS_TOP = 10                   # reads(): the entries read most, across every caller
 
 # a card's answer in plain words: yes / no; not_same = No on a "same record?" card (a new card asks to
 # save it as new); failed = the user said yes to an action, but nothing could perform it
@@ -982,7 +973,7 @@ DIFF_CAP = 160                   # changes(): `was` and `now`, the gist of a rec
 
 
 def _card_type(a: dict) -> str:
-    """A card's type, as the web UI groups them: commitment (a task or an act on one), conflict (a "same
+    """A card's type: commitment (a task or an act on one), conflict (a "same
     record?" card, or the judge's conflict), change (retire, links) or fact (a new record, an event, a batch).
     A record card whose yes updated a record becomes a change in changes()."""
     t = a.get("ask_type") or "belief"
@@ -1099,72 +1090,6 @@ async def changes(since: str = "", now: int | None = None, until: str = "") -> s
     if len(rows) > CHANGES_MAX:
         out["more"] = True                                   # the counts cover every row, listed or cut here
     return json.dumps(out)
-
-
-async def reads(since: str = "", now: int | None = None) -> str:
-    """Who read Ken since `since` (default: the start of today, local), from the read log: each caller
-    (never the owner), how many reads, the entry it asked for most (a name or a commitment) with its
-    count, and each name it looked up, keyed as Ken keys a record (slug: "Post-Format" -> post_format).
-    Most reads first. `entries`: the entries read most across every caller, each with its kind and key (a
-    name, or a commitment's id). An entry counts only for a viewer that may read its kind. For the owner
-    (the tool needs `decide`)."""
-    now = now or now_ms()
-    try:
-        lo = local_ms(since) if str(since or "").strip() else _day_start(now)
-    except (ValueError, TypeError):
-        return json.dumps({"error": f"since must be a local ISO date or datetime, not {str(since)[:40]!r}"})
-    async with db.get_db() as c:
-        cur = await c.execute("SELECT principal, what, args FROM read_log WHERE at >= ? AND at <= ?", (lo, now))
-        rows = await cur.fetchall()
-    n: Counter = Counter()
-    asked: dict[str, Counter] = {}
-    names: dict[str, Counter] = {}
-    everything = await store.get_structured()
-    await kinds_defined()                                    # the nouns of the defined kinds, for a `kind` asked
-    found: dict[tuple, tuple] = {}                           # (name or task id, kind asked) -> (kind, key, text)
-
-    async def entry_of(a: dict) -> tuple | None:
-        """(namespace, key, text) of the entry a read asked for: a commitment by id, else a record by name;
-        the namespace is "" for a name Ken does not hold."""
-        if a.get("task_id") or a.get("task"):
-            tid = str(a.get("task_id") or a.get("task"))
-            if (tid, "") not in found:
-                task = await store.task_by_id(tid)
-                found[(tid, "")] = ("tasks", tid, task.text if task else tid)
-            return found[(tid, "")]
-        if a.get("name"):
-            raw = str(a["name"]).strip()
-            k = (raw.lower(), str(a.get("kind") or ""))
-            if k not in found:
-                hit = _records_called(everything, *k)
-                found[k] = (hit[0].kind.split(".", 1)[0], _title(hit[0]), _title(hit[0])) if hit else ("", raw, raw)
-            return found[k]
-        return None
-
-    for r in rows:
-        n[r["principal"]] += 1
-        try:
-            a = json.loads(r["args"] or "{}")
-        except ValueError:                                   # cut at 500 characters
-            continue
-        # an entry counts for a viewer that may read its kind: a record's text, or a commitment's, never leaks
-        # to a caller with `decide` and only some read rights (a name Ken does not hold: plain `read` only)
-        if (e := await entry_of(a)) and _can(e[0]):
-            asked.setdefault(r["principal"], Counter())[e] += 1
-            if a.get("name"):
-                names.setdefault(r["principal"], Counter())[slug(str(a["name"]))] += 1
-    out = []
-    for pid, count in n.most_common():
-        row: dict = {"who": pid, "reads": count}
-        if pid in asked:
-            (_, _, text), times = asked[pid].most_common(1)[0]
-            row["top"] = {"entry": text, "count": times}
-        if pid in names:
-            row["named"] = dict(names[pid])
-        out.append(row)
-    every = sum(asked.values(), Counter())
-    top = [{"entry": text, "kind": ns or None, "key": key, "count": c} for (ns, key, text), c in every.most_common(READS_TOP)]
-    return json.dumps({"since": _iso(lo), "agents": out, "entries": top})
 
 
 WORLD_NOTE = 240                 # a list row carries the gist; who_is(name) has the whole note
@@ -1319,7 +1244,7 @@ async def find(query: str, now: int | None = None) -> str:
     """Search across tasks (open and done), events, people, projects, preferences by WORDS, with the
     search index (db.SEARCHED): a hit holds at least one of the query's words (stemmed, or a word it
     starts); the exact phrase ranks first, then bm25, where a rare word weighs more. 'kitchen budget'
-    finds the project whose note states the budget. A request from the owner (their token, the web UI,
+    finds the project whose note states the budget. A request from the owner (their token,
     Ask, stdio) also gets `asked`: earlier Ask turns, up to `now`."""
     q = norm(str(query))
     words = find_words(query)
@@ -1499,7 +1424,7 @@ async def decide(card_id: str, approved: bool, edited: str = "", timeout: float 
         return json.dumps({"card_id": card_id, "outcome": "no_such_card"})
     token = f"{'approve' if approved else 'reject'}:{card_id}"
     body = await _post(ActionKind.ACTION_RESPONSE, (edited or "").strip(), token=token, anchor=card_id,
-                       timeout=timeout, meta={"app": True} if _APP.get() else None)
+                       timeout=timeout, meta={"owner_client": True} if _OWNER_CLIENT.get() else None)
     out = body.get("outcome", "queued")
     res = {"card_id": card_id, "outcome": out, "edited": bool(edited), "cards": body.get("cards") or []}
     if out == "restaled":
@@ -1518,7 +1443,7 @@ async def decide(card_id: str, approved: bool, edited: str = "", timeout: float 
 TOOL_NAMES = frozenset({"tasks", "get_context", "who_is", "find", "add_task", "complete_task", "discard_task",
                         "reschedule_task", "log_event", "remember", "forget", "tell", "pending", "decide",
                         "hydrate", "world", "schedule_task", "assign_task", "link_tasks", "events", "chat_history",
-                        "changes", "reads", "cards", "card",
+                        "changes", "cards", "card",
                         "answer", "define_kind", "propose_agent", "claim_agent", "clarify"})
 
 # The right each tool needs (principals.RIGHTS). `allowed()` checks it on every call; a tool missing
@@ -1539,23 +1464,14 @@ REQUIRES = {
     # the caller that proposed it takes its token
     **{t: "propose:any" for t in ("propose_agent", "claim_agent")},
     **{t: "decide" for t in ("decide", "answer")},
-    "reads": "decide",                                  # who read what: the owner's view, as who changed what
 }
-# the routes only the owner principal may call (http_app's not_owner); every other HTTP route is public
-OWNER_ROUTES = frozenset({"GET /tokens", "POST /tokens", "PATCH /tokens/{name}", "DELETE /tokens/{name}",
-                          "PUT /kinds/{plural}",
-                          "POST /turns", "GET /turns", "GET /turns/{turn_id}", "POST /turns/{turn_id}/stop",
+# the routes only the owner principal may call (Ask: http_app's not_ask); the OAuth routes (oauth.py) are public
+OWNER_ROUTES = frozenset({"POST /turns", "GET /turns", "GET /turns/{turn_id}", "POST /turns/{turn_id}/stop",
                           "GET /threads"})
 FORBIDDEN = "forbidden: this token has no `{}` right"
 _AS_OF = (" `as_of` (a token that may decide): a local ISO date or datetime (a date alone: the end of that day); "
           "the answer as the ledger stood then, with times relative to then. A forgotten record never comes back. "
           "Cards are not ledger records: open_questions and questions_for_user are the cards open now.")
-# the web UI's routes (http_app), open to anyone: they hold no data. A GET of a path no route has also
-# gets the UI's files (the router's default); /login takes `http.token` once and sets a session cookie.
-PUBLIC_ROUTES = frozenset({"GET /", "GET /login", "POST /login", "POST /logout"})
-SESSION_COOKIE = "ken_session"
-SESSION_DAYS = 7
-NO_LOGIN = "Set http.token in ~/.ken/config.yaml to use the web UI."
 
 
 _AT = "`at` = when this change HAPPENED (local ISO date or datetime), for a late report; a change older than the commitment's last change is refused as `stale` and nothing changes. Empty = now."
@@ -1576,7 +1492,7 @@ TOOL_LABELS = {
     "tasks": ("List tasks", "read"), "events": ("List events", "read"), "get_context": ("Get the context of a task", "read"),
     "who_is": ("Look up a record", "read"), "world": ("Show everything Ken knows", "read"), "find": ("Search Ken", "read"),
     "chat_history": ("Read a chat thread with Ken", "read"), "pending": ("List questions for the user", "read"),
-    "changes": ("List what changed", "read"), "reads": ("List who read Ken", "read"),
+    "changes": ("List what changed", "read"),
     "add_task": ("Add a task", "write"), "complete_task": ("Mark a task done", "write"),
     "reschedule_task": ("Move a task's deadline", "write"), "assign_task": ("Give a task an owner", "write"),
     "link_tasks": ("Make a task wait on another", "write"), "schedule_task": ("Plan a time for a task", "write"),
@@ -1617,7 +1533,7 @@ def build_server():
                       "made or accepted; advice or how-to steps from a chat are not tasks unless the user "
                       "says they will do them. If the user gives you commitments, call tasks(mine=true) at the "
                       "start of each run, work them, and report each with tell(text, source, task_id). To add an "
-                      "agent, propose it with propose_agent; the user answers that card in the Ken app only. After "
+                      "agent, propose it with propose_agent; the user answers that card on the Ken machine only. After "
                       "the yes, call claim_agent(card_id) once for its token, then wire the new agent yourself."))
 
     def tool(name: str, description: str):
@@ -1633,8 +1549,6 @@ def build_server():
                 p = await _principal()
                 if not principals.allowed(p, right):
                     return json.dumps({"outcome": "forbidden", "text": FORBIDDEN.format(right)})
-                if right.startswith("read") and p.id != principals.OWNER_ID:
-                    await principals.log_read(p.id, name, kwargs)
                 tok = _READABLE.set(principals.readable(p))
                 try:
                     return await fn(*args, **kwargs)
@@ -1681,15 +1595,6 @@ def build_server():
         "(null for any other caller, with `by`), no other caller's card ids, no by_who, no answers and no by_day. Read-only."))
     async def changes_tool(since: str = "", until: str = "") -> str:
         return await changes(since, until=until)
-
-    @tool(name="reads", description=(
-        "For the owner (a token that may decide): who read Ken since `since` (a local ISO date or datetime; default: the start of "
-        "today). Each row: `who` (a caller's principal id), `reads` (how many reads), `top` {entry, count} (the "
-        "name or commitment it asked for most) and `named` {key: count} (each name it looked up, keyed as Ken "
-        "keys a record: lowercase, other characters as _). Most reads first. `entries`: the 10 entries read most, "
-        "across every caller, as {entry, kind, key, count}."))
-    async def reads_tool(since: str = "") -> str:
-        return await reads(since)
 
     @tool(name="events", description=(
         "What happened in a date window, no word search: live events with their time, newest first. "
@@ -1897,8 +1802,8 @@ def build_server():
         "Take the token of an agent you proposed with propose_agent, after the user said yes to its card: `card_id` = "
         "that card's id. It works once, only for the caller that proposed it, and only within 7 days of the yes. The "
         "token is in this answer only (Ken keeps its sha256): put it in the new agent's own config, and never log it "
-        "or tell it to Ken. A lost token: the user makes a new one on the agent's page (Replace the token). The "
-        "owner's own clients never claim: the user makes the token of an agent they proposed in the Ken app."))
+        "or tell it to Ken. A lost token: the user makes a new one with `ken token add <name>`. The owner's own "
+        "clients never claim: the user makes the token of an agent they proposed with `ken token add <name>`."))
     async def claim_agent_tool(card_id: str) -> str:
         p = await _principal()
         if p is not None and p.id == principals.OWNER_ID:   # an OAuth app is the owner too: its token would outlive it
@@ -2052,40 +1957,22 @@ def _issuer(cfg: dict, port) -> str:
 
 
 def http_app(token: str | None, host: str = "127.0.0.1"):
-    """One ASGI app: the MCP endpoint at /mcp, the owner's routes (Ask, the tokens, the kinds) and the
-    OAuth sign-in. When any token exists (in config, or made with `ken token add`), the Bearer check
+    """One ASGI app: the MCP endpoint at /mcp, Ask (the owner's chat: /turns, /threads) and the OAuth sign-in
+    (oauth.py). When any token exists (in config, or made with `ken token add`), the Bearer check
     is the gate on every route and the
     transport's Host check is off (a tunnel rewrites the Host header); with none, the SDK keeps
-    its loopback-only Host check. The token that matched sets the caller's principal.
-    The web UI: GET / and a GET of a path no route has serve its files (webui.py), to anyone;
-    `POST /login` {token} takes `http.token` and sets a session cookie; the gate takes that cookie as
-    the owner only with the `X-Ken-UI: 1` header (a page on another site cannot send it). With no
-    token at all, the gate answers only loopback Host names and no cross-site page. A host's addresses
-    (`ui.mcp_url`, `ui.account_url`, `ui.bar_url`) go into the UI's index.html as <meta> tags (`webui.hosted`)."""
+    its loopback-only Host check, and the gate answers only loopback Host names and no cross-site page.
+    The token that matched sets the caller's principal. Any other path answers 404."""
     from mcp.server.transport_security import TransportSecuritySettings
-    from starlette.requests import Request, cookie_parser
+    from starlette.requests import Request
     from starlette.responses import JSONResponse, PlainTextResponse
 
-    from . import oauth, webui
+    from . import oauth
 
     srv = build_server()
-    head = webui.hosted(config.section("ui"))   # a host's addresses for the page (Ken Cloud), else none
     cfg = config.section("http")
     port = cfg.get("port", 8765)
     auth = oauth.Provider(_issuer(cfg, port), token)   # OAuth sign-in for /mcp: an app connects as one agent
-
-    # The owner's routes (OWNER_ROUTES): the callers and their tokens, the owner's kinds and Ask. Not MCP
-    # tools: every OAuth app acts as the owner, so a tool would let any app make tokens.
-    # Owner = the owner principal only; a principal with every right is still not the owner.
-    async def not_owner(tokenless: bool = False) -> JSONResponse | None:
-        if not tokenless and not (token or await principals.any_token()):
-            # no token anywhere: the gate is off and every caller (a web page's form post too) is the
-            # owner. The first token comes from `ken token add` or `http.token`, never from here.
-            # Ask (tokenless=True) is open there, as /mcp is: the gate lets only this machine's own apps in.
-            return JSONResponse({"error": "forbidden: no token is set; make one with `ken token add`"}, 403)
-        p = await _principal()
-        return None if p is not None and p.id == principals.OWNER_ID else JSONResponse(
-            {"error": "forbidden: only the owner's token"}, 403)
 
     async def json_body(request: Request) -> dict | None:
         try:
@@ -2094,106 +1981,17 @@ def http_app(token: str | None, host: str = "127.0.0.1"):
             return None
         return body if isinstance(body, dict) else None
 
-    @srv.custom_route("/tokens", methods=["GET"])
-    async def tokens_list(_: Request) -> JSONResponse:
-        """Every principal made with `ken token add`, its rights and its tokens' short ids (no secret)."""
-        return await not_owner() or JSONResponse({"principals": await principals.listing()})
-
-    def rights_of(body: dict | None) -> list | None:
-        rights = (body or {}).get("rights") or []
-        return rights if body is not None and isinstance(rights, list) and all(isinstance(r, str) for r in rights) else None
-
-    @srv.custom_route("/tokens", methods=["POST"])
-    async def tokens_add(request: Request) -> JSONResponse:
-        """{name, rights: [...], platform?, new?} -> 201 {name, id, token}: the token is in this answer only (Ken
-        keeps its sha256). `platform` (where it runs, up to 40 characters) is kept for a new name only. With
-        `"new": true` (the web UI's Plug in), a live name is refused (409), never a second token for it. A revoked
-        name counts as a new one: it becomes live again with these rights, and its old tokens stay revoked."""
-        if no := await not_owner():
-            return no
-        body = await json_body(request)
-        rights = rights_of(body)
-        platform = (body or {}).get("platform") or ""
-        if rights is None or not isinstance(platform, str) or len(platform) > 40:
-            return JSONResponse({"error": 'send JSON: {"name": "...", "rights": ["read:tasks", ...], "platform": "...", '
-                                          '"new": true}; platform up to 40 characters'}, 400)
-        name = str(body.get("name") or "")
-        # one more token for a name keeps its rights: a different set here would change the rights of the
-        # tokens it has already (changing rights is not this route's job)
-        have = next((p for p in await principals.listing() if p["id"] == name and not p["revoked"]), None)
-        if have is None and not rights:
-            return JSONResponse({"error": "a new name needs rights"}, 400)
-        if have is not None and rights and sorted(set(rights)) != have["rights"]:
-            return JSONResponse({"error": f"'{name}' exists with other rights; revoke it or use a new name"}, 409)
-        try:
-            token, tid = await principals.add(name, rights or None, platform.strip(), new=body.get("new") is True)
-        except principals.NameInUse as exc:
-            return JSONResponse({"error": str(exc)}, 409)
-        except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, 400)
-        return JSONResponse({"name": name, "id": tid, "token": token}, 201)
-
-    @srv.custom_route("/tokens/{name}", methods=["PATCH"])
-    async def tokens_rights(request: Request) -> JSONResponse:
-        """{rights: [...]} -> {name, rights}: new rights for the name and all its tokens, as `ken token add NAME
-        --rights` does. No new token, and no token in the answer. {paused: true | false} -> {name, paused}: Pause
-        refuses each of its tokens until Resume; its rights, tokens and data stay."""
-        if no := await not_owner():
-            return no
-        body = await json_body(request)
-        name = request.path_params["name"]
-        if body is not None and set(body) == {"paused"} and isinstance(body["paused"], bool):
-            if not await principals.set_paused(name, body["paused"]):
-                return JSONResponse({"error": f"no live name '{name}'"}, 404)
-            return JSONResponse({"name": name, "paused": body["paused"]})
-        rights = rights_of(body)
-        if rights is None or set(body) - {"rights"}:
-            return JSONResponse({"error": 'send JSON: {"rights": ["read:tasks", ...]} or {"paused": true}'}, 400)
-        try:
-            ok = await principals.set_rights(name, rights)
-        except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, 400)
-        if not ok:
-            return JSONResponse({"error": f"no live name '{name}'"}, 404)
-        return JSONResponse({"name": name, "rights": sorted(set(rights))})
-
-    @srv.custom_route("/tokens/{name}", methods=["DELETE"])
-    async def tokens_revoke(request: Request) -> JSONResponse:
-        """Revoke the principal `name` and all its tokens, or with `?token=<id>` that one token."""
-        if no := await not_owner():
-            return no
-        ok = await principals.revoke(request.path_params["name"], request.query_params.get("token", ""))
-        return JSONResponse({"revoked": ok}, 200 if ok else 404)
-
-    @srv.custom_route("/kinds/{plural}", methods=["PUT"])
-    async def kinds_save(request: Request) -> JSONResponse:
-        """{one, description, fields, new?} -> {kind, outcome}: the owner's own kind (the Ledger's form), a new one
-        or a change, saved at once with no card after define_kind's check. A bad one is 400 with the reason, and
-        nothing is saved. With `"new": true`, a kind that exists is refused (409), never changed."""
-        if no := await not_owner():
-            return no
-        body = await json_body(request)
-        if body is None or set(body) - {"one", "description", "fields", "new"}:
-            return JSONResponse({"error": 'send JSON: {"one": "idea", "description": "...", "fields": {...}, "new": true}'}, 400)
-        plural = request.path_params["plural"]
-        if body.get("new") is True and plural in await kinds_defined():
-            return JSONResponse({"error": f"the kind {plural} exists: change it from its page"}, 409)
-        out = json.loads(await typed("save_kind", {"plural": plural, "name": body.get("one"), "fields": body.get("fields"),
-                                                   "description": body.get("description")}, source="web UI", provenance="user"))
-        if out.get("outcome") in ("applied", "collapsed", "queued"):
-            return JSONResponse({"kind": plural, "outcome": out["outcome"]}, 202 if out["outcome"] == "queued" else 200)
-        return JSONResponse({"error": out.get("text") or out.get("outcome")}, 400)
-
-    # Ask (ask.py): the owner's chat with Ken. Not MCP tools, for the reason above: every OAuth app acts as
-    # the owner, and a tool would put Ken's own model loop in every connected app's tool list. An OAuth sign-in
+    # Ask (ask.py): the owner's chat with Ken. Not MCP tools: every OAuth app signed in as You acts as the owner,
+    # and a tool would put Ken's own model loop in every connected app's tool list. An OAuth sign-in
     # as You reaches these routes too (the gate), so the terminal app chats from another machine; an agent's
-    # sign-in gets the 403 of not_owner. A turn runs in the background: POST starts it (202), the client
-    # polls GET /turns/{id} (the steps so far), and Stop cancels it, so no request stays open for the 30-90 s
-    # a long turn can take. Open on a tokenless engine too, as /mcp is; so each POST takes JSON only, which a
-    # page on another site cannot send without a preflight that Ken never answers.
+    # sign-in gets 403. A principal with every right is still not the owner. A turn runs in the background:
+    # POST starts it (202), the client polls GET /turns/{id} (the steps so far), and Stop cancels it, so no
+    # request stays open for the 30-90 s a long turn can take. Open on a tokenless engine too, as /mcp is; so
+    # each POST takes JSON only, which a page on another site cannot send without a preflight that Ken never answers.
     async def not_ask(request: Request) -> JSONResponse | None:
-        if no := await not_owner(tokenless=True):
-            return no
+        p = await _principal()
+        if p is None or p.id != principals.OWNER_ID:
+            return JSONResponse({"error": "forbidden: only the owner's token"}, 403)
         kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
         if request.method == "POST" and kind != "application/json":
             return JSONResponse({"error": "send JSON (content-type: application/json)"}, 415)
@@ -2239,62 +2037,6 @@ def http_app(token: str | None, host: str = "127.0.0.1"):
         turn = await ask.stop(request.path_params["turn_id"])
         return JSONResponse(turn) if turn else JSONResponse({"error": "no such turn"}, 404)
 
-    # The web UI's login on a self-hosted engine. A tokenless loopback engine needs none: every caller
-    # there is the owner. ponytail: sessions in memory, per process; a restart ends them (log in again).
-    # A table if several processes ever serve one engine.
-    sessions: dict[str, int] = {}               # session id -> when it ends, ms
-
-    def ui_owner(headers: dict) -> bool:
-        """The web UI's own call with a live session: the cookie counts only with the X-Ken-UI header. A
-        page on another site cannot add that header without a CORS preflight, which Ken never answers."""
-        if headers.get(b"x-ken-ui") != b"1":
-            return False
-        sid = cookie_parser(headers.get(b"cookie", b"").decode("latin-1")).get(SESSION_COOKIE, "")
-        return sessions.get(sid, 0) > real_ms()
-
-    def https(request: Request) -> bool:
-        """The browser's request came over HTTPS. Uvicorn already takes X-Forwarded-Proto (and
-        X-Forwarded-For) from a proxy on 127.0.0.1 or ::1; the header check covers any other server.
-        It can only add Secure to the cookie."""
-        return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
-
-    @srv.custom_route("/", methods=["GET"])
-    async def ui_index(_: Request):
-        return webui.serve("", head)
-
-    @srv.custom_route("/login", methods=["GET", "POST"])
-    async def login(request: Request):
-        """GET: the UI's login page. POST {token} -> 200 and a session cookie, for `http.token` only: the
-        owner's one token (`ken token add` never makes an owner token). With no `http.token`, both answer
-        how to set one."""
-        if not token:
-            return PlainTextResponse(NO_LOGIN, 400) if request.method == "GET" else JSONResponse(
-                {"error": NO_LOGIN}, 400)
-        if request.method == "GET":
-            return webui.serve("login", head)
-        tok = (await json_body(request) or {}).get("token")
-        if not isinstance(tok, str) or not tok:
-            return JSONResponse({"error": 'send JSON: {"token": "..."}'}, 400)
-        p = _match(f"Bearer {tok}".encode())
-        if p is None or p.id != principals.OWNER_ID:
-            return JSONResponse({"error": "this is not the owner's token"}, 401)
-        now = real_ms()
-        for old in [sid for sid, end in sessions.items() if end <= now]:
-            del sessions[old]
-        sid = secrets.token_urlsafe(32)
-        sessions[sid] = now + SESSION_DAYS * 86_400_000
-        resp = JSONResponse({"ok": True})
-        resp.set_cookie(SESSION_COOKIE, sid, max_age=SESSION_DAYS * 86_400, path="/", secure=https(request),
-                        httponly=True, samesite="strict")
-        return resp
-
-    @srv.custom_route("/logout", methods=["POST"])
-    async def logout(request: Request) -> JSONResponse:
-        sessions.pop(request.cookies.get(SESSION_COOKIE, ""), None)
-        resp = JSONResponse({"ok": True})
-        resp.delete_cookie(SESSION_COOKIE, path="/", secure=https(request), httponly=True, samesite="strict")
-        return resp
-
     gate_on = bool(token) or principals.any_token_sync()
     security = TransportSecuritySettings(enable_dns_rebinding_protection=False) if gate_on else None
     app = srv.streamable_http_app(host=host, stateless_http=True, json_response=True,
@@ -2314,23 +2056,6 @@ def http_app(token: str | None, host: str = "127.0.0.1"):
     except ValueError as exc:                    # the library's issuer check: https, or a loopback host
         raise SystemExit(f"ken mcp: http.url: {exc}") from None
     owner = f"Bearer {token}".encode() if token else b""
-    # the first path segment of each engine route and `.well-known` (OAuth clients probe it): never the
-    # UI's, never public
-    engine_paths = frozenset({r.path.split("/")[1] for r in app.routes} | {".well-known"}) - {"", "login"}
-
-    def ui_get(method: str, path: str) -> bool:
-        """A GET or HEAD the UI's files may answer: the path is under no engine route."""
-        return method in ("GET", "HEAD") and path.split("/")[1] not in engine_paths
-
-    # A request no route matched, after Starlette's own 405 (a route with another method) and 307 (the
-    # path without its trailing slash): the UI's files for a GET, else Starlette's 404.
-    not_found = app.router.default
-
-    async def ui_or_not_found(scope, receive, send):
-        if scope["type"] == "http" and ui_get(scope["method"], scope["path"]):
-            return await webui.serve(scope["path"][1:], head)(scope, receive, send)
-        await not_found(scope, receive, send)
-    app.router.default = ui_or_not_found
 
     def _match(header: bytes) -> principals.Principal | None:
         return principals.OWNER if owner and hmac.compare_digest(header, owner) else None
@@ -2372,39 +2097,33 @@ def http_app(token: str | None, host: str = "127.0.0.1"):
         """An ASGI `receive` that hands out the messages `capped` read, then the server's own."""
         return msgs.pop(0) if msgs else await receive()
 
-    def public(method: str, path: str) -> bool:
-        """The web UI's files and its login, and the OAuth sign-in (its consent page checks the owner itself):
-        open to anyone, as they hold no data."""
-        return ui_get(method, path) or f"{method} {path}" in PUBLIC_ROUTES or path in oauth.PATHS
-
     async def gated(scope, receive, send):
         if scope["type"] == "http" and _CONTROL.search(scope["path"]):   # before any route, for every caller
             return await PlainTextResponse("bad request: a control character in the path", 400)(scope, receive, send)
         p, anyone = principals.OWNER, False      # no token anywhere: the loopback-only owner, as before
         stored = ""                              # a stored token that matched: touched once its call works
-        signed_in = False                        # an OAuth grant (oauth.py): never the Ken app itself
+        own = False                              # the owner's token (`http.token`): the owner's own client
         if scope["type"] == "http" and (owner or await principals.any_token()):
             path = scope["path"]
             headers = dict(scope["headers"])
             header = headers.get(b"authorization", b"")
             p = _match(header)
+            own = p is not None
             if p is None and header.startswith(b"Bearer "):
                 try:
                     p = await principals.by_token(token := header[7:].decode(errors="replace"))
                     stored = principals._hash(token) if p is not None else ""
                     # an OAuth app, as its agent (or You): on /mcp, and on Ask (/turns, /threads), where
-                    # not_owner lets only You in (the terminal app's chat on another machine). Never on the
-                    # other owner's routes (/tokens) or the consent page
+                    # not_ask lets only You in (the terminal app's chat on another machine). Never on the
+                    # consent page
                     if p is None and (path == "/mcp" or path in ("/turns", "/threads") or path.startswith("/turns/")) \
                             and (grant := await auth.grant(token)):
-                        (p, stored), signed_in = grant, True
+                        p, stored = grant
                 except principals.Paused as exc:     # a live token the owner paused: say so, plainly
                     return await PlainTextResponse(str(exc), 403)(scope, receive, send)
-            if p is None and not header and ui_owner(headers):
-                p = principals.OWNER         # the web UI with a live session; a call that names a token
-                                             # stands or falls on that token, never on a cookie beside it
-            if p is None and public(scope["method"], path):
-                p, anyone = principals.NOBODY, True    # no right at all: only the UI's files and login
+            if p is None and path in oauth.PATHS:
+                p, anyone = principals.NOBODY, True    # no right at all: the OAuth sign-in (its consent page
+                                                       # checks the owner itself)
             if p is None:
                 resp = (oauth.challenge(auth, bool(header), scope.get("query_string", b"").decode("latin-1"))
                         if path == "/mcp" else PlainTextResponse("unauthorized: the Bearer token does not match", 401))
@@ -2415,8 +2134,8 @@ def http_app(token: str | None, host: str = "127.0.0.1"):
                                      "~/.ken/config.yaml.", 403)
             return await resp(scope, receive, send)
         if scope["type"] == "http":
-            # the owner (every OAuth app, the web app, the chat) is never limited; each other principal is.
-            # An anonymous call reaches only the UI's files and /login.
+            # the owner (the owner's token, an OAuth app as You) is never limited; each other principal is.
+            # An anonymous call reaches only the OAuth sign-in.
             if not anyone and p.id != principals.OWNER_ID and (wait := wait_for(p.id)):
                 resp = PlainTextResponse(f"too many requests: the limit is {rate} HTTP requests a minute "
                                          f"for this token (http.rate_per_minute); retry in {wait}s", 429,
@@ -2438,14 +2157,13 @@ def http_app(token: str | None, host: str = "127.0.0.1"):
                     await principals.touch_hash(stored)
                 await plain(msg)
         tok, ptok, rtok = _CALLER.set(p.channel), _PRINCIPAL.set(p), _READABLE.set(None)
-        # the Ken app: its own header, from the owner (a session, the owner's token, or a tokenless loopback
-        # engine). Ken Cloud's gateway passes the header on only for the app's own calls.
-        atok = _APP.set(scope["type"] == "http" and p.id == principals.OWNER_ID and not signed_in
-                        and dict(scope["headers"]).get(b"x-ken-ui") == b"1")
+        # the owner's own client: the owner's token only. Not an OAuth grant as You, and not a tokenless engine,
+        # where every local app is the owner
+        atok = _OWNER_CLIENT.set(own)
         try:
             await app(scope, receive, send)
         finally:
-            _APP.reset(atok)
+            _OWNER_CLIENT.reset(atok)
             _READABLE.reset(rtok)
             _PRINCIPAL.reset(ptok)
             _CALLER.reset(tok)
@@ -2470,7 +2188,7 @@ def main() -> None:
     if not tokens and host not in ("127.0.0.1", "localhost", "::1"):
         raise SystemExit(f"ken mcp: refusing to bind {host} with no token — anyone who reaches this "
                          "port could act as you. Set http.token in ~/.ken/config.yaml, or `ken token add`.")
-    if cfg.get("token") and len(str(cfg["token"])) < 32:   # typed by hand: the web UI's login takes it
+    if cfg.get("token") and len(str(cfg["token"])) < 32:   # typed by hand
         print("ken mcp: warning: http.token is shorter than 32 characters, so it is easy to guess. Make a "
               "new one with: python -c \"import secrets; print(secrets.token_urlsafe(32))\"",
               file=sys.stderr, flush=True)

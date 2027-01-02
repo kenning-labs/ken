@@ -101,7 +101,7 @@ on your computer."""
 # "Reading the ledger", any other write "Saving a change".
 STEPS = {"tasks": "Reading your commitments", "changes": "Reading what changed", "events": "Reading what happened",
          "get_context": "Reading a commitment", "who_is": "Looking up a name", "find": "Searching the ledger",
-         "reads": "Reading who read Ken", "pending": "Reading the open cards"}
+         "pending": "Reading the open cards"}
 WRITES = {"add_task": ("Adding a commitment", "Added a commitment"),
           "complete_task": ("Marking a commitment done", "Marked a commitment done"),
           "discard_task": ("Dropping a commitment", "Dropped a commitment"),
@@ -258,7 +258,7 @@ async def _run(srv, llm, turn_id: str, thread: str, card_id: str, text: str) -> 
     from . import mcp_server as m
     m._CALLER.set(principals.OWNER.channel)
     m._PRINCIPAL.set(principals.OWNER)
-    m._APP.set(False)                              # the loop is not the owner's tap: no agent card from here
+    m._OWNER_CLIENT.set(False)                     # the loop is not the owner's tap: no agent card from here
     m._READABLE.set(None)
     steps: list[dict] = []
     status, reply = "done", ""

@@ -64,9 +64,8 @@ async def test_every_tool_and_route_names_one_known_right(tmp_path, monkeypatch)
     monkeypatch.setattr(mcp_server, "build_server", lambda: built.append(real()) or built[-1])
     mcp_server.http_app("owner-secret")
     routes = {f"{m} {r.path}" for r in built[0]._custom_starlette_routes for m in r.methods - {"HEAD"}}
-    # every plain-HTTP route is the owner's alone, or the web UI's (no data): a new route in neither fails here
-    assert routes == mcp_server.OWNER_ROUTES | mcp_server.PUBLIC_ROUTES
-    assert not mcp_server.OWNER_ROUTES & mcp_server.PUBLIC_ROUTES
+    # every plain-HTTP route is the owner's alone (the OAuth routes are oauth.py's): a new one fails here
+    assert routes == mcp_server.OWNER_ROUTES
     for right in set(mcp_server.REQUIRES.values()):
         assert principals.valid_right(right) or right in ("read:any", "propose:any"), right
 
@@ -208,7 +207,7 @@ async def test_trust_an_agent_asks_first_unless_it_writes_as_the_owner(tmp_path)
     out = await send("schedule_task", task=tid, start="2099-01-05T10:00", minutes=30)
     assert out["outcome"] == "slotted"                                               # the one write it makes at once
 
-    assert await principals.set_rights("coder", ["read", "propose", "as-owner"])      # Auto: it writes as the owner
+    await principals.add("coder", ["read", "propose", "as-owner"])                    # Auto: it writes as the owner
     out = await send("add_task", text="draft the launch note")
     assert out["outcome"] == "task" and out["cards"] == []
     assert judge.seen[-1].content == "draft the launch note"                          # the judge decided

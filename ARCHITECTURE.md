@@ -51,19 +51,19 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
    judge has checked it, unless it changes an existing record, the judge is unsure, or it is the
    app's own guess rather than the owner's words. An agent token (`ken token add`, an OAuth sign-in) writes as
    `world`, and a `world` write never lands without the owner's Yes. A kind that an agent defines
-   (`define_kind`, `kinds.py`) is a record `kinds.<plural>` that only a card makes; the owner's own kind
-   (the Ledger's form, `PUT /kinds/<plural>`) lands at once after the same check. A write to such a
+   (`define_kind`, `kinds.py`) is a record `kinds.<plural>` that only a card makes. A write to such a
    kind skips the judge: the gate checks its fields against the kind and refuses a bad one as `invalid`.
-   A new agent (`propose_agent`) is also always a card, and no trust setting applies it. Only the Ken app
-   answers it: the owner with the `X-Ken-UI: 1` header. From any other client (MCP, an OAuth app, stdio,
-   `ken decide`, the Ask loop) `gate.resolve` answers `app_only` and the card stays open. The agent may get
+   A new agent (`propose_agent`) is also always a card, and no trust setting applies it. Only the owner's own
+   client on the Ken machine answers it: `ken decide`, or a call with the owner's token (`http.token`, which the
+   terminal app there reads). From any other client (an OAuth app, even one signed in as You, stdio, a tokenless
+   engine, the Ask loop) `gate.resolve` answers `app_only` and the card stays open. The agent may get
    only rights that its proposer holds. The gate refuses a name that is live or that has an open card, and a
    4th open agent card from one caller. A yes makes the principal with no token (`principals.approve`) and its
    first commitments (owner `principal:<name>`) in one transaction. A name that went live while the card
    waited fails the yes, and nothing is made. The proposer then calls `claim_agent(card_id)` once, within 7
    days: Ken mints the token at that time, in the claim's transaction, keeps only its sha256, and puts the
    token in that answer only. The owner never claims: every owner client is the one principal `owner`, so an
-   agent the owner proposed gets its token in the app (`POST /tokens`, Make its token).
+   agent the owner proposed gets its token from `ken token add <name>`.
 
    **Durable text.** A typed write stores the caller's text as sent. So for the note of a person, a
    project or an asset (`contracts.DESCRIBED`; `remember`, and each such item of a `hydrate` batch) the
@@ -99,7 +99,7 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
    raised by a write in an agent's words (`agent_inferred` or `world`) through a caller waits for that caller
    first: `pending.held_until` is `ASK_BACK_MS` (10 minutes) ahead; not when it would replace a card the owner
    already sees (then it goes up at once, in that card's place). Until then the card is not in the outbox,
-   not in the owner's lists (`pending`, `cards`, the web UI, `ken cards`) and not in a write's `cards`
+   not in the owner's lists (`pending`, `cards`, `ken cards`) and not in a write's `cards`
    (`gate.cards_for`), and `resolve` refuses it (`no_pending`). Each answer to that caller's actions has
    `questions` (`gate.questions_for`), and `clarify(card_id, answer)` answers one (`gate.clarify`): `unknown`
    shows the card to the owner now; an identity `same` whose note is exactly the note the record holds closes
@@ -161,8 +161,8 @@ the caller is the principal.
 project's name), event (its summary), record (its name and note) and Ask turn (the question and the answer).
 The porter tokenizer stems words ("budgets" finds "budget"). `store.search` quotes each word of the query (so
 no FTS5 syntax gets in) and matches any of them, as a whole word or a word start, never as text inside a
-word. It ranks each table: the exact phrase first, then bm25 for a request from the owner (their token, the
-web UI, Ask, stdio: `_PRINCIPAL` is the owner). bm25 counts every row of the index, so any other caller,
+word. It ranks each table: the exact phrase first, then bm25 for a request from the owner (their token, Ask,
+stdio: `_PRINCIPAL` is the owner). bm25 counts every row of the index, so any other caller,
 Ken's own code included, gets the newest 200 hits of each table, which `find` ranks by how many of the words
 each holds. The caller's rights are in the SQL: tasks and events by their kind, records by their namespace,
 events live at `now`, and Ask turns only for the owner's request, only the turns that ended by `now` (with
@@ -235,28 +235,15 @@ card for a commitment a week overdue with no report. A No is remembered.
   `principals.allowed()` checks it and denies by default. A caller with `read:<kind>` sees only those
   kinds, row by row, in every read; `propose:<kind>` is checked in the engine for each write,
   typed or from `tell`. A caller that cannot read every kind gets only the outcome and the card ids
-  of its writes. Reads by any caller but the owner go to `read_log` (kept 90 days). A request body over
+  of its writes. A request body over
   `http.max_body_bytes` (256 KB) answers 413 for every caller. Each principal but the owner gets
   `http.rate_per_minute` HTTP requests a minute (60), then 429 with `Retry-After`.
-- **The owner's HTTP routes.** The owner's token alone reaches `GET|POST /tokens`, `PATCH /tokens/<name>` (new rights, or `{"paused": true}`:
-  each of its tokens answers 403 "paused by the owner" until `{"paused": false}`; rights, tokens and data stay),
-  `DELETE /tokens/<name>` (the callers and their tokens, as `ken token`, with each token's `last_used_at`,
-  platform; each change to them leaves an audit row) and
-  `/turns` (Ask, below). They are not MCP tools: every OAuth app acts as the owner. An agent can ask for a new
-  agent over MCP only through a card (`propose_agent`), and only with rights that it holds itself.
-- **The web UI** (`ui/`, React, built into `ken/web/` and shipped in the wheel): `ken-mcp --http`
-  serves its files at `/` and at every GET path that no route has (the router's default), to anyone,
-  as they hold no data. The UI calls the MCP tools over `POST /mcp`. With a token set, the owner
-  logs in once with `http.token` (`POST /login`) and gets a session cookie. The gate takes that
-  cookie as the owner only with the header `X-Ken-UI: 1`, which a page on another site cannot send.
-  With no token at all, the gate answers only loopback Host names and no cross-site page.
-  A host (Ken Cloud) can set `ui.mcp_url` (the MCP address that agents use), `ui.account_url`
-  (its account and billing page) and `ui.bar_url` (a line on top, such as the free trial's days
-  left). The engine puts each into index.html as a `<meta>` tag, HTML-escaped, only when it is an
-  absolute http(s) URL. Plug in shows the MCP address, the account menu links the account page,
-  and the UI GETs the bar URL once and shows its `{text, link, url}` on top. With none set,
-  index.html is served as built.
-- **Terminal:** `ken cards`, `ken decide`, `ken status`, `ken activity`.
+- **Ask** (`/turns`, `/threads`, below): the owner only. With a token set, any other path answers 404, and
+  with none, 401. With no token at all, the gate answers only loopback Host names and no cross-site page.
+  An agent can ask for a new agent over MCP only through a card (`propose_agent`), and only with rights
+  that it holds itself.
+- **Terminal:** `ken cards`, `ken decide`, `ken token` (the callers and their tokens; each change leaves an
+  audit row), `ken status`, `ken activity`.
 - **Claude Code hooks** (`hook.py`): `ken hook install <folder>` writes a Stop and a PreCompact hook into that
   project's `.claude/settings.local.json` (not `settings.json`, which a repo often commits), never a global one,
   and refuses the home folder. It writes each file whole (a temp file, then a rename) and keeps the owner's hooks,
@@ -284,15 +271,15 @@ the loop can recall what was said beyond the thread's last 24 turns.
 
 ```mermaid
 flowchart LR
-  ui["owner · web UI or Ken Cloud"] -->|POST /turns| turn["turn · a task in ken-mcp"]
+  ui["owner · the terminal app"] -->|POST /turns| turn["turn · a task in ken-mcp"]
   ui -->|"GET /turns/{id} · poll"| turn
   turn -->|tools in-process| tools["MCP tools"] --> gate["inbox · gate"]
   turn --> db[("chat_turns")]
 ```
 
-- **Who.** Only the owner: the owner's token, the web UI's session, or an OAuth sign-in as You (the terminal app
-  on another machine). An agent's sign-in gets 403. The routes are not MCP tools, as `/tokens` is not:
-  every OAuth app acts as the owner, and a tool would put Ken's own model loop in every connected app's
+- **Who.** Only the owner: the owner's token, or an OAuth sign-in as You (the terminal app
+  on another machine). An agent's sign-in gets 403. The routes are not MCP tools:
+  every OAuth app signed in as You acts as the owner, and a tool would put Ken's own model loop in every connected app's
   tool list. A tokenless loopback engine answers them, as it answers `/mcp`, so each POST takes JSON only
   (a page on another site cannot send it without a preflight).
 - **A turn's life.** `POST /turns` `{text, thread?, card_id?}` stores the turn and answers 202 at once.
@@ -322,7 +309,6 @@ flowchart LR
 | Module | Role |
 |---|---|
 | `mcp_server.py` | The MCP tools and the HTTP routes. Reads hit the store; writes go to the inbox and wait for the reply. Computes the deadline lanes. |
-| `webui.py` | The web UI's built files: a file, else `index.html` for an app route, else 404; a page with the build command when there is no build. |
 | `engine.py` | The tick loop: a heartbeat, the inbox pump (a message is one `reconcile()` turn, a typed write one capture, a tap answers a card), then the maintainer once a minute. |
 | `assistant.py` | `reconcile()` (the reconciler): the reader of free text, its prompt and its tools; the `Context` a turn reads and the `Advice` it returns. |
 | `ask.py` | Ask, the owner's chat: the turn (the loop over the MCP tools, start, poll, stop), in `chat_turns`. |

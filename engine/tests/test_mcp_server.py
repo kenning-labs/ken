@@ -880,16 +880,9 @@ def test_every_tool_says_what_it_does_to_the_users_data():
         assert hints["openWorldHint"] is False, name
     reads = {n for n, (_, does) in mcp_server.TOOL_LABELS.items() if does == "read"}
     assert reads == {"tasks", "events", "get_context", "who_is", "world", "find", "chat_history", "pending",
-                     "changes", "reads", "cards", "card"}
+                     "changes", "cards", "card"}
     assert {n for n, (_, does) in mcp_server.TOOL_LABELS.items() if does == "remove"} == {"discard_task", "forget"}
 
 
 def test_the_server_names_its_website():
     assert mcp_server.build_server()._lowlevel_server.website_url == "https://github.com/kenning-labs/ken"
-
-
-async def test_hydrate_says_where_to_go_when_a_host_has_a_web_app(tmp_path, monkeypatch):
-    await _setup(tmp_path)
-    monkeypatch.setenv("KEN_APP_URL", "https://app.example.com")
-    done = json.loads(await mcp_server.hydrate())["when_done"]
-    assert "Your world is ready. Go back to Ken to see it: https://app.example.com" in done and "do not start new work" in done

@@ -16,7 +16,7 @@ import pytest
 from ken import ask, db, mcp_server, oauth, principals
 from ken.engine import Engine
 
-from . import running
+from . import pause, running
 from .test_ask import FakeLLM
 
 PORT = 47391                                   # ASGI only: nothing listens on it
@@ -169,7 +169,7 @@ async def test_the_consent_page_offers_a_new_agent_first_and_you_last(app):
         assert shown["as"] == "agent:hq" and shown["choices"] == ["new", "agent:hq", "owner"]   # a live name: that agent
         shown = _form((await c.get(f"/connect?request={await _authorize(c, cid, 'old')}")).text)
         assert (shown["as"], shown["name"]) == ("new", "")                     # a revoked name is never filled in
-        await principals.set_paused("hq", True)
+        await pause("hq")
         page = (await c.get(f"/connect?request={await _authorize(c, cid, 'hq')}")).text
         assert _form(page)["as"] == "" and "hq is paused" in page and 'value="agent:hq" disabled' in page
         assert (await c.get("/connect?request=nope")).status_code == 404
@@ -187,7 +187,7 @@ async def test_a_new_agent_acts_as_itself_with_read_and_propose(app):
         async with db.get_db() as conn:
             row = await (await conn.execute("SELECT principal, channel FROM inbox ORDER BY rowid DESC LIMIT 1")).fetchone()
         assert (row["principal"], row["channel"]) == ("hq", "mcp:agent:hq")       # the agent, not the owner
-        assert (await _tool(c, tok["access_token"], "reads"))[1]["outcome"] == "forbidden"    # no owner right
+        assert (await _tool(c, tok["access_token"], "decide", card_id="c1", approved=True))[1]["outcome"] == "forbidden"
         (hq,) = await principals.listing()
         assert hq["tokens"][0]["last_used_at"]                                  # its page shows it connected
         async with db.get_db() as conn:
@@ -211,8 +211,8 @@ async def test_you_acts_as_the_owner(app):
     async with _client(app) as c:
         tok = await _sign_in(c, "hq", **{"as": "owner"})
         assert await principals.listing() == []                                 # no agent was made
-        code, out = await _tool(c, tok["access_token"], "reads")
-        assert code == 200 and "forbidden" not in json.dumps(out)
+        code, out = await _tool(c, tok["access_token"], "decide", card_id="c1", approved=True)
+        assert code == 200 and out["outcome"] == "no_such_card"
         me = {"authorization": f"Bearer {tok['access_token']}"}
         assert (await c.get("/tokens", headers=me)).status_code == 401          # /mcp and Ask only: no other owner route
         assert (await c.get("/connect?request=x", headers=me)).status_code == 404   # loopback here, not the token
@@ -245,19 +245,19 @@ async def test_a_grant_as_you_may_use_ask_and_no_other_grant_may(app, monkeypatc
         assert (await c.get("/threads", headers=me)).status_code == 401         # signed out
 
 
-async def test_an_app_signed_in_as_you_is_not_the_ken_app(app, monkeypatch):
+async def test_an_app_signed_in_as_you_is_not_the_owners_own_client(app, monkeypatch):
     seen = []
     real = mcp_server.pending_cards
 
     async def spy(*a, **k):
-        seen.append(mcp_server._APP.get())
+        seen.append(mcp_server._OWNER_CLIENT.get())
         return await real(*a, **k)
     monkeypatch.setattr(mcp_server, "pending_cards", spy)
     async with _client(app) as c:
         tok = await _sign_in(c, **{"as": "owner"})
         call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "pending", "arguments": {}}}
         for bearer in (tok["access_token"], OWNER_TOKEN):
-            r = await c.post("/mcp", json=call, headers={"authorization": f"Bearer {bearer}", "x-ken-ui": "1", **ACCEPT})
+            r = await c.post("/mcp", json=call, headers={"authorization": f"Bearer {bearer}", **ACCEPT})
             assert r.status_code == 200
     assert seen == [False, True]                                                # only the owner's own token
 
@@ -279,10 +279,10 @@ async def test_refresh_rotates_and_the_old_refresh_token_fails(app):
 async def test_ken_token_revoke_and_pause_end_the_grant(app):
     async with _client(app) as c:
         tok = await _sign_in(c, "hq")
-        await principals.set_paused("hq", True)
+        await pause("hq")
         code, text = await _tool(c, tok["access_token"], "tasks")
         assert code == 403 and "paused" in text
-        await principals.set_paused("hq", False)
+        await pause("hq", False)
         assert (await _tool(c, tok["access_token"], "tasks"))[0] == 200
         assert await principals.revoke("hq")                                    # `ken token revoke hq`
         code, _ = await _tool(c, tok["access_token"], "tasks")
@@ -381,9 +381,9 @@ async def test_bad_requests_to_authorize_are_refused(app):
 async def test_the_old_tokens_still_work(app):
     made, _ = await principals.add("coder", ["read"])
     async with _client(app) as c:
-        assert (await _tool(c, OWNER_TOKEN, "reads"))[0] == 200                  # http.token
+        assert (await _tool(c, OWNER_TOKEN, "decide", card_id="c1", approved=True))[1]["outcome"] == "no_such_card"
         assert (await _tool(c, made, "tasks"))[0] == 200                          # ken token add
-        assert (await _tool(c, made, "reads"))[1]["outcome"] == "forbidden"
+        assert (await _tool(c, made, "decide", card_id="c1", approved=True))[1]["outcome"] == "forbidden"
 
 
 async def test_a_tokenless_engine_signs_no_app_in(tmp_path):
@@ -449,7 +449,7 @@ async def test_the_sdk_client_signs_in_end_to_end(tmp_path):
                 streamable_http_client(f"http://127.0.0.1:{port}/mcp?agent=hq", http_client=http) as streams, \
                 ClientSession(streams[0], streams[1]) as session:
             await session.initialize()
-            res = await session.call_tool("reads", {})
+            res = await session.call_tool("decide", {"card_id": "c1", "approved": True})
         assert (seen["form"]["as"], seen["form"]["name"]) == ("new", "hq")
         assert json.loads(res.content[0].text)["outcome"] == "forbidden"      # it is the agent hq, not the owner
         (hq,) = await principals.listing()

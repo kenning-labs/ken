@@ -18,10 +18,10 @@ with no sign-in of its own: the engine has one owner, and owner_here() decides w
 
 A grant names one principal. "A new agent" (the default, with Read and propose) or an agent that exists gets one
 more row in `tokens` (principals.add) whose token nobody ever sees: the grant keeps the hash of that row, so the
-agent's rights, cards, Pause and Revoke (`ken token revoke <name>`) apply to the app at once, and its Agents page
-shows the sign-in as one token. "You" acts as the owner while `http.token` stays the same. A grant's token works on
+agent's rights, cards and Revoke (`ken token revoke <name>`) apply to the app at once, and `ken token list` shows
+the sign-in as one token. "You" acts as the owner while `http.token` stays the same. A grant's token works on
 /mcp, and a grant as You on Ask too (/turns, /threads: the terminal app's chat on another machine; mcp_server.http_app).
-Never on the other owner's routes (/tokens), and never as the Ken app itself. An app may name the
+Never on the consent page, and never as the owner's own client (mcp_server._OWNER_CLIENT). An app may name the
 agent in its address (/mcp?agent=writer): Claude Code keeps one sign-in per address, so each folder gets its own.
 """
 from __future__ import annotations
@@ -316,7 +316,7 @@ def challenge(provider: Provider, had_token: bool, query: str) -> Response:
                     media_type="text/plain")
 
 
-# ── the consent page: server-drawn HTML, no script. Ken's web UI tokens (ui/src/tokens.css), in light and dark. ──
+# ── the consent page: server-drawn HTML, no script. Ken's design tokens, in light and dark. ──
 HEADERS = {"Cache-Control": "no-store", "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff",
            "Referrer-Policy": "no-referrer",
            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"}
@@ -394,7 +394,7 @@ async def consent(pend: dict, rid: str, provider: Provider, *, picked: dict | No
         if have and not have["paused"]:
             picked = {"as": "agent:" + hint}
         elif have:
-            picked, note = {"as": ""}, f"{hint} is paused. Resume it in Ken, or pick who connects."
+            picked, note = {"as": ""}, f"{hint} is paused. Pick who connects."
         elif hint in closed:
             picked, note = {"as": "new", "name": ""}, f"The name {hint} was revoked or is taken: pick a new one."
         else:

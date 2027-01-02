@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from ken import db, filters, mcp_server, principals
+from ken import db, filters, mcp_server
 from ken.consent import gate
 from ken.contracts import Evidence, Proposal
 from ken.conversation import bus
@@ -201,13 +201,3 @@ async def test_a_secret_never_reaches_the_inbox_from_any_write(tmp_path):
     assert await bus.take_unhandled_actions() == []
     out = json.loads(await mcp_server.tell("finished the LICENSE task", "codex", timeout=0.1))
     assert out["outcome"] == "queued"                                        # a clean text still posts
-
-
-async def test_the_read_log_keeps_only_the_kind_of_a_secret(tmp_path):
-    db.configure(str(tmp_path / "ken.db"))
-    await db.init_db()
-    await principals.log_read("coder", "find", {"query": "Sam's card:\n4111 1111 1111 1111"})
-    await principals.log_read("coder", "find", {"query": "launch notes"})
-    async with db.get_db() as c:
-        rows = [r["args"] for r in await (await c.execute("SELECT args FROM read_log ORDER BY rowid")).fetchall()]
-    assert [json.loads(a) for a in rows] == [{"secret": "card_number"}, {"query": "launch notes"}]

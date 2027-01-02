@@ -41,7 +41,7 @@ export type Act = { at: string; who: string; text: string; born?: number }
 const isUrl = (s: string) => /^https?:\/\//.test(s || "")
 export const source = (ev: any[] = []) => ev.map((e) => (isUrl(e.ref) ? e.ref : e.source)).find((s) => s && !s.startsWith("mcp:"))
 const dot = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`)
-// the source tags of your own writes: the web app's chat, this app, and the engine's default for your words.
+// the source tags of your own writes: Ask (the chat), this app, and the engine's default for your words.
 // ponytail: a tag is a proxy for who added it; the task's provenance on the tasks() row, if a tag ever misleads
 const OWN = new Set(["user", "Ken chat", SOURCE])
 

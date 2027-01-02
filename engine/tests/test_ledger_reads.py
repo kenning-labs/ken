@@ -274,12 +274,12 @@ async def test_a_token_says_when_it_was_last_used(tmp_path, monkeypatch):
     async with running(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as c:
         assert (await c.get("/threads", headers={"authorization": f"Bearer {other}"})).status_code == 403
         assert (await c.get("/threads", headers={"authorization": f"Bearer {gone}"})).status_code == 401
-        listed = (await c.get("/tokens", headers={"authorization": "Bearer owner-secret"})).json()["principals"]
+        listed = await principals.listing()
         assert {p["id"]: p["tokens"][0]["last_used_at"] for p in listed}["grok"] is None   # refused: not "Connected"
         r = await c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
                          headers={"authorization": f"Bearer {other}", "accept": "application/json, text/event-stream"})
         assert r.status_code == 200, r.text
-        listed = (await c.get("/tokens", headers={"authorization": "Bearer owner-secret"})).json()["principals"]
+        listed = await principals.listing()
     used_at = {p["id"]: p["tokens"][0]["last_used_at"] for p in listed}
     assert used_at["grok"] and used_at["old"] is None        # a call that worked: used
 
@@ -372,30 +372,7 @@ async def test_owner_filters_reach_closed_rows_and_the_prefix_is_exact(tmp_path)
     assert await done("me") == set()
 
 
-async def test_reads_says_who_read_what_for_the_owner_only(tmp_path):
-    await _setup(tmp_path)
-    await principals.add("coder", ["read", "propose"])
-    coder = principals.Principal("coder", frozenset({"read", "propose"}))
-    await _send(OWNER, "add_task", text="ship the release notes")
-    (task,) = await store.open_tasks()
-    for args in ({"name": "nora quist"}, {"name": "nora quist"}, {"task_id": task.id}):
-        await _as(coder, "who_is" if "name" in args else "get_context", **args)   # each read is logged
-    await _as(coder, "tasks")
-    out = await _as(principals.OWNER, "reads")
-    assert out["agents"] == [{"who": "coder", "reads": 4,
-                              "top": {"entry": "nora quist", "count": 2}, "named": {"nora_quist": 2}}]
-    assert out["entries"] == [{"entry": "nora quist", "kind": None, "key": "nora quist", "count": 2},
-                              {"entry": "ship the release notes", "kind": "tasks", "key": task.id, "count": 1}]
-    assert out["since"].endswith("T00:00")
-    assert (await _as(coder, "reads"))["outcome"] == "forbidden"         # an agent token: who read what is not its
-    assert json.loads(await mcp_server.reads(since="2999-01-01"))["agents"] == []
-    # `decide` with only some read rights: no entry of a kind it may not read, not even a name Ken does not hold
-    boss = await _as(principals.Principal("boss", frozenset({"decide", "read:people"})), "reads")
-    assert boss["entries"] == [] and "top" not in boss["agents"][0]
-    assert "release notes" not in json.dumps(boss) and "nora" not in json.dumps(boss)
-
-
-# ── the Ledger screens: who changed a record last, decisions, what a decision or a rule affects, reads ──
+# ── the Ledger screens: who changed a record last, decisions, what a decision or a rule affects ──
 
 async def _ruled(tmp_path) -> str:
     """A project, a person and a rule from the owner; the coder proposes a decision that affects the project and
@@ -449,18 +426,6 @@ async def test_a_caller_sees_only_the_decisions_and_links_it_may_read(tmp_path):
     assert coder["decisions"][0]["who"] == "coder"               # its own change
     assert (await _as(principals.Principal("hr", frozenset({"read:people"})), "who_is", name="no video"))["known"] is False
     assert principals.valid_right("read:decisions") and principals.valid_right("propose:decisions")
-
-
-async def test_reads_key_each_looked_up_name_as_ken_keys_the_record(tmp_path):
-    await _setup(tmp_path)
-    await principals.add("writer", ["read:preferences", "read:decisions"])
-    writer = principals.Principal("writer", frozenset({"read:preferences", "read:decisions"}))
-    await _as(writer, "world")                               # a world() read names no entry
-    await _as(writer, "who_is", name="Post-Format")
-    await _as(writer, "who_is", name="post format")
-    (row,) = (await _as(principals.OWNER, "reads"))["agents"]
-    assert row["reads"] == 3 and row["named"] == {"post_format": 2}
-    assert "world" not in row and "kinds" not in row
 
 
 async def test_an_agent_card_names_only_the_linked_records_it_may_read(tmp_path):

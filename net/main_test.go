@@ -72,7 +72,7 @@ func TestGate(t *testing.T) {
 		{"an --allow login on /register", artem, "/register", nil, 403, ""},
 		{"an --allow login on /authorize", artem, "/authorize?client_id=x", nil, 403, ""},
 		{"an --allow login on the OAuth metadata", artem, "/.well-known/oauth-authorization-server", nil, 403, ""},
-		{"an --allow login on an owner route", artem, "/tokens", agent, 403, ""},
+		{"an --allow login on an owner route", artem, "/threads", agent, 403, ""},
 		{"a WhoIs with no node", func(context.Context, string) (*apitype.WhoIsResponse, error) {
 			return &apitype.WhoIsResponse{UserProfile: &tailcfg.UserProfile{ID: owner, LoginName: "sasha@x"}}, nil
 		}, "/mcp", nil, 403, ""},

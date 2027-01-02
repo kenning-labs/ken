@@ -1,0 +1,32 @@
+   ▄▄▀▀▀▀▄▄    ken                           console  chat
+  █   ██   █   Fri 1 Jan · synced 14:20
+   ▀▀▄▄▄▄▀▀
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   › why did it stop?
+
+  ✗ Ken stopped before it finished (the model did not
+    answer). What it did is listed below; ask again for
+    the rest.
+
+   ›   Tell Ken something, or ask
+  enter send   tab console

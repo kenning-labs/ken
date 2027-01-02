@@ -7,7 +7,11 @@ exit at once, and install refuses while a terminal engine holds that lock.
 
 When config.yaml has an `http` section, a second job keeps `ken-mcp --http` running: the
 MCP server that the terminal app, the hooks and your apps reach. Install refuses while a
-`ken-mcp --http` that you started by hand holds its port.
+`ken-mcp --http` that you started by hand holds its port. With that section and `ken-net` on PATH,
+a third job keeps `ken-net serve` running: Ken on your tailnet (net/README.md).
+
+`ken service install --connect`, on another machine, installs only `ken-net connect`: the local
+door to that Ken. It needs no engine and no config.yaml.
 """
 from __future__ import annotations
 
@@ -27,6 +31,9 @@ LABEL = "com.kenninglabs.ken"
 UNIT = "ken.service"
 MCP_LABEL = "com.kenninglabs.ken-mcp"
 MCP_UNIT = "ken-mcp.service"
+NET_LABEL = "com.kenninglabs.ken-net"
+NET_UNIT = "ken-net.service"
+_WHAT = {LABEL: "the engine", MCP_LABEL: "ken-mcp --http", NET_LABEL: "ken-net"}
 
 
 def _run(cmd: list[str]) -> subprocess.CompletedProcess:
@@ -50,13 +57,19 @@ def _http() -> dict:
     return config.section("http", str(db.home_dir() / "config.yaml"))
 
 
-def _jobs() -> list[tuple[str, str, list[str], Path]]:
+def _jobs(connect: bool = False) -> list[tuple[str, str, list[str], Path]]:
     """(launchd label, systemd unit, command, log) of each job: the engine, and `ken-mcp --http`
-    when config.yaml has an `http` section."""
+    and `ken-net serve` when config.yaml has an `http` section (ken-net only when it is on PATH).
+    connect: only `ken-net connect`."""
+    net = shutil.which("ken-net")
+    if connect:
+        return [(NET_LABEL, NET_UNIT, [os.path.abspath(net), "connect"], _net_log())]
     jobs = [(LABEL, UNIT, _command(), _log())]
     if _http():
         jobs.append((MCP_LABEL, MCP_UNIT, _command("ken-mcp", "ken.mcp_server", "--http"),
                      _home() / "logs" / "mcp.log"))
+        if net:
+            jobs.append((NET_LABEL, NET_UNIT, [os.path.abspath(net), "serve"], _net_log()))
     return jobs
 
 
@@ -86,6 +99,34 @@ def _log() -> Path:
     return _home() / "logs" / "engine.log"
 
 
+def _net_log() -> Path:
+    return _home() / "logs" / "net.log"
+
+
+def _size(path: Path) -> int:
+    return path.stat().st_size if path.exists() else 0
+
+
+def _net_report(jobs: list, start: int) -> None:
+    """After install: ken-net's login link (the first time) or its ready line, from what its log
+    got after `start`. It waits up to 15 s."""
+    if not any(job[0] == NET_LABEL for job in jobs):
+        if _http():
+            print("ken service: no ken-net on PATH, so Ken stays off your tailnet (see net/README.md).")
+        return
+    log = _net_log()
+    for _ in range(30):
+        text = log.read_bytes()[start:].decode(errors="replace") if log.exists() else ""
+        if m := re.search(r"ken-net: (https://\S+/mcp goes to .+|use \S+: it goes to .+)", text):
+            print(f"ken-net: ready. {m[1]}")
+            return
+        if m := re.search(r"open this link and log in:\s+(https://\S+)", text):
+            print(f"ken-net: log in once: {m[1]}")
+            return
+        time.sleep(0.5)
+    print(f"ken-net: not ready after 15 s. To see its login link or its error: ken-net status, or its log {log}")
+
+
 def plist_path(label: str = LABEL) -> Path:
     return Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
 
@@ -99,10 +140,14 @@ def _err(msg: str) -> int:
     return 2
 
 
-def _check_install(service_file: Path, mcp_file: Path) -> int:
+def _check_install(connect: bool, service_file: Path, mcp_file: Path) -> int:
     """0 = go ahead. Refuse before `ken init`, and while a terminal engine runs: with no
     service file yet, a held engine lock can only be an engine someone started by hand.
-    The same for `ken-mcp --http`: with no service file for it, a busy port is a server in a terminal."""
+    The same for `ken-mcp --http`: with no service file for it, a busy port is a server in a terminal.
+    connect: only ken-net must be on PATH."""
+    if connect:
+        return 0 if shutil.which("ken-net") else _err(
+            "ken-net is not on PATH. Build it: cd net && go build -o ~/.local/bin/ken-net . (see net/README.md)")
     if not (db.home_dir() / "config.yaml").exists():
         return _err(f"Ken is not set up in {db.home_dir()} — run `ken init` first.")
     if not service_file.exists() and db.engine_is_running():
@@ -118,12 +163,18 @@ def _check_install(service_file: Path, mcp_file: Path) -> int:
     return 0
 
 
-def _mac_install() -> int:
-    if rc := _check_install(plist_path(), plist_path(MCP_LABEL)):
+def _mkdirs() -> None:
+    for d in (_home(), _home() / "logs"):
+        d.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+def _mac_install(connect: bool = False) -> int:
+    if rc := _check_install(connect, plist_path(), plist_path(MCP_LABEL)):
         return rc
-    _log().parent.mkdir(parents=True, exist_ok=True)
+    _mkdirs()
     domain = f"gui/{os.getuid()}"
-    for label, _unit, command, log in _jobs():
+    jobs, start = _jobs(connect), _size(_net_log())
+    for label, _unit, command, log in jobs:
         plist = plist_path(label)
         plist.parent.mkdir(parents=True, exist_ok=True)
         plist.write_bytes(plistlib.dumps({
@@ -140,13 +191,13 @@ def _mac_install() -> int:
             time.sleep(0.5)
         else:
             return _err(f"launchctl bootstrap failed: {(r.stderr or r.stdout).strip() or r.returncode}")
-        print(f"ken service: installed {plist} — {'the engine' if label == LABEL else 'ken-mcp --http'} "
-              f"runs now and at every login.\n  log: {log}")
+        print(f"ken service: installed {plist} — {_WHAT[label]} runs now and at every login.\n  log: {log}")
+    _net_report(jobs, start)
     return 0
 
 
 def _mac_uninstall() -> int:
-    for label in (LABEL, MCP_LABEL):
+    for label in (LABEL, MCP_LABEL, NET_LABEL):
         _run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"])
         plist_path(label).unlink(missing_ok=True)
     print("ken service: removed — run `ken run` in a terminal to start the engine by hand.")
@@ -154,46 +205,53 @@ def _mac_uninstall() -> int:
 
 
 def _mac_status() -> int:
-    if not plist_path().exists():
+    jobs = [(label, log) for label, log in ((LABEL, _log()), (MCP_LABEL, _home() / "logs" / "mcp.log"),
+                                            (NET_LABEL, _net_log())) if plist_path(label).exists()]
+    if not jobs:
         print("ken service: not installed (`ken service install`)")
         return 1
-    for label, log in ((LABEL, _log()), (MCP_LABEL, _home() / "logs" / "mcp.log")):
-        if not plist_path(label).exists():
-            continue
+    for label, log in jobs:
         r = _run(["launchctl", "list", label])
         pid = re.search(r'"PID" = (\d+);', r.stdout)
         state = (f"running (pid {pid[1]})" if pid else "loaded, not running") if r.returncode == 0 else "not loaded"
-        print(f"ken service: {'installed' if label == LABEL else 'ken-mcp --http'}, {state}")
+        print(f"ken service: {'installed' if label == LABEL else _WHAT[label]}, {state}")
         lines = log.read_text(errors="replace").splitlines() if log.exists() else []
         if lines:
             print(f"  last log: {lines[-1]}")
     return 0
 
 
-def _linux_install() -> int:
-    if rc := _check_install(unit_path(), unit_path(MCP_UNIT)):
+def _linux_install(connect: bool = False) -> int:
+    if rc := _check_install(connect, unit_path(), unit_path(MCP_UNIT)):
         return rc
+    _mkdirs()
     env = "".join(f"Environment={k}={v}\n" for k, v in _env().items())
-    units = []
-    for label, name, command, _log_file in _jobs():
+    units, logs = [], []
+    jobs, start = _jobs(connect), _size(_net_log())
+    for label, name, command, log in jobs:
         unit = unit_path(name)
         unit.parent.mkdir(parents=True, exist_ok=True)
         what = "Ken engine" if label == LABEL else "Ken MCP server (ken-mcp --http)"
+        out = ""
+        if label == NET_LABEL:       # a file, not the journal: install reads the login link from it
+            what, out = "Ken on your tailnet (ken-net)", f"StandardOutput=append:{log}\nStandardError=append:{log}\n"
         unit.write_text(f"[Unit]\nDescription={what}\n\n[Service]\nExecStart={' '.join(command)}\n"
-                        f"{env}Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
+                        f"{env}{out}Restart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n")
         units.append(name)
+        logs.append(str(log) if out else f"journalctl --user -u {name}")
     for cmd in (["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "enable", "--now", *units]):
         r = _run(cmd)
         if r.returncode != 0:
             return _err(f"`{' '.join(cmd)}` failed: {(r.stderr or r.stdout).strip() or r.returncode}")
     print(f"ken service: installed {', '.join(units)} — runs now and at every login.\n"
-          f"  logs: journalctl --user {' '.join(f'-u {u}' for u in units)}\n"
+          f"  logs: {', '.join(logs)}\n"
           f"  on a server, to keep it running after you log out: loginctl enable-linger $USER")
+    _net_report(jobs, start)
     return 0
 
 
 def _linux_uninstall() -> int:
-    for name in (UNIT, MCP_UNIT):
+    for name in (UNIT, MCP_UNIT, NET_UNIT):
         _run(["systemctl", "--user", "disable", "--now", name])
         unit_path(name).unlink(missing_ok=True)
     _run(["systemctl", "--user", "daemon-reload"])
@@ -202,11 +260,15 @@ def _linux_uninstall() -> int:
 
 
 def _linux_status() -> int:
-    if not unit_path().exists():
+    if not unit_path().exists() and not unit_path(NET_UNIT).exists():
         print("ken service: not installed (`ken service install`)")
         return 1
-    r = _run(["systemctl", "--user", "is-active", UNIT])
-    print(f"ken service: installed, {r.stdout.strip() or 'unknown'} (logs: journalctl --user -u ken)")
+    if unit_path().exists():
+        r = _run(["systemctl", "--user", "is-active", UNIT])
+        print(f"ken service: installed, {r.stdout.strip() or 'unknown'} (logs: journalctl --user -u ken)")
+    if unit_path(NET_UNIT).exists():
+        r = _run(["systemctl", "--user", "is-active", NET_UNIT])
+        print(f"ken service: ken-net, {r.stdout.strip() or 'unknown'} (log: {_net_log()})")
     return 0
 
 
@@ -216,9 +278,9 @@ _ACTIONS = {
 }
 
 
-def main(action: str) -> int:
+def main(action: str, connect: bool = False) -> int:
     actions = _ACTIONS.get(sys.platform)
     if not actions:
         return _err(f"a background service is not supported on {sys.platform}. "
                     "Run `ken run` in a terminal and keep it open.")
-    return actions[action]()
+    return actions[action](connect) if action == "install" else actions[action]()

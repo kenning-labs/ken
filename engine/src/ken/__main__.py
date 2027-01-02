@@ -6,6 +6,7 @@
   ken serve           alias of `run` — the always-on headless engine
   ken init            first-time setup: home, database, model, Claude Code, background service
   ken service install|uninstall|status   run the engine in the background (launchd / systemd)
+  ken service install --connect          on another machine: keep `ken-net connect` running, to the Ken on your tailnet
   ken init-db         create the schema, then exit
   ken tick-once       run exactly one tick, then exit
   ken cards           the open consent cards
@@ -572,7 +573,8 @@ def _offer_service(args) -> bool:
         _say("no", "could not install the background service (see above). Start the engine by hand: ken run")
         return False
     log = next((ln.split("log:", 1)[1].strip() for ln in said.getvalue().splitlines() if "log:" in ln), "")
-    _say("ok", "runs now and at every login" + (f"\nlog: {_tilde(log)}" if log else ""))
+    net = "".join(f"\n{ln}" for ln in said.getvalue().splitlines() if ln.startswith("ken-net:"))   # its login link
+    _say("ok", "runs now and at every login" + (f"\nlog: {_tilde(log)}" if log else "") + net)
     return True
 
 
@@ -690,6 +692,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     servicep = sub.add_parser("service", help="run the engine in the background, started at login")
     servicep.add_argument("action", choices=["install", "uninstall", "status"])
+    servicep.add_argument("--connect", action="store_true",
+                          help="on another machine: install only `ken-net connect`, to the Ken on your tailnet")
 
     initp = sub.add_parser("init-db", help="create the schema and exit")
     initp.add_argument("--db", help="database path (default ~/.ken/ken.db)")
@@ -779,7 +783,7 @@ def main() -> None:
         raise SystemExit(_cmd_init(args))
 
     if args.cmd == "service":
-        raise SystemExit(service.main(args.action))
+        raise SystemExit(service.main(args.action, args.connect))
 
     if args.cmd == "init-db":
         asyncio.run(db.init_db())

@@ -52,6 +52,8 @@ for (const k of keys) {
 }
 await Bun.sleep(60)
 await t.renderOnce()
-console.log(t.captureCharFrame().replace(/ +$/gm, ""))
+const rows = t.captureCharFrame().split("\n"), cur = t.renderer.getCursorState()          // the terminal's cursor: █
+if (cur.visible) rows[cur.y - 1] = [...rows[cur.y - 1]].map((ch, x) => (x === cur.x - 1 ? "█" : ch)).join("")
+console.log(rows.join("\n").replace(/ +$/gm, ""))
 rmSync(process.env.KEN_HOME, { recursive: true, force: true })
 process.exit(0)

@@ -19,12 +19,12 @@
 
 
 
-
-
    › hello
 
   ✗ Not sent: Ask needs a model: set llm in config.yaml. Your text is still in the
     input.
 
-   › hello
+  ╭────────────────────────────────────────────────────────────────────────────────────╮
+  │ › hello█                                                                           │
+  ╰────────────────────────────────────────────────────────────────────────────────────╯
   enter send   tab console

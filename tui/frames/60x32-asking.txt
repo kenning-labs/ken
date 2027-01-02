@@ -22,11 +22,11 @@
 
 
 
-
-
    › what projects do i have?
 
   ◆ Reading your commitments…
 
-   ›   Tell Ken something, or ask
+  ╭──────────────────────────────────────────────────────╮
+  │ › █Tell Ken something, or ask                        │
+  ╰──────────────────────────────────────────────────────╯
   esc stop   tab console

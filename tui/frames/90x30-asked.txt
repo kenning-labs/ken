@@ -12,8 +12,6 @@
 
 
 
-
-
    › what projects do i have?
 
   • You have open commitments in 4 projects.
@@ -26,5 +24,7 @@
 
     Plan the week has no project.
 
-   ›   Tell Ken something, or ask
+  ╭────────────────────────────────────────────────────────────────────────────────────╮
+  │ › █Tell Ken something, or ask                                                      │
+  ╰────────────────────────────────────────────────────────────────────────────────────╯
   enter send   tab console

@@ -18,6 +18,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import config, db
@@ -130,8 +131,14 @@ def _mac_install() -> int:
             "RunAtLoad": True, "KeepAlive": True,
             "StandardOutPath": str(log), "StandardErrorPath": str(log)}))
         _run(["launchctl", "bootout", f"{domain}/{label}"])        # a reinstall: "not loaded" is fine
-        r = _run(["launchctl", "bootstrap", domain, str(plist)])
-        if r.returncode != 0:
+        # bootout returns before the old job has exited, and a bootstrap of a label that is still
+        # loaded fails ("Bootstrap failed: 5: Input/output error"): try again for up to 10 s.
+        for _ in range(20):
+            r = _run(["launchctl", "bootstrap", domain, str(plist)])
+            if r.returncode == 0:
+                break
+            time.sleep(0.5)
+        else:
             return _err(f"launchctl bootstrap failed: {(r.stderr or r.stdout).strip() or r.returncode}")
         print(f"ken service: installed {plist} — {'the engine' if label == LABEL else 'ken-mcp --http'} "
               f"runs now and at every login.\n  log: {log}")

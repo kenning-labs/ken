@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ken service install` on macOS no longer fails on a reinstall with "Bootstrap failed: 5: Input/output error".
+  `launchctl bootout` returns before the old job has exited, so install now tries the bootstrap again for up to
+  10 s. Before, one of the two jobs often stayed stopped.
 - The terminal app's chat goes through Ask when the app holds the owner's token (the Ken on this machine).
   - Every message goes to Ask (`POST /turns`, then `GET /turns/{id}` about once a second), in one thread, `tui`. The
     old routing (a question to `find`, other text to `tell`) stays for any other token, such as the Ken Cloud

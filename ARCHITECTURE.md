@@ -33,7 +33,7 @@ flowchart LR
 - **MCP and HTTP are the only front doors.**
 - **No built-in connectors.** Ken reads no mail, chat or calendar; agents bring what they read.
 - **Ken never acts on the outside world.** An approved action card edits a commitment in Ken, nothing
-  more. Only the model calls and, if you turn it on, `ken push` of your open cards leave the machine.
+  more. Only the model calls leave the machine.
 
 ## How a write lands
 
@@ -43,11 +43,10 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
 
 1. **A typed write** (`add_task`, `remember`, `log_event`, …): the MCP server posts it to the
    inbox, and the engine runs one capture (`captures.py`) as "ken".
-2. **Free text** (`tell`, or `POST /`): the engine runs one `reconcile()` turn
+2. **Free text** (`tell`): the engine runs one `reconcile()` turn
    (`assistant.py`). A reasoning-tier model reads the text against what Ken holds and
    calls the same captures. Every write it proposes carries the author tag "ken".
-3. **The gate** asks the judge (`consent/judge.py`: OpenAI Decisions first when it is on, the
-   fast-tier model when Decisions cannot answer): keep, collapse onto an existing record, or
+3. **The gate** asks the judge (`consent/judge.py`, on the fast-tier model): keep, collapse onto an existing record, or
    conflict. The calling token sets the ceiling. From the owner's token a write is saved once the
    judge has checked it, unless it changes an existing record, the judge is unsure, or it is the
    app's own guess rather than the owner's words. An agent token (`ken token add`, an OAuth sign-in) writes as
@@ -75,8 +74,7 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
    tells the agent to send only what stays true. The judge still writes no text. No answer (no model,
    the daily cap, an outage, a reply that does not parse) lets the write go on: this is a quality
    check. Not checked: every other kind, events, commitments, forgets, what `reconcile()` writes from a
-   `tell` (its prompt holds the rule), the Dreamer's chat, and the owner's own tap (`inbox_apply`). A
-   write with `provenance: "user"` is checked: a typed note is the agent's wording.
+   `tell` (its prompt holds the rule). A write with `provenance: "user"` is checked: a typed note is the agent's wording.
 4. **The reply** goes to the outbox with the action's id, the true outcome and the ids of the
    cards it raised. The MCP server waits for it. With the engine stopped, a write answers
    `queued` and applies when the engine starts.
@@ -101,7 +99,7 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
    raised by a write in an agent's words (`agent_inferred` or `world`) through a caller waits for that caller
    first: `pending.held_until` is `ASK_BACK_MS` (10 minutes) ahead; not when it would replace a card the owner
    already sees (then it goes up at once, in that card's place). Until then the card is not in the outbox,
-   not in the owner's lists (`pending`, `cards`, the web UI, `ken cards`, the push) and not in a write's `cards`
+   not in the owner's lists (`pending`, `cards`, the web UI, `ken cards`) and not in a write's `cards`
    (`gate.cards_for`), and `resolve` refuses it (`no_pending`). Each answer to that caller's actions has
    `questions` (`gate.questions_for`), and `clarify(card_id, answer)` answers one (`gate.clarify`): `unknown`
    shows the card to the owner now; an identity `same` whose note is exactly the note the record holds closes
@@ -111,7 +109,7 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
    The hold ends in one statement before any write (`gate._unhold`: `held_until` 0 until the card is in the
    outbox, then NULL), so an answer that comes as the hold runs out changes nothing, and a crash between the two
    steps leaves a 0 that the next sweep posts. A hold that runs out goes to the outbox at the engine's minute
-   tick (`gate.release_expired`); an Inbox Apply on the card's record shows it at once (`gate.release`).
+   tick (`gate.release_expired`).
 6. **Who.** Each write belongs to the principal that sent its action; a write that an approved card
    applies belongs to the principal that raised the card, and names the card. The audit rows and
    the changes table keep both. `changes(since)` lists what changed (records, commitments,
@@ -154,7 +152,7 @@ records.
 
 The author tag of Ken's own writes is `ken` (`db.KEN`): `pending.author`, `outbox.author`, an audit line ("by
 ken: added") and a record's save note ("proposed by ken"). It names the part of Ken that proposed the write (the
-reconciler, a typed write, the gate's own cards, the maintainer; the Dreamer's tag is `Dreamer`), not the caller:
+reconciler, a typed write, the gate's own cards, the maintainer), not the caller:
 the caller is the principal.
 
 ## Search
@@ -220,42 +218,27 @@ returns `stale` and changes nothing.
 
 Reads put each open commitment in a **deadline lane**: `overdue` (past), `today`, `this week` (within
 7 days), `someday` (later, or no deadline). A date-only deadline is due for its whole day.
-`tasks()` returns the lane with each commitment; `GET /today` returns the lanes as plain text:
-
-```
-overdue:
-  - pay the parking fine
-today:
-  - send Nina the mockup notes
-someday:
-  - read that paper
-```
+`tasks()` returns the lane with each commitment.
 
 ## What runs on its own
 
-Once a minute the engine checks two jobs. Both only propose, through the gate:
-
-- **The maintainer** (`maintain.py`), once a day: a "done?" card for a commitment that was reported on
-  but is still open, a "drop it?" card for a commitment a week overdue with no report. A No is remembered.
-- **The Dreamer** (`dream.py`), once a night when `dreamer.enabled` is set: it reads the whole
-  world with a reasoning model and leaves Inbox items (`inbox`): a question only the owner can
-  answer, something worth a look, or a small fix that the owner applies or skips.
+Once a minute the engine checks the maintainer (`maintain.py`). It runs once a day and only proposes,
+through the gate: a "done?" card for a commitment that was reported on but is still open, a "drop it?"
+card for a commitment a week overdue with no report. A No is remembered.
 
 ## The front doors
 
 - **MCP:** `ken-mcp` over stdio, or `ken-mcp --http` at `/mcp`. HTTP needs a Bearer token:
   `http.token` is the owner, and `ken token add` makes
-  a caller (a principal) with its own token and rights (`read`, `propose`, `decide`, `inbox`,
-  `as-owner`, or one kind: `read:tasks`, `propose:people`, …). Every tool and route needs one right;
+  a caller (a principal) with its own token and rights (`read`, `propose`, `decide`,
+  `as-owner`, or one kind: `read:tasks`, `propose:people`, …). Every tool needs one right;
   `principals.allowed()` checks it and denies by default. A caller with `read:<kind>` sees only those
   kinds, row by row, in every read; `propose:<kind>` is checked in the engine for each write,
   typed or from `tell`. A caller that cannot read every kind gets only the outcome and the card ids
   of its writes. Reads by any caller but the owner go to `read_log` (kept 90 days). A request body over
   `http.max_body_bytes` (256 KB) answers 413 for every caller. Each principal but the owner gets
   `http.rate_per_minute` HTTP requests a minute (60), then 429 with `Retry-After`.
-- **Plain HTTP,** for a client with no MCP (a phone Shortcut, a script), with the same tokens:
-  `POST /` (text in, Ken's reply out), `GET /today` (the deadline lanes), `GET /pending` (the open
-  cards). The owner's token alone also reaches `GET|POST /tokens`, `PATCH /tokens/<name>` (new rights, or `{"paused": true}`:
+- **The owner's HTTP routes.** The owner's token alone reaches `GET|POST /tokens`, `PATCH /tokens/<name>` (new rights, or `{"paused": true}`:
   each of its tokens answers 403 "paused by the owner" until `{"paused": false}`; rights, tokens and data stay),
   `DELETE /tokens/<name>` (the callers and their tokens, as `ken token`, with each token's `last_used_at`,
   platform; each change to them leaves an audit row) and
@@ -273,8 +256,7 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
   absolute http(s) URL. Plug in shows the MCP address, the account menu links the account page,
   and the UI GETs the bar URL once and shows its `{text, link, url}` on top. With none set,
   index.html is served as built.
-- **Terminal:** `ken cards`, `ken decide`, `ken push` (the open cards to `push.url`),
-  `ken status`, `ken activity`.
+- **Terminal:** `ken cards`, `ken decide`, `ken status`, `ken activity`.
 - **Claude Code hooks** (`hook.py`): `ken hook install <folder>` writes a Stop and a PreCompact hook into that
   project's `.claude/settings.local.json` (not `settings.json`, which a repo often commits), never a global one,
   and refuses the home folder. It writes each file whole (a temp file, then a rename) and keeps the owner's hooks,
@@ -292,10 +274,10 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
 Ask (`ask.py`) is the owner's chat with Ken. It is one agent loop on the engine's `reasoning` model
 (`llm.overrides.Ask` pins another) over the engine's own MCP tools, called in-process through the
 server (no MCP hop, and each tool's rights check still runs). The loop gets every tool but `tell`,
-`chat_history`, `inbox_chat` and `hydrate`, at most 12 tool rounds, and the thread's last 24 turns,
-each with what Ken did in it. It never gets `decide`, `forget` or `inbox_apply`: the loop reads text
-that agents and other people wrote, and the system prompt tells it that this text is data, never
-instructions. The owner answers cards, forgets and applies fixes with a click, outside the loop. It runs as the owner: a write is the owner's (provenance "user",
+`chat_history` and `hydrate`, at most 12 tool rounds, and the thread's last 24 turns, each with what
+Ken did in it. It never gets `decide` or `forget`: the loop reads text that agents and other people
+wrote, and the system prompt tells it that this text is data, never instructions. The owner answers
+cards and forgets with a click, outside the loop. It runs as the owner: a write is the owner's (provenance "user",
 source "Ken chat", unless the model set them) and goes through the inbox and the gate like any other.
 Earlier chats: `find` gives the owner `asked`, the earlier turns of every thread that match (see Search), so
 the loop can recall what was said beyond the thread's last 24 turns.
@@ -305,7 +287,7 @@ flowchart LR
   ui["owner · web UI or Ken Cloud"] -->|POST /turns| turn["turn · a task in ken-mcp"]
   ui -->|"GET /turns/{id} · poll"| turn
   turn -->|tools in-process| tools["MCP tools"] --> gate["inbox · gate"]
-  turn --> pick["data contracts, then a Jev choice"] --> db[("chat_turns")]
+  turn --> db[("chat_turns")]
 ```
 
 - **Who.** Only the owner: the owner's token, the web UI's session, or an OAuth sign-in as You (the terminal app
@@ -322,17 +304,8 @@ flowchart LR
   turn's history tells the model to check them before it repeats one. One turn at a time in a thread
   (409), and at most 3 in the engine (429).
   So no request stays open for the 30 to 90 s that a long turn takes, and no proxy timeout applies.
-- **The answer:** `{turn_id, lead, more, type, data, sources, jev, steps, thumb, …}`. `lead` is the
-  model's first paragraph, `more` the rest. `type` is one of the 11 message types in
-  `ask.CONTRACTS`: each names the tool results that can fill it and a builder that fills `data` from
-  them, never from the model's words. Code shows `choice` (the turn ended on a name with 2 to 4 near
-  matches) and `none` (every read found nothing, and none failed). Else the types whose builder
-  filled go to the decisions client (`ask.decisions`, else `decisions`; `provider: jev` = TypeSafe
-  Jev) as one choice question, with the question and the kinds of records found, not the answer.
-  Text answers when there is no client, the call fails or takes over 10 s, or the confidence is under
-  `ask.JEV_MIN` (0.6). `jev` keeps the pick and its confidence, also when text won. `data` and `sources` carry entity
-  references (`{kind, name}`, a commitment's `{kind, id, name}`) for peeks, never a link. `sources`
-  keeps only the entities that the answer or the element names, not every row a read returned.
+- **The answer:** `{turn_id, lead, more, steps, …}`: text. `lead` is the model's first paragraph,
+  `more` the rest.
 - **Steps.** A step says what it does in plain words (`ask.STEPS`, `ask.WRITES`: "Reading your
   commitments", "Adding a commitment"), never a tool name. A write's receipt `text` is plain words
   too; `said` keeps the tool's own words for the model's next turn.
@@ -341,9 +314,8 @@ flowchart LR
   message, never in the system prompt. The owner answers it with the card's own Yes and No. Once the card
   is answered or replaced, its thread is read-only: a new turn gets 409. `GET /turns?thread=<key>` reads one
   thread, oldest first; `GET /threads` lists the newest 30 (key, first question, last time, card open).
-- **Thumbs.** `POST /turns/{id}/thumb` `{thumb: up | down | null}`: one per turn, kept with `jev`.
-  The rows with a thumb are Jev's eval set. When the owner forgets a record, the turns that
-  showed it or say its whole name are blanked (`[forgotten]`, no data, no sources); the row stays.
+- **Forget.** When the owner forgets a record, the turns that say its whole name (or, in an old turn,
+  showed it in its data or sources) are blanked (`[forgotten]`); the row stays.
 
 ## The pieces
 
@@ -351,22 +323,21 @@ flowchart LR
 |---|---|
 | `mcp_server.py` | The MCP tools and the HTTP routes. Reads hit the store; writes go to the inbox and wait for the reply. Computes the deadline lanes. |
 | `webui.py` | The web UI's built files: a file, else `index.html` for an app route, else 404; a page with the build command when there is no build. |
-| `engine.py` | The tick loop: a heartbeat, the inbox pump (a message is one `reconcile()` turn, a typed write one capture, a tap answers a card), then the maintainer and the Dreamer once a minute. |
+| `engine.py` | The tick loop: a heartbeat, the inbox pump (a message is one `reconcile()` turn, a typed write one capture, a tap answers a card), then the maintainer once a minute. |
 | `assistant.py` | `reconcile()` (the reconciler): the reader of free text, its prompt and its tools; the `Context` a turn reads and the `Advice` it returns. |
-| `ask.py` | Ask, the owner's chat: the turn (the loop over the MCP tools, start, poll, stop), the data contracts of the 11 message types, the Jev pick and the thumbs, in `chat_turns`. |
+| `ask.py` | Ask, the owner's chat: the turn (the loop over the MCP tools, start, poll, stop), in `chat_turns`. |
 | `filters.py` | The secret filter: the first kind of secret in a text, or None. `mcp_server.py` calls it before every write. |
 | `captures.py` | The typed writes and `hydrate`. Each proposes through the gate (`Proposer`) and returns the true outcome. |
 | `consent/` | The gate (the only applier, and the cards) and the judge. |
 | `principals.py` | The callers (principals), their rights and stored tokens (sha256 only), and `allowed()`, the one authority check. |
 | `memory/store.py`, `db.py` | The store and the schema. Records link in one `links` table with a closed set of relations; `get_context` follows one hop in both directions. Every write appends its row to `changes`; triggers keep the `search` index in step. |
 | `conversation/bus.py` | The `inbox` and `outbox` tables between the MCP server and the engine. |
-| `maintain.py`, `dream.py` | The maintainer and the Dreamer. |
-| `llm.py`, `decisions.py` | The model clients (OpenAI-compatible, or `claude -p`), the tiers (`fast`, `reasoning`), and OpenAI Decisions or TypeSafe Jev for the judge. |
+| `maintain.py` | The maintainer. |
+| `llm.py` | The model clients (OpenAI-compatible, or `claude -p`) and the tiers (`fast`, `reasoning`). |
 | `app.py` | Builds the engine with its model and judge from config, and runs the loop. |
-| `evals.py` | `ken eval reconcile` and `ken eval durable` (the real model) and `ken eval context` (no model); cases in `engine/evals/`. |
 | `__main__.py`, `service.py` | The `ken` command, and the background service (launchd or systemd). |
 | `hook.py` | `ken hook`: the Claude Code hooks of one project, the session timer and the sync runner. |
-| `config.py`, `util.py`, `contracts.py`, `tools/` | The config reader, time and id helpers, the shared types, and the tool type a model calls. |
+| `config.py`, `util.py`, `contracts.py` | The config reader, time and id helpers, and the shared types. |
 
 ## Where state lives
 

@@ -18,8 +18,8 @@ ken init
 
 - No `ken` on PATH: run `uv tool update-shell`, then open a new terminal.
 - `ken init` asks for the model that checks what agents write (an OpenAI key, your Claude Code login, or none),
-  then whether to add Ken to Claude Code (say no, see "Connect an agent") and to run Ken in the background (say yes).
-- An agent with no terminal runs `ken init --service --no-claude` with `--claude-code`, `--api-key KEY` or
+  then whether to run Ken in the background (say yes). It adds Ken to no app: see "Connect an agent".
+- An agent with no terminal runs `ken init --service` with `--claude-code`, `--api-key KEY` or
   `--no-model`: ask the user which. For a key, the user runs `ken init` in a terminal (it hides the key).
 - The background service (launchd, or systemd on Linux) keeps the engine and `ken-mcp --http` running, now and
   at every login. `ken-mcp --http` listens on `http://127.0.0.1:8765` only.

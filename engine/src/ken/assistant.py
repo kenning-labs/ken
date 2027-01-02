@@ -79,7 +79,7 @@ _LINKS_SCHEMA = {"type": "array", "description": "records this one is connected 
                      "kind": {"type": "string", "enum": ["person", "project", "asset"]},
                      "name": {"type": "string"},
                      # the reconciler links people, projects and assets: `affects` (a decision's or a rule's) stays
-                     # with the typed remember until `ken eval reconcile` covers it
+                     # with the typed remember
                      "rel": {"type": "string", "enum": list(RECONCILE_RELS)}},
                      "required": ["kind", "name", "rel"]}}
 

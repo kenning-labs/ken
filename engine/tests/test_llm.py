@@ -519,12 +519,8 @@ async def cap(tmp_path, monkeypatch):
 
 
 async def test_daily_cap_lets_calls_through_then_runs_as_with_no_model(cap, caplog):
-    import httpx
-
-    from ken import dream
     from ken.consent import gate
     from ken.contracts import Proposal
-    from ken.decisions import Decisions
     from ken.llm import DailyCapReached, capped
     from ken.memory import store
     cap(2)
@@ -539,10 +535,6 @@ async def test_daily_cap_lets_calls_through_then_runs_as_with_no_model(cap, capl
     assert [r.message for r in caplog.records if "daily_cap" in r.message] == [
         "ken: 2 model calls today reached llm.daily_cap: until midnight Ken works as with no model"]
 
-    def no_http(request):
-        raise AssertionError("no call over the cap")
-    assert await Decisions("sk-test", transport=httpx.MockTransport(no_http)).decide([], "x") is None
-
     # each caller takes its no-model path: nothing crashes, nothing is lost
     fake = FakeLLM()
     adv = await reconcile(Context(conversation_id=bus.MAIN, now=0, message="hi", history=hi), llm=fake)
@@ -554,7 +546,6 @@ async def test_daily_cap_lets_calls_through_then_runs_as_with_no_model(cap, capl
     out = await gate.apply(Proposal(intent="task", content="book the dentist"), conversation_id=bus.MAIN,
                            author="Assistant", judge=Boom(), message="book it")
     assert out == "task" and [t.text for t in await store.open_tasks()] == ["book the dentist"]   # as with no judge
-    assert await dream.run_once(llm=fake) == {"error": "daily cap"}
 
 
 async def test_daily_cap_resets_the_next_day_and_0_means_no_cap(cap, monkeypatch):

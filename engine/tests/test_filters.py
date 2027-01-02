@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from ken import db, evals, filters, mcp_server, principals
+from ken import db, filters, mcp_server, principals
 from ken.consent import gate
 from ken.contracts import Evidence, Proposal
 from ken.conversation import bus
@@ -74,14 +74,10 @@ def test_ordinary_data_never_blocks(text):
     assert filters.secret(text) is None and filters.secret(json.dumps({"text": text})) is None
 
 
-def test_ids_and_every_eval_case_pass():
+def test_ids_pass():
     for _ in range(500):
         u = uuid.uuid4()
         assert filters.secret(str(u), u.hex, str(u).upper()) is None
-    cases = [c for p in sorted(evals.CASES_DIR.glob("*.jsonl")) for c in evals.load_cases(p)]
-    assert len(cases) > 20
-    for case in cases:
-        assert filters.secret(json.dumps(case), json.dumps(case, ensure_ascii=False), case.get("report")) is None, case["id"]
 
 
 @pytest.mark.parametrize("sep", ["\u00a0", "\u202f", "\u2009"])
@@ -196,7 +192,6 @@ async def test_a_secret_never_reaches_the_inbox_from_any_write(tmp_path):
     assert (out["outcome"], out["secret"]) == ("secret_blocked", "card_number")
     out = json.loads(await mcp_server.typed("log_event", {"text": "met Sam"}, ref="https://x.example/?t=" + key, timeout=1))
     assert out["outcome"] == "secret_blocked"                                # a meta value is read too
-    assert "blocked" in await mcp_server.reply_to("my SSN is 123-45-6789", "mcp:user", timeout=1)   # POST /
     await gate.apply(Proposal(intent="structured:people.sam", content="Sam is my manager",
                               evidence=[Evidence(ref="x", source="user")]), conversation_id=bus.MAIN, author="ken")
     (card,) = await mcp_server.pending_cards()

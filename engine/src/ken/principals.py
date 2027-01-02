@@ -24,7 +24,7 @@ from . import db as _db
 from . import filters
 from .util import now_ms
 
-RIGHTS = ("read", "propose", "decide", "inbox", "as-owner")
+RIGHTS = ("read", "propose", "decide", "as-owner")
 # the kinds a right can name: `read:<kind>` reads one kind, `propose:<kind>` proposes one kind;
 # plain `read` / `propose` cover every kind (and any namespace outside this list)
 KINDS = ("tasks", "events", "people", "projects", "assets", "preferences", "facts", "decisions")
@@ -76,7 +76,7 @@ def readable(p: Principal | None) -> frozenset | None:
 
 def lacking(p: Principal | None, rights) -> list[str]:
     """The known rights in `rights` that `p` may not give to an agent it proposes: each one it does not hold
-    (allowed(); `decide`, `inbox` and `as-owner` only when held as they are). The owner holds every right."""
+    (allowed(); `decide` and `as-owner` only when held as they are). The owner holds every right."""
     return sorted({r for r in rights if valid_right(r) and not allowed(p, r)})
 
 

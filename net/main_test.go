@@ -106,14 +106,14 @@ func TestGate(t *testing.T) {
 	}
 }
 
-// A refused call logs only the first segment of its path: /t/<token>/... holds a token.
-func TestDenyLogHoldsNoToken(t *testing.T) {
+// A refused call logs only the first segment of its path: the route, not the ids or names after it.
+func TestDenyLogHoldsOnlyTheRoute(t *testing.T) {
 	var out strings.Builder
 	log.SetOutput(&out)
 	defer log.SetOutput(os.Stderr)
 	g := &gate{whois: caller(2, "eve@x"), owner: owner, token: "test-token", proxy: http.NotFoundHandler()}
-	g.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/t/owner-secret/today", nil))
-	if strings.Contains(out.String(), "owner-secret") || !strings.Contains(out.String(), `"/t"`) {
+	g.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/turns/turn-id-1/stop", nil))
+	if strings.Contains(out.String(), "turn-id-1") || !strings.Contains(out.String(), `"/turns"`) {
 		t.Errorf("log: %q", out.String())
 	}
 }
@@ -123,7 +123,7 @@ func TestDenyLogHoldsNoToken(t *testing.T) {
 func TestCheckGate(t *testing.T) {
 	status := http.StatusUnauthorized
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/today" || r.Header.Get("Authorization") != "" {
+		if r.URL.Path != "/threads" || r.Header.Get("Authorization") != "" {
 			t.Errorf("the probe asked %s with Authorization %q", r.URL.Path, r.Header.Get("Authorization"))
 		}
 		w.WriteHeader(status)

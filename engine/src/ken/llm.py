@@ -82,7 +82,7 @@ def capped() -> bool:
 
 
 def spend() -> bool:
-    """Count one model call (a completion, a tool loop included, or one Decisions call). False over the cap:
+    """Count one model call (a completion, a tool loop included). False over the cap:
     the call must not run. The call that reaches the cap logs one warning, so the log gets one line a day."""
     cap, day = _cap(), _today()
     if _CALLS["day"] != day:

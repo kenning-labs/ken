@@ -326,7 +326,7 @@ def test_linux_connect_writes_one_unit_with_a_log_file(env, monkeypatch, capsys)
 # ── `ken init` offers the service as its last step ───────────────────────────
 
 def _init(monkeypatch, *flags):
-    monkeypatch.setattr(sys, "argv", ["ken", "init", "--no-model", "--no-claude", *flags])
+    monkeypatch.setattr(sys, "argv", ["ken", "init", "--no-model", *flags])
     with pytest.raises(SystemExit) as e:
         cli.main()
     return e.value.code

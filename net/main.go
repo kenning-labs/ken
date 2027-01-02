@@ -136,7 +136,7 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case !owner && r.URL.Path != "/mcp": // decoded, as the engine matches it
 		who, ok = who+" (a login in --allow reaches only /mcp)", false
 	}
-	if !ok { // only the first segment: a path can hold a token (/t/<token>/...)
+	if !ok { // only the first segment: the route, not the ids or names after it
 		log.Printf("denied %s %q from %s", r.Method, "/"+strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)[0], who)
 		http.Error(w, "forbidden: this Ken answers only its owner's devices; a login in ken-net serve --allow reaches only /mcp", http.StatusForbidden)
 		return
@@ -254,13 +254,13 @@ func serve(args []string) error {
 // checkGate asks the engine for an owner route with no token. It must answer 401: an engine with no
 // token takes each call from ken-net as the owner's, so each login in --allow would be the owner.
 func checkGate(target *url.URL) error {
-	res, err := (&http.Client{Timeout: 10 * time.Second}).Get(target.JoinPath("today").String())
+	res, err := (&http.Client{Timeout: 10 * time.Second}).Get(target.JoinPath("threads").String())
 	if err != nil {
 		return fmt.Errorf("the engine at %s does not answer (%v). Start it first", target, err)
 	}
 	res.Body.Close()
 	if res.StatusCode != http.StatusUnauthorized {
-		return fmt.Errorf("the engine at %s answers GET /today with no token (%s, not 401 Unauthorized): it has no token, so it would take each call from ken-net as the owner's. Set http.token and restart the engine", target, res.Status)
+		return fmt.Errorf("the engine at %s answers GET /threads with no token (%s, not 401 Unauthorized): it has no token, so it would take each call from ken-net as the owner's. Set http.token and restart the engine", target, res.Status)
 	}
 	return nil
 }

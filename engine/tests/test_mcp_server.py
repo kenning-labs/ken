@@ -75,14 +75,6 @@ async def test_tell_reports_a_consent_card_instead_of_timing_out(tmp_path):
     await task
 
 
-def test_message_of_parses_json_or_raw_and_caps():
-    assert mcp_server.message_of('{"text": "  hi   there "}') == "hi there"
-    assert mcp_server.message_of('{"text": 5}') == "5"
-    assert mcp_server.message_of("{not json") == "{not json"
-    assert len(mcp_server.message_of("x" * 5000)) == 2000
-    assert mcp_server.message_of("") == ""
-
-
 async def test_tell_without_an_engine_says_so_and_ignores_empty(tmp_path):
     await _setup(tmp_path)
     assert json.loads(await mcp_server.tell("", "x"))["outcome"] == "empty"
@@ -90,15 +82,6 @@ async def test_tell_without_an_engine_says_so_and_ignores_empty(tmp_path):
     assert out["outcome"] == "queued" and "when the engine starts" in out["text"]   # never read as a failure
     (_, a), = await bus.take_unhandled_actions()               # the message IS queued for later
     assert a.text.startswith("(via a very long source xxx") and len(a.text) < 80
-
-
-async def test_today_is_the_lanes(tmp_path):
-    await _setup(tmp_path)
-    now = now_ms()
-    await store.add_task("pay the fine", Provenance.USER_STATED, deadline=now - 86_400_000)
-    await store.add_task("read that paper", Provenance.USER_STATED)
-    assert (await mcp_server.today(now)).splitlines() == ["overdue:", "  - pay the fine",
-                                                          "someday:", "  - read that paper"]
 
 
 def test_lanes_come_from_the_deadline_only():
@@ -127,10 +110,9 @@ def test_server_builds_with_every_tool():
     assert "schedule_task" in names and not names & {"set_plan", "get_plan"}   # the plan record is gone
 
 
-def test_http_serves_mcp_and_the_plain_routes_behind_one_token(tmp_path):
-    """`ken-mcp --http`: a real uvicorn on a free port. A wrong token is refused on every
-    route; POST / answers with Ken's plain reply; GET /today the day; /mcp lists both tools
-    and tell_ken round-trips through the same fake engine."""
+def test_http_serves_mcp_behind_one_token(tmp_path):
+    """`ken-mcp --http`: a real uvicorn on a free port. A call with no token is refused; /mcp lists
+    the tools and tell round-trips through a fake engine."""
     import socket
     import threading
 
@@ -154,11 +136,8 @@ def test_http_serves_mcp_and_the_plain_routes_behind_one_token(tmp_path):
         time.sleep(0.05)
     auth = {"Authorization": "Bearer s3cret"}
     try:
-        assert httpx.get(f"{url}/today").status_code == 401
+        assert httpx.get(f"{url}/threads").status_code == 401
         assert httpx.post(f"{url}/mcp", json={}).status_code == 401
-        assert httpx.get(f"{url}/today", headers=auth).text == "Nothing open. Clear."
-        assert httpx.get(f"{url}/pending").status_code == 401
-        assert httpx.get(f"{url}/pending", headers=auth).text == "No open questions."
         # a tunnel rewrites Host: with a token set the Bearer is the gate, not the Host check
         init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
@@ -167,11 +146,6 @@ def test_http_serves_mcp_and_the_plain_routes_behind_one_token(tmp_path):
         assert r.status_code == 200, r.text
 
         async def engine_and_calls():
-            eng = asyncio.create_task(_fake_engine("**Marked** done."))
-            async with httpx.AsyncClient(timeout=10) as hc:
-                r = await hc.post(url, content="finished it", headers=auth)
-            assert r.text == "Marked done."
-            await eng
             eng = asyncio.create_task(_fake_engine("Noted."))
             async with create_mcp_http_client(headers=auth) as hc, \
                     streamable_http_client(f"{url}/mcp", http_client=hc) as (read, write, *_), \
@@ -451,22 +425,21 @@ async def test_hydrate_plan_then_one_card_per_batch_then_per_item_decide(tmp_pat
     assert json.loads(await mcp_server.hydrate())["have"]["people"] == 1
 
 
-async def test_pending_digest_is_short_plain_text_or_empty(tmp_path):
+async def test_a_card_renders_as_short_plain_text(tmp_path):
     from ken.consent import gate
     from ken.contracts import Proposal
+
+    async def rendered() -> str:                 # as `ken cards` prints them
+        return "\n".join(mcp_server.render_card(c) for c in await mcp_server.pending_cards())
     await _setup(tmp_path)
-    assert await mcp_server.pending_digest() == ""
     await gate.apply(Proposal(intent="structured:people.jack", content="Jack is my manager"),
                      conversation_id=bus.MAIN, author="ken")
     await gate.apply(Proposal(intent="batch:hydrate", content="Save 1 from slack?",
                               meta={"items": [{"kind": "people", "name": "Ruth", "note": "PM"}]}),
                      conversation_id=bus.MAIN, author="ken")
-    text = await mcp_server.pending_digest()
-    lines = text.splitlines()
-    assert lines[0] == "Ken · 2 open questions"
-    assert lines[1] == "1. [Save person] Jack is my manager" and lines[2].startswith("   id ")
-    assert "2. [Save these?] Save 1 from slack?" in lines and "   - Ruth (person): PM" in lines
-    assert lines[-1].startswith("Answer in any Ken-connected agent")
+    lines = (await rendered()).splitlines()
+    assert lines[0] == "[Save person] Jack is my manager" and lines[1].startswith("   id ")
+    assert "[Save these?] Save 1 from slack?" in lines and "   - Ruth (person): PM" in lines
     # a judge-conflict card names the value a Yes replaces
     from ken.consent import judge
     from ken.contracts import Evidence, StructuredEntry
@@ -481,15 +454,7 @@ async def test_pending_digest_is_short_plain_text_or_empty(tmp_path):
                      conversation_id=bus.MAIN, author="ken", judge=_Conflict())
     card = next(c for c in await mcp_server.pending_cards() if c["kind"] == "people.ann")
     assert card["existing"] == "a peer"
-    text = await mcp_server.pending_digest()
-    assert "[Update person] Ann is my manager\n   now: a peer" in text
-    # a backlog is capped, never an attachment-sized body
-    for i in range(12):
-        await gate.apply(Proposal(intent=f"structured:people.p{i}", content=f"person {i}"),
-                         conversation_id=bus.MAIN, author="ken")
-    text = await mcp_server.pending_digest()
-    assert text.startswith("Ken · 15 open questions") and "… and 7 more: ken cards" in text
-    assert len(text.encode()) < 4096
+    assert "[Update person] Ann is my manager\n   now: a peer" in await rendered()
 
 
 async def test_last_report_is_the_newest_logged_even_within_one_second_and_the_user_is_never_a_gap(tmp_path):
@@ -914,7 +879,7 @@ def test_every_tool_says_what_it_does_to_the_users_data():
         assert hints["readOnlyHint"] is (does == "read") and hints["destructiveHint"] is (does == "remove"), name
         assert hints["openWorldHint"] is False, name
     reads = {n for n, (_, does) in mcp_server.TOOL_LABELS.items() if does == "read"}
-    assert reads == {"tasks", "events", "get_context", "who_is", "world", "find", "chat_history", "pending", "inbox",
+    assert reads == {"tasks", "events", "get_context", "who_is", "world", "find", "chat_history", "pending",
                      "changes", "reads", "cards", "card"}
     assert {n for n, (_, does) in mcp_server.TOOL_LABELS.items() if does == "remove"} == {"discard_task", "forget"}
 

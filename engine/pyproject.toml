@@ -6,7 +6,7 @@ requires-python = ">=3.11"
 dependencies = [
   "aiosqlite>=0.20",   # async SQLite — the queue bus and the store
   "openai>=1.40",      # the LLM provider (OpenAI or any compatible API)
-  "httpx>=0.27",       # HTTP client (the hooks, Ask)
+  "httpx>=0.27",       # HTTP client (the tests; the MCP SDK and openai use it too)
   "pyyaml>=6.0",       # ~/.ken config
   "mcp>=2,<3",         # ken-mcp: the MCP server, stdio and HTTP
 ]

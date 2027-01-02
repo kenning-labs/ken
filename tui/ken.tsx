@@ -14,13 +14,13 @@ const LIGHT = { acc: "#2751b8", red: "#c4281c", band: "#ebebef", glow: "#dde3f3"
 let T = DARK
 
 // ---- Ken's eye, drawn with half blocks ----
-const EYE: Record<string, string[]> = {
-  open: ["...BBBB...", ".BB....BB.", "B...WW...B", "B...WW...B", ".BB....BB.", "...BBBB..."],
-  half: ["..........", "..........", ".BBBBBBBB.", "B...WW...B", ".BB....BB.", "...BBBB..."],
+const EYE: Record<string, string[]> = {          // B the lid, o the white of the eye, W the pupil
+  open: ["...BBBB...", ".BBooooBB.", "BoooWWoooB", "BoooWWoooB", ".BBooooBB.", "...BBBB..."],
+  half: ["..........", "..........", ".BBBBBBBB.", "BoooWWoooB", ".BBooooBB.", "...BBBB..."],
   closed: ["..........", "..........", "B........B", ".BBBBBBBB.", "..........", ".........."],
-  left: ["...BBBB...", ".BB....BB.", "B.WW.....B", "B.WW.....B", ".BB....BB.", "...BBBB..."],
-  right: ["...BBBB...", ".BB....BB.", "B.....WW.B", "B.....WW.B", ".BB....BB.", "...BBBB..."],
-  down: ["...BBBB...", ".BB....BB.", "B........B", "B...WW...B", ".BB.WW.BB.", "...BBBB..."],
+  left: ["...BBBB...", ".BBooooBB.", "BoWWoooooB", "BoWWoooooB", ".BBooooBB.", "...BBBB..."],
+  right: ["...BBBB...", ".BBooooBB.", "BoooooWWoB", "BoooooWWoB", ".BBooooBB.", "...BBBB..."],
+  down: ["...BBBB...", ".BBooooBB.", "BooooooooB", "BoooWWoooB", ".BBoWWoBB.", "...BBBB..."],
   glad: ["..........", "...BBBB...", ".BB....BB.", "B........B", "..........", ".........."],
 }
 const fx = { wake: 0, glad: 0, look: 0, glance: 0 }          // until when each look of the eye lasts
@@ -612,7 +612,7 @@ function tick() {
 // ---- drawing the cells. OpenTUI 0.9.7 leaks native memory on each draw of a <span> (about 5 KB each; 540 MB an hour
 // when the eye blinked in a line of spans), so a line is one StyledText, and it draws again only when its parts change ----
 const rgb = new Map<string, RGBA>(), c = (hex: string) => rgb.get(hex) ?? rgb.set(hex, RGBA.fromHex(hex)).get(hex)!
-const col = (x: string) => c(x === "B" ? T.acc : T.ink)
+const col = (x: string) => c(x === "B" ? T.acc : x === "o" ? "#ffffff" : "#1d1d1f")          // the eye is white in both themes
 function chunk(p: P): TextChunk {
   if ("px" in p) {
     const [a, b] = p.px

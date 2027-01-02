@@ -268,10 +268,11 @@ function signinScreen(W: number, H: number) {
   const body = S.screen === "expired" ? warn : [...warn, ...link, [], [["◆ ", "a"], ["Waiting for you to approve…", "d"]]]
   return stack(H, [...top, ...body], [fitKeys(S.screen === "expired" ? [["enter", "sign in again"], ["ctrl+c", "quit"]] : [["enter", "open the browser again"], ["ctrl+c", "quit"]], W - 4)])
 }
-function noneScreen(W: number, H: number) {          // no local engine, no KEN_URL, no sign-in: how to set Ken up
+function noneScreen(W: number, H: number) {          // no local engine, no KEN_URL, no sign-in, no Ken at KEN_URL: how to get one
   const said = (s: string, c = "") => wrap(s, W - 4).map((l): L => [[l, c]])
-  return stack(H, [...header(W, [[["ken", "b"]], [["No Ken found on this machine.", "d"]], []], false), [],
-    ...said("Set up Ken here. In another terminal, run:"), [["  "], ["ken init", "b"]], [], ...said("This app then finds Ken.", "d")],
+  return stack(H, [...header(W, [[["ken", "b"]], [["No Ken found.", "d"]], []], false), [],
+    ...said("On the Mac that runs Ken, run:"), [["  "], ["ken init", "b"]], [],
+    ...said("On another machine, run:"), [["  "], ["ken-net connect", "b"]], [], ...said("This app then finds Ken.", "d")],
   [keys([["ctrl+c", "quit"]])])
 }
 function helpScreen(W: number, H: number) {

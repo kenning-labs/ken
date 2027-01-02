@@ -79,13 +79,19 @@ const told = await ken.call("tell", { text: "call the bank on monday", source: d
 check(told.outcome === "no_model", "tell: no model here, and it says so")
 
 // ---- 2. where Ken is: the environment, then the local engine of the Ken home, then (section 3) the sign-in ----
-const w = data.where()
+const w = await data.where()
 check(w?.url === KEN_URL && w.token === KEN_TOKEN && !w.oauth, "where: KEN_URL and KEN_TOKEN come first")
-const local = inBare(KEN_HOME, data.where)
+const local = await inBare(KEN_HOME, data.where)
 check(local?.url === KEN_URL && local.token === OWNER_TOKEN && !local.oauth, "where: no environment, so the engine of the Ken home (http: host, port, token)")
-const any = inBare(home("http:\n  host: '*'\n  port: 9\n"), data.where)
+const any = await inBare(home("http:\n  host: '*'\n  port: 9\n"), data.where)
 check(any?.url === "http://127.0.0.1:9/mcp" && !any.token && !any.oauth, `where: host * means this machine (${any?.url})`)
-check(inBare(home("llm: {}\n"), data.where) === null && inBare(home(), data.where) === null, "where: no http section, no config and no sign-in: no Ken")
+// no http section, no config and no sign-in: the OAuth sign-in at KEN_URL when Ken answers there (ken-net connect), else none
+const there = await inBare(home("llm: {}\n"), data.where)
+check(there?.url === KEN_URL && there.oauth && !there.token, "where: no http section and no sign-in, and Ken answers at KEN_URL: sign in there")
+process.env.KEN_URL = "http://127.0.0.1:9/mcp"
+const nothing = await import("./data.ts?nothing")           // a fresh copy of the module: nothing answers at its KEN_URL
+process.env.KEN_URL = KEN_URL
+check(await inBare(home(), nothing.where) === null, "where: no config, no sign-in and nothing at KEN_URL: no Ken")
 const viaHome = await call(bare(KEN_HOME), "tasks")
 check(viaHome.code === 0 && JSON.parse(viaHome.out || "{}").tasks?.length === 1, `ken-tui call with only the Ken home: the local engine answers (${viaHome.err || "ok"})`)
 check(!(viaHome.out + viaHome.err).includes(OWNER_TOKEN), "ken-tui call with only the Ken home prints no token")
@@ -118,13 +124,14 @@ if (process.platform === "darwin") {
       const pkce = c && new Bun.CryptoHasher("sha256").update(f.get("code_verifier")!).digest("base64url") === c.challenge
       return pkce && f.get("redirect_uri") === c.redirect ? issue() : json({ error: "invalid_grant" }, 400)
     }
-    if (u.pathname === "/mcp") {                                 // as the gateway: an OAuth token in, the engine's token out
+    // as the engine: an OAuth token in, the engine's token out. The sign-in is as You: Ask (/threads, /turns) gets the owner's
+    if (u.pathname === "/mcp" || u.pathname === "/threads" || u.pathname.startsWith("/turns")) {
       if (!access.has((req.headers.get("authorization") || "").slice(7)))
         return new Response("sign in", { status: 401, headers: { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` } })
       const headers = new Headers(req.headers)
-      headers.set("authorization", `Bearer ${KEN_TOKEN}`)
+      headers.set("authorization", `Bearer ${u.pathname === "/mcp" ? KEN_TOKEN : OWNER_TOKEN}`)
       headers.delete("host")
-      const r = await fetch(KEN_URL, { method: req.method, headers, body: req.method === "GET" ? undefined : await req.arrayBuffer() })
+      const r = await fetch(new URL(u.pathname + u.search, KEN_URL), { method: req.method, headers, body: req.method === "GET" ? undefined : await req.arrayBuffer() })
       return new Response(r.body, { status: r.status, headers: r.headers })
     }
     return new Response("not found", { status: 404 })
@@ -135,7 +142,7 @@ if (process.platform === "darwin") {
   oauth.keychain.remove()
   const screens: string[] = []
   const ui = { screen: (s: string, url?: string) => { screens.push(s); if (url) void fetch(url) }, again: async () => {} }  // fetch follows the redirect to the app's loopback
-  const ken2 = await oauth.session(ui as any)
+  const ken2 = await oauth.session(ui as any, true)
   check(screens.join(" ") === "signin signedin", `sign-in: ${screens.join(" ")}`)
   check(seen.join(", ") === "register Ken terminal, token authorization_code", `the gateway saw: ${seen.join(", ")}`)
   check((await oauth.load(ken2)).tasks.length === 1, "signed in: the same engine answers")
@@ -144,8 +151,14 @@ if (process.platform === "darwin") {
   access.clear()                                              // the access token ends (1 h on Ken Cloud)
   check((await oauth.load(ken2)).tasks.length === 1 && seen.at(-1) === "token refresh_token", "an ended access token: refreshed, and the call goes through")
   check(refresh.has(oauth.keychain.read().tokens?.refresh_token), "the Keychain item holds the rotated refresh token")
-  // the Keychain sign-in comes last: with no environment and no config in the Ken home, where() finds it
-  const signed = inBare(home(), oauth.where)
+  check(!!ken2.turns, "the sign-in as You: Ask")
+  access.clear()
+  const asked0 = seen.length, threads = await ken2.turns!("threads").catch((e) => e)
+  check(Array.isArray(threads.threads) && seen.slice(asked0).join(", ") === "token refresh_token",
+    `Ask with an ended access token: one refresh, in the queue of the MCP calls, and the call goes through (${seen.slice(asked0).join(", ") || threads})`)
+  check((await oauth.load(ken2)).tasks.length === 1 && seen.length === asked0 + 1, "... and the MCP calls use the new access token")
+  // the Keychain sign-in: with no environment and no config in the Ken home, where() finds it
+  const signed = await inBare(home(), oauth.where)
   check(signed?.url === process.env.KEN_URL && signed.oauth && !signed.token, "where: no environment and no config: the Keychain sign-in")
   // `ken-tui call` (what the Claude Code hooks run) with the same Keychain item: two processes meet an ended access
   // token at the same time, as the open app and a hook can. One refreshes; the other takes the tokens it stored
@@ -169,7 +182,14 @@ if (process.platform === "darwin") {
   const none = await call(now(), "tasks")
   check(none.code === 1 && none.err === "ken-tui call: Run ken-tui and sign in first", `nobody signed in: ${none.err}`)
   check(!oauth.keychain.read().tokens, "the test Keychain item is deleted")
-  check(inBare(home(), oauth.where) === null, "where: the sign-in is gone, so no Ken")
+  const again = await inBare(home(), oauth.where)
+  check(again?.oauth && again.url === process.env.KEN_URL, "where: the sign-in is gone, and Ken answers at KEN_URL: sign in there")
+  // a sign-in stored for another address (an old Ken Cloud one) is no sign-in here
+  const item = Buffer.from(JSON.stringify({ tokens: live, url: "https://api.kenninglabs.com/mcp" })).toString("hex")
+  Bun.spawnSync(["security", "-i"], { stdin: Buffer.from(`add-generic-password -U -s ken-tui -a 127.0.0.1:${gw.port} -X ${item}\n`), stdout: "ignore" })
+  const raw = Bun.spawnSync(["security", "find-generic-password", "-s", "ken-tui", "-a", `127.0.0.1:${gw.port}`], { stdout: "ignore", stderr: "ignore" })
+  check(raw.exitCode === 0 && !oauth.keychain.read().tokens, "a stored sign-in for another address: no sign-in here")
+  oauth.keychain.remove()
   gw.stop(true)
 }
 

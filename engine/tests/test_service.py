@@ -114,7 +114,8 @@ def test_mac_uninstall_boots_out_and_removes_the_plist(env, monkeypatch):
     uid = service.os.getuid()
     assert env["calls"] == [["launchctl", "bootout", f"gui/{uid}/com.kenninglabs.ken"],
                             ["launchctl", "bootout", f"gui/{uid}/com.kenninglabs.ken-mcp"],
-                            ["launchctl", "bootout", f"gui/{uid}/com.kenninglabs.ken-net"]]
+                            ["launchctl", "bootout", f"gui/{uid}/com.kenninglabs.ken-net"],
+                            ["launchctl", "bootout", f"gui/{uid}/com.kenninglabs.ken-update"]]
 
 
 def test_mac_install_with_http_adds_the_mcp_job(env, monkeypatch, capsys):
@@ -180,7 +181,8 @@ def test_linux_install_writes_the_unit_and_enables_it(env, monkeypatch, capsys):
     assert f"Environment=KEN_HOME={env['ken'].resolve()}" in unit
     assert "Restart=on-failure" in unit and "RestartSec=5" in unit and "WantedBy=default.target" in unit
     assert env["calls"] == [["systemctl", "--user", "daemon-reload"],
-                            ["systemctl", "--user", "enable", "--now", "ken.service"]]
+                            ["systemctl", "--user", "enable", "ken.service"],
+                            ["systemctl", "--user", "restart", "ken.service"]]
     assert "loginctl enable-linger" in capsys.readouterr().out
 
 
@@ -193,6 +195,8 @@ def test_linux_uninstall_disables_and_removes_the_unit(env, monkeypatch):
     assert env["calls"] == [["systemctl", "--user", "disable", "--now", "ken.service"],
                             ["systemctl", "--user", "disable", "--now", "ken-mcp.service"],
                             ["systemctl", "--user", "disable", "--now", "ken-net.service"],
+                            ["systemctl", "--user", "disable", "--now", "ken-update.timer"],
+                            ["systemctl", "--user", "disable", "--now", "ken-update.service"],
                             ["systemctl", "--user", "daemon-reload"]]
 
 
@@ -202,7 +206,7 @@ def test_linux_install_with_http_adds_the_mcp_unit(env, monkeypatch):
     assert service.main("install") == 0
     unit = (env["home"] / ".config/systemd/user/ken-mcp.service").read_text()
     assert "ExecStart=/opt/uv/bin/ken-mcp --http" in unit and "Restart=on-failure" in unit
-    assert env["calls"][-1] == ["systemctl", "--user", "enable", "--now", "ken.service", "ken-mcp.service"]
+    assert env["calls"][-1] == ["systemctl", "--user", "restart", "ken.service", "ken-mcp.service"]
 
 
 def test_install_refuses_before_ken_init(env, monkeypatch, capsys):
@@ -315,7 +319,7 @@ def test_linux_connect_writes_one_unit_with_a_log_file(env, monkeypatch, capsys)
     unit = (units / "ken-net.service").read_text()
     log = env["ken"].resolve() / "logs" / "net.log"
     assert "ExecStart=/opt/go/bin/ken-net connect" in unit and f"StandardOutput=append:{log}" in unit
-    assert env["calls"][-1] == ["systemctl", "--user", "enable", "--now", "ken-net.service"]
+    assert env["calls"][-1] == ["systemctl", "--user", "restart", "ken-net.service"]
     assert "not ready after 15 s" in capsys.readouterr().out
 
 
@@ -357,3 +361,73 @@ def test_init_enter_on_a_tty_installs(env, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda prompt="": "")
     assert _init(monkeypatch) == 0
     assert env["calls"][-1][:2] == ["launchctl", "bootstrap"]
+
+
+# ── ken update: one more job, every hour, when the git clone is there ────────
+
+def _clone_and_tools(env, monkeypatch):
+    (env["home"] / "src/ken/.git").mkdir(parents=True)
+    monkeypatch.setattr(service.shutil, "which", lambda name: {
+        "claude": "/opt/claude/bin/claude", "ken": "/opt/uv/bin/ken", "ken-mcp": "/opt/uv/bin/ken-mcp",
+        "git": "/opt/git/bin/git", "uv": "/opt/uv/bin/uv", "bun": "/opt/bun/bin/bun", "go": "/opt/go/bin/go"}.get(name))
+
+
+def test_mac_install_adds_the_hourly_update_job(env, monkeypatch, capsys):
+    _mac(monkeypatch)
+    _clone_and_tools(env, monkeypatch)
+    assert service.main("install") == 0
+    p = plistlib.loads((env["home"] / "Library/LaunchAgents/com.kenninglabs.ken-update.plist").read_bytes())
+    assert p["ProgramArguments"] == ["/opt/uv/bin/ken", "update"]
+    assert p["StartInterval"] == 3600 and "KeepAlive" not in p and "RunAtLoad" not in p
+    path = p["EnvironmentVariables"]["PATH"].split(":")
+    assert {"/opt/claude/bin", "/opt/uv/bin", "/opt/git/bin", "/opt/bun/bin", "/opt/go/bin", "/usr/bin"} <= set(path)
+    assert p["EnvironmentVariables"]["KEN_HOME"] == str(env["ken"].resolve())
+    assert p["EnvironmentVariables"]["KEN_SRC"] == str((env["home"] / "src/ken").resolve())
+    log = env["ken"].resolve() / "logs" / "update.log"
+    assert p["StandardErrorPath"] == str(log) and p["StandardOutPath"] == "/dev/null"
+    assert "ken update runs every hour" in capsys.readouterr().out
+    log.write_text("2027-01-02 14:00 up to date (0.2.0)\n")
+    monkeypatch.setattr(service, "_run", lambda cmd: subprocess.CompletedProcess(cmd, 0, "{}", ""))
+    assert service.main("status") == 0
+    out = capsys.readouterr().out
+    assert "ken update, waits for its next hourly run" in out and "up to date (0.2.0)" in out
+
+
+def test_connect_installs_the_update_job_too(env, monkeypatch):
+    _mac(monkeypatch)
+    _ken_net(env, monkeypatch, "ken-net: use http://127.0.0.1:8765/mcp: it goes to https://ken.x.ts.net/mcp\n")
+    (env["home"] / "src/ken/.git").mkdir(parents=True)
+    assert service.main("install", connect=True) == 0
+    assert sorted(f.name for f in (env["home"] / "Library/LaunchAgents").iterdir()) == [
+        "com.kenninglabs.ken-net.plist", "com.kenninglabs.ken-update.plist"]
+    assert service.installed_mode() == "connect"
+
+
+def test_an_install_that_ken_update_runs_leaves_the_update_job_alone(env, monkeypatch):
+    _mac(monkeypatch)
+    _clone_and_tools(env, monkeypatch)
+    monkeypatch.setenv("KEN_UPDATING", "1")             # a bootout of that job would stop the update
+    assert service.main("install") == 0
+    assert not (env["home"] / "Library/LaunchAgents/com.kenninglabs.ken-update.plist").exists()
+    assert not any("ken-update" in c[-1] for c in env["calls"])
+    assert service.installed_mode() == "server"
+
+
+def test_linux_install_adds_the_update_timer(env, monkeypatch):
+    _linux(monkeypatch)
+    _clone_and_tools(env, monkeypatch)
+    assert service.main("install") == 0
+    units = env["home"] / ".config/systemd/user"
+    timer = (units / "ken-update.timer").read_text()
+    assert "OnCalendar=hourly" in timer and "Persistent=true" in timer and "WantedBy=timers.target" in timer
+    unit = (units / "ken-update.service").read_text()
+    assert "Type=oneshot" in unit and "ExecStart=/opt/uv/bin/ken update" in unit and "/opt/go/bin" in unit
+    assert f"StandardError=append:{env['ken'].resolve() / 'logs' / 'update.log'}" in unit
+    assert env["calls"][-1] == ["systemctl", "--user", "restart", "ken.service", "ken-update.timer"]
+
+
+def test_no_clone_no_update_job(env, monkeypatch):
+    _mac(monkeypatch)
+    assert service.installed_mode() is None
+    assert service.main("install") == 0
+    assert not (env["home"] / "Library/LaunchAgents/com.kenninglabs.ken-update.plist").exists()

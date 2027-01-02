@@ -1,6 +1,6 @@
    ▄▄▀▀▀▀▄▄    ken
-  █   ██   █   Sign in to your Ken.
-   ▀▀▄▄▄▄▀▀
+  ██████████   Sign in to your Ken.
+   ▀▀▀▀▀▀▀▀
 
   ✗ Not signed in: the sign-in ended before you approved it.
 

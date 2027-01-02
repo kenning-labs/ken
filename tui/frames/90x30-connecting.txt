@@ -1,6 +1,6 @@
    ▄▄▀▀▀▀▄▄    ken
-  █   ██   █   Connecting to Ken…
-   ▀▀▄▄▄▄▀▀
+  ██████████   Connecting to Ken…
+   ▀▀▀▀▀▀▀▀
 
 
 

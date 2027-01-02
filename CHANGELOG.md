@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The engine copies `ken.db` once a day to `backups/ken-daily-YYYY-MM-DD.db` next to it, and keeps the newest 7.
+  The copy sits on the same disk: it guards against a bad write or a bad upgrade, not against a dead disk. To go back
+  to one: `ken service uninstall`, copy it over `ken.db` (and delete `ken.db-wal` and `ken.db-shm`), then
+  `ken service install`.
 - `ken service install` on macOS no longer fails on a reinstall with "Bootstrap failed: 5: Input/output error".
   `launchctl bootout` returns before the old job has exited, so install now tries the bootstrap again for up to
   10 s. Before, one of the two jobs often stayed stopped.

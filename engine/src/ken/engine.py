@@ -274,6 +274,7 @@ class Engine:
             await self._run_maintainer(now)
             await self._run_dreamer(now)
             await self._release_held()
+            await self._run_backup()
 
     async def _run_maintainer(self, now: int) -> None:
         """The daily maintenance pass (stale-task cards); one failure never aborts the tick."""
@@ -282,6 +283,13 @@ class Engine:
             await maintain.run_scheduled(now)
         except Exception as exc:  # noqa: BLE001 — audited, never fatal
             await self._audit("maintain_error", "maintainer", repr(exc))
+
+    async def _run_backup(self) -> None:
+        """The daily copy of ken.db (db.backup_daily); never fatal."""
+        try:
+            await asyncio.to_thread(_db.backup_daily)
+        except Exception as exc:  # noqa: BLE001 — audited, never fatal
+            await self._audit("backup_error", "backup", repr(exc))
 
     async def _release_held(self) -> None:
         """The held cards whose agent did not answer in time go to the owner's outbox (ask-back); never fatal."""

@@ -2,7 +2,8 @@
 
 The console and the chat of Ken in one terminal window. The app is a client of Ken's MCP server: it reads your
 cards, commitments and the changes of your agents, and it sends your answers. It has no data of its own. By default
-it uses the Ken on this machine (`ken init`, then `ken service install`).
+it uses the Ken on this machine (`ken init`, then `ken service install`). On another machine, run `ken-net connect`
+first: the app then signs in to Ken through it.
 
 ## Build
 
@@ -62,32 +63,30 @@ The app looks in this order, and uses the first that it finds:
    app connects to `http.host` and `http.port` with `http.token`. A host of `*` or `0.0.0.0` means `127.0.0.1`.
    `ken init` writes this section, and `ken service install` keeps `ken-mcp --http` running. So a local Ken needs no
    sign-in and no setup in the app.
-3. The Ken Cloud sign-in that the app keeps in the macOS Keychain (below).
+3. The sign-in to `KEN_URL` that the app keeps in the macOS Keychain (below).
+4. A Ken that answers at `KEN_URL` (default `http://127.0.0.1:8765/mcp`, where `ken-net connect` listens): the app
+   signs in there.
 
-When it finds none, the app shows how to set Ken up (`ken init`), and connects when the config is there. It never
-prints a token.
+When it finds none, the app shows how to get Ken: `ken init` on the Mac that runs Ken, `ken-net connect` on another
+machine. It connects when one of them is there. It never prints a token.
 
-## Ken Cloud
+## Another machine
 
-For Ken Cloud, start the app once with its address:
+On a machine that does not run Ken, run `ken-net connect`, then `ken-tui`. The app opens your browser. On the
+consent page, pick **You**, then click **Allow**. The app gets its tokens through OAuth (PKCE and a redirect to
+`127.0.0.1` on this machine) and keeps them in the macOS Keychain, item `ken-tui`, with the address `KEN_URL`. It
+refreshes them itself. A sign-in for another address (an old Ken Cloud one) does not count: the app signs in again.
+To sign out, delete the Keychain item.
 
-```
-KEN_URL=https://api.kenninglabs.com/mcp ken-tui
-```
-
-The app opens your browser. Click **Approve**. The app gets its tokens through OAuth (PKCE and a redirect to
-`127.0.0.1` on this Mac) and keeps them in the macOS Keychain, item `ken-tui`. It refreshes them itself. After that,
-a bare `ken-tui` finds the sign-in when there is no local Ken. To sign out, remove "Ken terminal" in Settings of the
-Ken app, or delete the Keychain item.
+Pick **You** to chat through Ask. A sign-in as an agent reads and proposes as that agent, and its chat has no Ask.
 
 The sign-in needs a browser on the same machine. When no browser opens, the app shows the link: open it on this
-machine. Over SSH, use a token instead. The shared address `https://api.kenninglabs.com/mcp` takes only the OAuth
-sign-in, so a token from Settings needs the private MCP address that Settings shows (`.../u/<id>/mcp`). Type the
-token with `read -rs`, so it stays out of your shell history:
+machine. Over SSH, use a token instead (`ken token add` on the Mac that runs Ken). Type it with `read -rs`, so it
+stays out of your shell history:
 
 ```
 read -rs KEN_TOKEN && export KEN_TOKEN
-KEN_URL=<the private MCP address from Settings> ken-tui
+ken-tui
 ```
 
 `KEN_URL` and `KEN_TOKEN` also point the app at any other engine (`ken-mcp --http`).
@@ -101,7 +100,7 @@ ken-tui call tell '{"text": "Mira reviewed the layout.", "source": "a script"}'
 
 `ken-tui call <tool> '<json args>'` makes one MCP call to the Ken that the app finds (the order above) and prints
 the JSON result. It shows no screen and never signs in. When it finds no Ken, it writes "No Ken found: run ken init
-first" and exits 1. On Ken Cloud with nobody signed in, it writes "Run ken-tui and sign in first" and exits 1. Any
+first" and exits 1. With nobody signed in to `KEN_URL`, it writes "Run ken-tui and sign in first" and exits 1. Any
 other failure is also one line on stderr and exit 1. It never prints a token. The Claude Code hooks
 (`ken hook install`) send their reports to Ken this way: to the local engine first.
 
@@ -112,7 +111,7 @@ that fails does not delete the stored sign-in.
 
 ## The chat
 
-With the Ken on this machine (the owner's token, `http.token`), every message goes to Ask, Ken's own chat: a model
+With the owner's token (`http.token` of the Ken on this machine) or a sign-in as You, every message goes to Ask, Ken's own chat: a model
 loop over all of Ken's tools, as you. The app starts a turn (`POST /turns`) and reads it about once a second (`GET
 /turns/{id}`), in one thread, `tui`, so Ken keeps the talk. While Ken works, one dim line shows its step, for example
 "Reading your commitments…". `esc` stops the turn (`POST /turns/{id}/stop`). A turn takes 30 to 90 seconds; after 3
@@ -123,8 +122,8 @@ an entry. Another message type shows its words only. A card that the turn raised
 card sends your words with its `card_id` (the card's own thread). `d` on a commitment sends them with its title and
 id. When Ken refuses a message, the chat shows why, and your text stays in the input.
 
-Ask answers only the owner's token: the app asks `GET /threads` once when it connects. With any other token (the Ken
-Cloud sign-in, a token from Settings), a question ("when is…", "who is…") is answered from `find` and `who_is`, with
+Ask answers only the owner: the app asks `GET /threads` once when it connects. With any other token (a sign-in as an
+agent, an agent's token), a question ("when is…", "who is…") is answered from `find` and `who_is`, with
 no model. Other text goes to `tell`: Ken's reader takes it in, and a change that needs your yes comes back as a card
 in the chat.
 
@@ -143,6 +142,7 @@ in `engine/tests/test_ask.py`), so its Python needs the engine's dev dependencie
 answer keeps its list, `esc` stops a turn, a card that a turn raised asks y or n, and `d` sends the card's
 `card_id`. It checks the order in which the app finds Ken, and runs `ken-tui call` with only a temp Ken home (no
 `KEN_URL`, no `KEN_TOKEN`) against the local engine. It runs `ken-tui call` from two processes at once after the
-access token ends: one refresh, and one valid sign-in in the Keychain item.
+access token ends: one refresh, and one valid sign-in in the Keychain item. The sign-in as You reaches Ask, and an
+ended access token there gets one refresh. A Keychain item for another address is no sign-in.
 
 No test uses a real model or Ken Cloud. `it.sh` makes a test Keychain item and deletes it at the end.

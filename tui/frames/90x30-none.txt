@@ -1,14 +1,14 @@
    ▄▄▀▀▀▀▄▄    ken
-  ██████████   No Ken found on this machine.
+  ██████████   No Ken found.
    ▀▀▀▀▀▀▀▀
 
-  Set up Ken here. In another terminal, run:
+  On the Mac that runs Ken, run:
     ken init
 
+  On another machine, run:
+    ken-net connect
+
   This app then finds Ken.
-
-
-
 
 
 

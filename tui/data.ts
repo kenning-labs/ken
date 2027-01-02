@@ -1,6 +1,6 @@
-// Ken over MCP for the terminal app: the session (the local engine, KEN_URL + KEN_TOKEN, or the OAuth 2.1 sign-in to
-// Ken Cloud), the dates, and the engine's rows in the shape the screens draw. Only existing MCP tools
-// (engine/src/ken/mcp_server.py).
+// Ken over MCP for the terminal app: the session (the local engine, KEN_URL + KEN_TOKEN, or the OAuth 2.1 sign-in at
+// KEN_URL: the Mac that runs Ken, through `ken-net connect`), the dates, and the engine's rows in the shape the screens
+// draw. Only existing MCP tools (engine/src/ken/mcp_server.py).
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js"
@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:f
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
-export const KEN_URL = process.env.KEN_URL || "https://api.kenninglabs.com/mcp"     // the OAuth sign-in's address
+export const KEN_URL = process.env.KEN_URL || "http://127.0.0.1:8765/mcp"     // the OAuth sign-in's address (ken-net connect)
 export const SOURCE = "Ken terminal"          // one source tag for every write of this app
 
 // ---- dates: local wall clock, as the engine writes them ("2027-01-01T14:20"); KEN_NOW fixes it for tests ----
@@ -96,9 +96,10 @@ export function tone(agent: string): number {
 }
 
 // ---- where Ken is, in this order: KEN_URL or KEN_TOKEN from the environment; the local engine of the Ken home
-// (KEN_HOME, else ~/.ken: the `http` section of its config.yaml); the Keychain sign-in to Ken Cloud. null: none ----
+// (KEN_HOME, else ~/.ken: the `http` section of its config.yaml); the Keychain sign-in to KEN_URL; a Ken that answers
+// at KEN_URL (its OAuth metadata: `ken-net connect` runs), to sign in there. null: none ----
 export type Where = { url: string; token?: string; oauth?: boolean }
-export function where(): Where | null {
+export async function where(): Promise<Where | null> {
   const { KEN_URL: url, KEN_TOKEN: token } = process.env
   if (url || token) return token ? { url: KEN_URL, token } : { url: KEN_URL, oauth: true }
   let http: any
@@ -107,7 +108,9 @@ export function where(): Where | null {
     const host = [undefined, null, "", "*", "0.0.0.0", "::"].includes(http.host) ? "127.0.0.1" : String(http.host)   // bind-all: this machine
     return { url: `http://${host.includes(":") ? `[${host}]` : host}:${http.port ?? 8765}/mcp`, token: http.token ? String(http.token) : undefined }
   }
-  return keychain.read().tokens ? { url: KEN_URL, oauth: true } : null
+  if (keychain.read().tokens) return { url: KEN_URL, oauth: true }
+  const up = await fetch(new URL("/.well-known/oauth-authorization-server", KEN_URL), { signal: AbortSignal.timeout(2000) }).then((r) => r.ok, () => false)
+  return up ? { url: KEN_URL, oauth: true } : null
 }
 
 // ---- the session ----
@@ -127,8 +130,8 @@ export async function load(ken: Ken) {
 
 // ask: find out whether this caller may use Ask (the app's chat; `ken-tui call` never needs it)
 export async function session(ui: Ui, ask = false): Promise<Ken> {
-  let client: Client | null = null, signing: Promise<void> | null = null, at = where()
-  if (!at) { ui.screen("none"); while (!(at = where())) await Bun.sleep(2000) }      // found once `ken init` ran
+  let client: Client | null = null, signing: Promise<void> | null = null, at = await where()
+  if (!at) { ui.screen("none"); while (!(at = await where())) await Bun.sleep(2000) }      // found once `ken init` or `ken-net connect` ran
   const { url, token } = at, auth = at.oauth ? oauth(ui) : null
   const connect = async () => {
     client?.close().catch(() => {})
@@ -143,43 +146,47 @@ export async function session(ui: Ui, ask = false): Promise<Ken> {
     if (r.isError) throw Object.assign(new Error(text), { tool: true })          // Ken answered: no second try
     return JSON.parse(text)
   }
-  const run = async (tool: string, args: object, timeout: number) => {
+  const run = async (f: () => Promise<any>) => {
     try {
       if (!client) throw new Error("not connected")
-      return await once(tool, args, timeout)
+      return await f()
     } catch (e: any) {
       if (e.tool) throw e
       // signed out (the access was removed, or the refresh token ended): sign in again. Else the session was
       // lost (a restarted engine, a network gap): connect again, once
       if (e instanceof UnauthorizedError && auth) await signIn()
       else await connect().catch(async (e2) => { if (e2 instanceof UnauthorizedError && auth) await signIn(); else throw e2 })
-      return once(tool, args, timeout)
+      return f()
     }
   }
   // one call at a time: two calls that meet an expired access token would both spend the one refresh token (it
   // rotates), and the second would sign this terminal out
   let queue: Promise<unknown> = Promise.resolve()
-  const call = (tool: string, args: object = {}, timeout = 60_000) => {
-    const next = queue.then(() => run(tool, args, timeout), () => run(tool, args, timeout))
+  const serial = (f: () => Promise<any>) => {
+    const next = queue.then(() => run(f), () => run(f))
     queue = next.catch(() => {})
     return next
   }
+  const call = (tool: string, args: object = {}, timeout = 60_000) => serial(() => once(tool, args, timeout))
   try {
     await connect()
   } catch (e) {
     if (!(e instanceof UnauthorizedError && auth)) throw e
     await signIn()
   }
-  // Ask answers only the owner's token (the local engine's http.token, or none on a tokenless one): one GET of the
-  // thread list says whether this caller holds it. An OAuth token never reaches it
-  const turns = async (path: string, body?: object) => {
+  // Ask answers only the owner: the local engine's http.token (or none on a tokenless one), or an OAuth sign-in as
+  // You. One GET of the thread list says whether this caller is the owner. An OAuth access token that ended (401) is
+  // refreshed in the queue of the MCP calls, by a ping: the MCP transport refreshes it, or signs in again
+  const turns = async (path: string, body?: object, again = !!auth): Promise<any> => {
+    const bearer = auth ? (await auth.provider.tokens())?.access_token : token
     const r = await fetch(new URL(path, url), { method: body ? "POST" : "GET", body: body && JSON.stringify(body), signal: AbortSignal.timeout(20_000),
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { "content-type": "application/json" } : {}) } })
+      headers: { ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...(body ? { "content-type": "application/json" } : {}) } })
+    if (r.status === 401 && again) { await serial(() => client!.ping()); return turns(path, body, false) }
     const j: any = await r.json().catch(() => ({}))
     if (!r.ok) throw Object.assign(new Error(String(j.error || `HTTP ${r.status}`)), { said: true })
     return j
   }
-  const owner = ask && !auth && await turns("threads").then((j) => Array.isArray(j.threads), () => false)   // an old engine's UI page is no list
+  const owner = ask && await turns("threads").then((j) => Array.isArray(j.threads), () => false)   // an old engine's UI page is no list
   return owner ? { call, turns } : { call }
 }
 
@@ -190,7 +197,7 @@ export async function callCli([tool, args = "{}"]: string[]) {
   try {
     if (!tool) throw new Error("usage: ken-tui call <tool> '<json args>'")
     const no = () => { throw new Error("Run ken-tui and sign in first") }
-    const a = JSON.parse(args), at = where()
+    const a = JSON.parse(args), at = await where()
     if (!at) throw new Error("No Ken found: run ken init first")
     if (at.oauth && !keychain.read().tokens) no()
     const ken = await session({ screen: no, again: async () => {} })
@@ -202,19 +209,21 @@ export async function callCli([tool, args = "{}"]: string[]) {
   }
 }
 
-// ---- OAuth 2.1 with Ken Cloud: discovery, dynamic registration, PKCE (the MCP SDK does the protocol), a loopback
-// redirect on a free port (the gateway ignores the port), and one Keychain item for the client and its tokens ----
+// ---- OAuth 2.1 with Ken at KEN_URL: discovery, dynamic registration, PKCE (the MCP SDK does the protocol), a loopback
+// redirect on a free port (Ken ignores the port), and one Keychain item for the client and its tokens. The item keeps
+// KEN_URL too: a sign-in to another address (an old Ken Cloud one) is no sign-in here ----
 const ITEM = "ken-tui", ACCOUNT = new URL(KEN_URL).host
-type Saved = { client?: any; tokens?: any }
+type Saved = { client?: any; tokens?: any; url?: string }
 export const keychain = {
   read(): Saved {          // no `security` (Linux): no sign-in
     try {
       const r = Bun.spawnSync(["security", "find-generic-password", "-s", ITEM, "-a", ACCOUNT, "-w"], { stderr: "ignore" })
-      return r.exitCode === 0 ? JSON.parse(r.stdout.toString()) : {}
+      const s = r.exitCode === 0 ? JSON.parse(r.stdout.toString()) : {}
+      return s.url === KEN_URL ? s : {}
     } catch { return {} }
   },
   write(s: Saved) {     // the secret goes in on stdin, in hex: never in an argument that `ps` shows
-    const hex = Buffer.from(JSON.stringify(s)).toString("hex")
+    const hex = Buffer.from(JSON.stringify({ ...s, url: KEN_URL })).toString("hex")
     Bun.spawnSync(["security", "-i"], { stdin: Buffer.from(`add-generic-password -U -s ${ITEM} -a ${ACCOUNT} -X ${hex}\n`), stdout: "ignore", stderr: "ignore" })
   },
   remove() { Bun.spawnSync(["security", "delete-generic-password", "-s", ITEM, "-a", ACCOUNT], { stdout: "ignore", stderr: "ignore" }) },
@@ -292,7 +301,7 @@ function oauth(ui: Ui) {
     })
   }
   // the browser part: the SDK has made the authorize link (redirectToAuthorization); open it, wait for the code
-  // (10 min: the gateway's pending request lives as long), then trade it for tokens and connect
+  // (10 min: Ken's pending request lives as long), then trade it for tokens and connect
   async function signIn(connect: () => Promise<void>) {
     for (;;) {
       if (!link) await connect().catch((e) => { if (!(e instanceof UnauthorizedError)) throw e })

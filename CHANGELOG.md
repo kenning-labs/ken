@@ -4,6 +4,15 @@
 
 - The terminal app's eye is white with a dark pupil in the dark theme too. Before, its inside was the dark
   background, so the eye looked dark.
+- The terminal app chats through Ask on another machine too. Run `ken-net connect` there, then `ken-tui`.
+  - The app signs in with OAuth at `http://127.0.0.1:8765/mcp` (the new default of `KEN_URL`). Pick "You" on the
+    consent page. Ken Cloud is no longer the default.
+  - The engine: a sign-in as You may use Ask (`/turns`, `/threads`). A sign-in as an agent gets 403 there. The other
+    owner routes (`/tokens`) still refuse every sign-in.
+  - With no config and no sign-in, the app looks for Ken at `KEN_URL`. When nothing answers, it shows how to get
+    one: `ken init` on the Mac that runs Ken, `ken-net connect` on another machine.
+  - The Keychain item keeps the address of its sign-in. A sign-in for another address (an old Ken Cloud one) does
+    not count: the app signs in again.
 - The engine copies `ken.db` once a day to `backups/ken-daily-YYYY-MM-DD.db` next to it, and keeps the newest 7.
   The copy sits on the same disk: it guards against a bad write or a bad upgrade, not against a dead disk. To go back
   to one: `ken service uninstall`, copy it over `ken.db` (and delete `ken.db-wal` and `ken.db-shm`), then

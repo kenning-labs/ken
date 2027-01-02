@@ -2467,11 +2467,12 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
         return JSONResponse({"error": out.get("text") or out.get("outcome")}, 400)
 
     # Ask (ask.py): the owner's chat with Ken. Not MCP tools, for the reason above: every OAuth app acts as
-    # the owner, and a tool would put Ken's own model loop in every connected app's tool list. A turn runs in
-    # the background: POST starts it (202), the client polls GET /turns/{id} (the steps so far), and Stop
-    # cancels it, so no request stays open for the 30-90 s a long turn can take. Open on a tokenless engine
-    # too, as /mcp is; so each POST takes JSON only, which a page on another site cannot send without a
-    # preflight that Ken never answers.
+    # the owner, and a tool would put Ken's own model loop in every connected app's tool list. An OAuth sign-in
+    # as You reaches these routes too (the gate), so the terminal app chats from another machine; an agent's
+    # sign-in gets the 403 of not_owner. A turn runs in the background: POST starts it (202), the client
+    # polls GET /turns/{id} (the steps so far), and Stop cancels it, so no request stays open for the 30-90 s
+    # a long turn can take. Open on a tokenless engine too, as /mcp is; so each POST takes JSON only, which a
+    # page on another site cannot send without a preflight that Ken never answers.
     async def not_ask(request: Request) -> JSONResponse | None:
         if no := await not_owner(tokenless=True):
             return no
@@ -2688,9 +2689,11 @@ def http_app(token: str | None, host: str = "127.0.0.1", agent_tokens: dict | No
                     try:
                         p = await principals.by_token(token := header[7:].decode(errors="replace"))
                         stored = principals._hash(token) if p is not None else ""
-                        # an OAuth app, as its agent (or You): on /mcp only, as on Ken Cloud, so no app signed
-                        # in reaches the owner's routes (/tokens, /turns) or the consent page with its token
-                        if p is None and path == "/mcp" and (grant := await auth.grant(token)):
+                        # an OAuth app, as its agent (or You): on /mcp, and on Ask (/turns, /threads), where
+                        # not_owner lets only You in (the terminal app's chat on another machine). Never on the
+                        # other owner's routes (/tokens) or the consent page
+                        if p is None and (path == "/mcp" or path in ("/turns", "/threads") or path.startswith("/turns/")) \
+                                and (grant := await auth.grant(token)):
                             (p, stored), signed_in = grant, True
                     except principals.Paused as exc:     # a live token the owner paused: say so, plainly
                         return await PlainTextResponse(str(exc), 403)(scope, receive, send)

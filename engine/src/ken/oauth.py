@@ -20,7 +20,8 @@ A grant names one principal. "A new agent" (the default, with Read and propose) 
 more row in `tokens` (principals.add) whose token nobody ever sees: the grant keeps the hash of that row, so the
 agent's rights, cards, Pause and Revoke (`ken token revoke <name>`) apply to the app at once, and its Agents page
 shows the sign-in as one token. "You" acts as the owner while `http.token` stays the same. A grant's token works on
-/mcp only (mcp_server.http_app), as on Ken Cloud: never on the owner's routes, and never as the Ken app itself. An app may name the
+/mcp, and a grant as You on Ask too (/turns, /threads: the terminal app's chat on another machine; mcp_server.http_app).
+Never on the other owner's routes (/tokens), and never as the Ken app itself. An app may name the
 agent in its address (/mcp?agent=writer): Claude Code keeps one sign-in per address, so each folder gets its own.
 """
 from __future__ import annotations

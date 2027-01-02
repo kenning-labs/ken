@@ -1,8 +1,8 @@
 # Ken reference
 
 The detail behind the [README](../README.md): when Ken calls a model, the models you can use, the
-MCP tools, the HTTP routes, Ask, and cards in the terminal. To install, see
-[install.md](install.md). How Ken works inside is in [ARCHITECTURE.md](../ARCHITECTURE.md).
+MCP tools, the HTTP routes, Ask, and cards in the terminal. To install, see the README. How Ken works
+inside is in [ARCHITECTURE.md](../ARCHITECTURE.md).
 
 ## When Ken calls a model
 
@@ -193,13 +193,13 @@ Where the reports go:
 
 | The runner finds | A sync goes to | The log line ends with |
 |---|---|---|
-| `ken-tui` next to the `ken` package, or on PATH | `ken-tui call tell` and `ken-tui call clarify`, to the Ken that the terminal app finds: the local engine first (the `http` section of the Ken home's `config.yaml`, which `ken init` writes), else the Ken Cloud sign-in that the app keeps in the Keychain | `via ken-tui` |
+| `ken-tui` next to the `ken` package, or on PATH | `ken-tui call tell` and `ken-tui call clarify`, to the Ken that the terminal app finds: the local engine first (the `http` section of the Ken home's `config.yaml`, which `ken init` writes), else the app's sign-in to `KEN_URL` (default `http://127.0.0.1:8765/mcp`, the Ken Mac through `ken-net connect`), kept in the macOS Keychain | `via ken-tui` |
 | no `ken-tui` | the engine on this machine, through the Ken home, as `ken decide` does | `via the local engine` |
 
 With `ken-tui`, a report that holds a secret is refused on this machine, before it is sent. The runner keeps no
 token in a file. On a local Ken there is nothing more to set up: `ken init`, then `ken service install` (it keeps
 `ken-mcp --http` running), then `ken hook install <folder>`. When `ken-tui` finds no Ken, each sync fails with "No
-Ken found: run ken init first". On Ken Cloud with nobody signed in, it fails with "Run ken-tui and sign in first"
+Ken found: run ken init first". On another machine with nobody signed in, it fails with "Run ken-tui and sign in first"
 (`tui/README.md`).
 
 ## Settings

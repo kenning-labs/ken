@@ -44,13 +44,13 @@ SSN) answers `secret_blocked`: nothing is stored and nothing goes to a model.
 1. **A typed write** (`add_task`, `remember`, `log_event`, …): the MCP server posts it to the
    inbox, and the engine runs one capture (`captures.py`) as "ken".
 2. **Free text** (`tell`, or `POST /`): the engine runs one `reconcile()` turn
-   (`agents/assistant.py`). A reasoning-tier model reads the text against what Ken holds and
+   (`assistant.py`). A reasoning-tier model reads the text against what Ken holds and
    calls the same captures. Every write it proposes carries the author tag "ken".
 3. **The gate** asks the judge (`consent/judge.py`: OpenAI Decisions first when it is on, the
    fast-tier model when Decisions cannot answer): keep, collapse onto an existing record, or
    conflict. The calling token sets the ceiling. From the owner's token a write is saved once the
    judge has checked it, unless it changes an existing record, the judge is unsure, or it is the
-   app's own guess rather than the owner's words. An agent token (`http.agent_tokens`) writes as
+   app's own guess rather than the owner's words. An agent token (`ken token add`, an OAuth sign-in) writes as
    `world`, and a `world` write never lands without the owner's Yes. A kind that an agent defines
    (`define_kind`, `kinds.py`) is a record `kinds.<plural>` that only a card makes; the owner's own kind
    (the Ledger's form, `PUT /kinds/<plural>`) lands at once after the same check. A write to such a
@@ -137,8 +137,7 @@ this after every kind of write. The table is append-only with one exception: a f
 blanks the forgotten record's `diff` and `evidence` (and those of its links), and a commitment's row
 that holds its key holds in its place what the forget left there: no project, and as owner the
 name as given that the forget wrote (else none). Who, when and what stay. A record's history starts after its
-last forget. The forgets from before `db.unname` get it once at the first start (kv
-`changes_unnamed`).
+last forget.
 
 **`as_of`.** `tasks`, `get_context`, `who_is`, `find` and `world` take `as_of`: the same read on the
 ledger as it was then, with `now` = then. `store.as_of` copies the database to an owner-only file
@@ -153,15 +152,10 @@ that may decide can use `as_of`, because a past state shows the values that late
 (`was` in `changes()`). The cards and Ask turns in the copy are today's: they are not ledger
 records.
 
-A database from before the table gets its rows once, at the first start (`db._backfill_changes`,
-kv `changes_backfilled`): each record's old changelog, the audit rows of commitments, events,
-dependencies and forgets, and the links as they are now. Who is unknown where Ken did not keep it.
-
 The author tag of Ken's own writes is `ken` (`db.KEN`): `pending.author`, `outbox.author`, an audit line ("by
 ken: added") and a record's save note ("proposed by ken"). It names the part of Ken that proposed the write (the
 reconciler, a typed write, the gate's own cards, the maintainer; the Dreamer's tag is `Dreamer`), not the caller:
-the caller is the principal. A database from before the tag had this value gets it once, at the first start
-(`db._retag`, kv `author_retagged`), only where the engine wrote the tag itself.
+the caller is the principal.
 
 ## Search
 
@@ -204,9 +198,7 @@ said No to, a hydrate item, a link), a message (`tell`) that says its whole name
 cards. In the outbox: the replies to those actions, and its cards (the ones its change rows went through,
 the ones on its key, the ones those actions raised). Only actions that ran: the pump runs the inbox in
 order and sets `db.RUN` to the seq it runs, so every action sent before the forget ran before it, also in
-the same batch before the ack. An action sent after the forget keeps its text and runs as sent. The forgets
-from before this get it once at the first start (kv `bus_unsaid`, then a checkpoint), by key and title only,
-up to each record's last forget.
+the same batch before the ack. An action sent after the forget keeps its text and runs as sent.
 The first start fills the index once (`db._fill_search`, kv `search_filled`), in one transaction.
 
 A SQLite with no FTS5, or older than 3.42 (no secure-delete): `db.fts5()` logs one error, the start removes
@@ -252,23 +244,21 @@ Once a minute the engine checks two jobs. Both only propose, through the gate:
 ## The front doors
 
 - **MCP:** `ken-mcp` over stdio, or `ken-mcp --http` at `/mcp`. HTTP needs a Bearer token:
-  `http.token` is the owner, each `http.agent_tokens` entry is one agent, and `ken token add` makes
+  `http.token` is the owner, and `ken token add` makes
   a caller (a principal) with its own token and rights (`read`, `propose`, `decide`, `inbox`,
   `as-owner`, or one kind: `read:tasks`, `propose:people`, …). Every tool and route needs one right;
   `principals.allowed()` checks it and denies by default. A caller with `read:<kind>` sees only those
   kinds, row by row, in every read; `propose:<kind>` is checked in the engine for each write,
   typed or from `tell`. A caller that cannot read every kind gets only the outcome and the card ids
-  of its writes. Reads by any caller but the owner go to `read_log` (kept 90 days). A client that cannot
-  send a header puts the owner's token in the path (`/t/<token>/mcp`). A request body over
+  of its writes. Reads by any caller but the owner go to `read_log` (kept 90 days). A request body over
   `http.max_body_bytes` (256 KB) answers 413 for every caller. Each principal but the owner gets
-  `http.rate_per_minute` HTTP requests a minute (60), then 429 with `Retry-After`. On Ken Cloud all
-  of a user's agents share one principal, `agents`, and so one budget, until KC2.
+  `http.rate_per_minute` HTTP requests a minute (60), then 429 with `Retry-After`.
 - **Plain HTTP,** for a client with no MCP (a phone Shortcut, a script), with the same tokens:
   `POST /` (text in, Ken's reply out), `GET /today` (the deadline lanes), `GET /pending` (the open
   cards). The owner's token alone also reaches `GET|POST /tokens`, `PATCH /tokens/<name>` (new rights, or `{"paused": true}`:
   each of its tokens answers 403 "paused by the owner" until `{"paused": false}`; rights, tokens and data stay),
   `DELETE /tokens/<name>` (the callers and their tokens, as `ken token`, with each token's `last_used_at`,
-  platform; each change to them leaves an audit row), `POST /secret-check` (the secret filter, for a chat outside the engine) and
+  platform; each change to them leaves an audit row) and
   `/turns` (Ask, below). They are not MCP tools: every OAuth app acts as the owner. An agent can ask for a new
   agent over MCP only through a card (`propose_agent`), and only with rights that it holds itself.
 - **The web UI** (`ui/`, React, built into `ken/web/` and shipped in the wheel): `ken-mcp --http`
@@ -362,14 +352,12 @@ flowchart LR
 | `mcp_server.py` | The MCP tools and the HTTP routes. Reads hit the store; writes go to the inbox and wait for the reply. Computes the deadline lanes. |
 | `webui.py` | The web UI's built files: a file, else `index.html` for an app route, else 404; a page with the build command when there is no build. |
 | `engine.py` | The tick loop: a heartbeat, the inbox pump (a message is one `reconcile()` turn, a typed write one capture, a tap answers a card), then the maintainer and the Dreamer once a minute. |
-| `agents/assistant.py` | `reconcile()` (the reconciler): the reader of free text, its prompt and its tools. |
+| `assistant.py` | `reconcile()` (the reconciler): the reader of free text, its prompt and its tools; the `Context` a turn reads and the `Advice` it returns. |
 | `ask.py` | Ask, the owner's chat: the turn (the loop over the MCP tools, start, poll, stop), the data contracts of the 11 message types, the Jev pick and the thumbs, in `chat_turns`. |
-| `agents/base.py` | The `Context` a turn reads and the `Advice` it returns. |
 | `filters.py` | The secret filter: the first kind of secret in a text, or None. `mcp_server.py` calls it before every write. |
-| `captures.py` | The typed writes and `hydrate`. Each proposes through the gate and returns the true outcome. |
+| `captures.py` | The typed writes and `hydrate`. Each proposes through the gate (`Proposer`) and returns the true outcome. |
 | `consent/` | The gate (the only applier, and the cards) and the judge. |
 | `principals.py` | The callers (principals), their rights and stored tokens (sha256 only), and `allowed()`, the one authority check. |
-| `capabilities.py` | The live read and write handles (`ctx.memory`, `ctx.propose`), so `reconcile()` never imports the store or the gate. |
 | `memory/store.py`, `db.py` | The store and the schema. Records link in one `links` table with a closed set of relations; `get_context` follows one hop in both directions. Every write appends its row to `changes`; triggers keep the `search` index in step. |
 | `conversation/bus.py` | The `inbox` and `outbox` tables between the MCP server and the engine. |
 | `maintain.py`, `dream.py` | The maintainer and the Dreamer. |

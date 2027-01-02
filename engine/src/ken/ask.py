@@ -27,8 +27,7 @@ from typing import NamedTuple
 from . import config, db, filters, principals
 from .contracts import NOUN, VOLATILE
 from .decisions import build_decisions
-from .llm import capped
-from .tools.base import Tool
+from .llm import Tool, capped
 from .util import new_id, now_ms
 
 _log = logging.getLogger("ken.ask")

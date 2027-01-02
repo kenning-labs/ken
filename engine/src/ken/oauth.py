@@ -64,42 +64,21 @@ RIGHTS = {"read-propose": ["read", "propose"], "propose": ["propose"], "read": [
 RIGHTS_LABEL = {"read-propose": "Read and propose", "propose": "Propose only", "read": "Read only"}
 ACCESS_TTL, REFRESH_TTL, CODE_TTL, PENDING_TTL = 3600, 60 * 86400, 300, 600
 MAX_STATE, MAX_PENDING = 512, 100
-# Who may connect. An app gets the code at its redirect address, so that address is what we trust, not the name an
-# app gives itself. ponytail: a fixed list, as on Ken Cloud; cloud apps reach this engine only once it is public.
-# host -> (the name the consent page shows, the callback paths; one that ends in "/" is a prefix)
-APPS = {"claude.ai": ("Claude", ("/api/mcp/auth_callback",)),
-        "claude.com": ("Claude", ("/api/mcp/auth_callback",)),
-        "chatgpt.com": ("ChatGPT", ("/connector_platform_oauth_redirect", "/connector/oauth/"))}
-LOOPBACK = {"localhost", "127.0.0.1", "::1"}       # an app on this computer (Claude Code), any port
+# Who may connect: an app on its own computer (Claude Code, the terminal app), at a loopback address on any port.
+# An app gets the code at its redirect address, so that address is what we trust, not the name an app gives itself.
+LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 # the sign-in's own paths: open to anyone at the HTTP gate (the consent page checks the owner itself: owner_here)
 PATHS = frozenset({"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp",
                    "/.well-known/oauth-authorization-server", "/register", "/authorize", "/token", "/revoke", "/connect"})
 
 
-def redirect_ok(uri) -> bool:
-    """An app's own callback address: the exact path on a known host, or any path on this computer. Another page on
-    a trusted host could leak the code (an open redirect, a page that logs its query), so a host alone is not enough."""
+def _loopback(uri) -> bool:
+    """An app's own callback address: any path on this computer, with no fragment and no user info."""
     try:
         p = urlparse(str(uri))
-        if p.fragment or p.username or p.password:
-            return False
-        if p.scheme == "http" and p.hostname in LOOPBACK:
-            return True
-        paths = APPS[p.hostname][1] if p.scheme == "https" and p.hostname in APPS and p.port in (None, 443) else ()
+        return p.scheme == "http" and p.hostname in LOOPBACK and not (p.fragment or p.username or p.password)
     except ValueError:
         return False
-    return any((p.path.startswith(x) and len(p.path) > len(x)) if x.endswith("/") else p.path == x for x in paths)
-
-
-def _loopback(uri) -> bool:
-    p = urlparse(str(uri))
-    return p.scheme == "http" and p.hostname in LOOPBACK
-
-
-def app_name(redirect_uri, client_name: str | None) -> str:
-    """What the consent page calls the app: OUR name for a known host (an app's own name is free text)."""
-    host = urlparse(str(redirect_uri)).hostname
-    return APPS[host][0] if host in APPS else (client_name or "An app")[:60]
 
 
 def name_of(app: str) -> str:
@@ -176,7 +155,7 @@ class Provider:
         return Client.model_validate_json(row["info"]) if row else None
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
-        if not all(redirect_ok(u) for u in client_info.redirect_uris or []):
+        if not all(_loopback(u) for u in client_info.redirect_uris or []):
             raise RegistrationError("invalid_redirect_uri", "Ken accepts apps on this computer, Claude and ChatGPT")
         now = int(time.time())
         async with db.get_db() as c:
@@ -194,7 +173,7 @@ class Provider:
             raise AuthorizeError("invalid_request", "this engine has no token: set http.token in ~/.ken/config.yaml")
         if self.agent_of(params.resource) is None:
             raise AuthorizeError("invalid_target", f"this server signs apps in for {self.resource} only")
-        if not redirect_ok(params.redirect_uri):
+        if not _loopback(params.redirect_uri):
             raise AuthorizeError("invalid_request", "this redirect address is not allowed")
         if len(params.state or "") > MAX_STATE:
             raise AuthorizeError("invalid_request", "state is too long")
@@ -204,7 +183,7 @@ class Provider:
         if len(self.pending) >= MAX_PENDING:
             raise AuthorizeError("temporarily_unavailable", "too many sign-ins are waiting, try again in a few minutes")
         rid = secrets.token_urlsafe(24)
-        self.pending[rid] = {"client_id": client.client_id, "app": app_name(params.redirect_uri, client.client_name),
+        self.pending[rid] = {"client_id": client.client_id, "app": (client.client_name or "An app")[:60],
                              "params": params, "nonce": secrets.token_urlsafe(24), "expires_at": now + PENDING_TTL}
         return f"{self.issuer}/connect?{urlencode({'request': rid})}"
 
@@ -395,11 +374,11 @@ def refused() -> HTMLResponse:
 
 async def choices() -> tuple[list[dict], set[str]]:
     """The live agents the owner may connect as (made with `ken token add`, a card or this page), and the names
-    that may not be filled in as a new agent: revoked ones (that would bring one back in one click), config's and
-    the owner's."""
+    that may not be filled in as a new agent: revoked ones (that would bring one back in one click) and the
+    owner's."""
     every = await principals.listing()
     return ([p for p in every if not p["revoked"]],
-            {p["id"] for p in every if p["revoked"]} | principals.config_agents() | {principals.OWNER_ID})
+            {p["id"] for p in every if p["revoked"]} | {principals.OWNER_ID})
 
 
 async def consent(pend: dict, rid: str, provider: Provider, *, picked: dict | None = None, err: str = "",
@@ -436,7 +415,7 @@ async def consent(pend: dict, rid: str, provider: Provider, *, picked: dict | No
             + "".join(f'<option value="{k}"{" selected" if k == rights else ""}>{v}</option>' for k, v in RIGHTS_LABEL.items())
             + "</select></label></div>"]
     opts += [option("agent:" + a["id"], a["id"], "paused" if a["paused"] else ", ".join(a["rights"]), a["paused"])
-             for a in live if a["id"] not in principals.config_agents()]
+             for a in live]
     opts.append(option("owner", "You", "all your rights"))
     host = urlparse(str(pend["params"].redirect_uri)).hostname or ""
     body = (f"<h1>{e(app)} wants to connect to your Ken.</h1>"
@@ -519,8 +498,6 @@ def routes(provider: Provider, is_owner, port: int) -> list[Route]:
             text = str(exc) + (": pick it in the list, or choose another name" if isinstance(exc, principals.NameInUse) else "")
             return await consent(pend, rid, provider, picked=picked, err=text, status=400)
         to = await provider.allow(pend, principal, link)
-        if not _loopback(to):
-            return RedirectResponse(to, 303, headers=HEADERS)
         # an app on a computer (Claude Code) waits at its own address there. On another computer than this browser,
         # the owner pastes this address at the app's prompt.
         app, who = html.escape(pend["app"]), "you" if principal == principals.OWNER_ID else html.escape(principal)

@@ -76,19 +76,16 @@ llm:
 # hook:
 #   model: "sonnet"
 
-# The MCP server over HTTP (`ken-mcp --http`) — for the Claude app connector, another
-# machine's Claude Code, or an agent of your own. The token that authenticates a call sets
-# how much its writes are trusted: `token` is YOURS (writes may carry your provenance);
-# `agent_tokens` are for agents you run (their writes are world input at most, carded when
-# in doubt). Always set a token before binding beyond localhost or tunnelling out.
+# The MCP server over HTTP (`ken-mcp --http`): for the terminal app, another machine's Claude Code
+# (through ken-net), or an agent of your own. `token` is YOURS (writes may carry your provenance).
+# An agent signs in with OAuth or gets its own token from `ken token add` (its writes are world input
+# at most, carded when in doubt). Always set a token before binding beyond localhost.
 # http:
 #   host: 0.0.0.0            # or "*" = every interface, IPv4 and IPv6 (an IPv6-only network)
 #   port: 8765
 #   token: "YOUR_SECRET"
 #   url: http://127.0.0.1:8765   # this engine's own address: every OAuth address (the sign-in of an app
 #                            # to /mcp) starts with it. Default http://127.0.0.1:<port>; https off this machine.
-#   agent_tokens:
-#     codex: "ANOTHER_SECRET"
 #   max_body_bytes: 262144   # a larger request body answers 413, for every caller (256 KB)
 #   rate_per_minute: 60      # HTTP requests a minute for each token but yours; more answer 429
 #                            # (you: no limit). One MCP tool call is one request; a session adds ~3.

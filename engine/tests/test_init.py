@@ -150,20 +150,6 @@ def test_add_to_claude_runs_mcp_add(home, tmp_path, monkeypatch, capsys):
     assert "as the `ken` MCP server" in out and "set up my world" in out
 
 
-def test_a_cloud_ken_is_kept_and_this_engine_becomes_ken_local(home, tmp_path, monkeypatch, capsys):
-    secret = "https://api.kenninglabs.com/u/u-1/t/SECRET/mcp"
-    calls = _fake_claude(monkeypatch, {"ken": f"  Type: http\n  URL: {secret}\n  Headers:\n    Authorization: Bearer TOK"})
-    _fake_venv(tmp_path, monkeypatch)
-    assert _init(monkeypatch, "--claude-code", "--add-to-claude", claude="/bin/claude") == 0
-    assert not any(c[2] == "remove" for c in calls)                  # the cloud entry is never removed
-    assert _adds(calls) == ["ken", "ken-local"]
-    out = capsys.readouterr().out
-    assert "Ken Cloud (api.kenninglabs.com), not this engine" in out
-    assert "as the `ken-local` MCP server" in out and "`ken-local` server" in out
-    assert "claude mcp remove ken -s local" in out                  # the scope Claude Code reported
-    assert "SECRET" not in out and "TOK" not in out                  # never the URL path or headers
-
-
 def test_an_existing_entry_for_this_engine_counts_as_connected(home, tmp_path, monkeypatch, capsys):
     _fake_venv(tmp_path, monkeypatch)
     calls = _fake_claude(monkeypatch, {"ken": f"  Command: {tmp_path / 'bin' / 'ken-mcp'}\n  Environment:\n    KEN_HOME={home}"})
@@ -200,35 +186,35 @@ def test_unknown_entry_adds_nothing_and_next_gives_the_ken_local_command(home, t
     assert _adds(calls) == ["ken"]                                    # no possible duplicate
     out = capsys.readouterr().out
     assert "could not tell" in out
-    assert "Connect Claude Code: claude mcp add --scope user ken-local" in out
+    assert "add this engine as `ken-local`: claude mcp add --scope user ken-local" in out
+    assert 'Connect Claude Code, in each project folder: claude mcp add --transport http --scope project ken "http://127.0.0.1:8765/mcp?agent=<name>"' in out
     assert "set up my world" in out.split("Next:")[1].split("Connect")[1]   # only after connecting
 
 
-@pytest.mark.parametrize("url", ["https://tok:pw@ken.example.com/mcp", "https://evilkenninglabs.com/mcp"])
-def test_other_urls_are_unknown_and_never_print_credentials(home, tmp_path, monkeypatch, capsys, url):
+def test_a_url_is_unknown_and_never_prints_credentials(home, tmp_path, monkeypatch, capsys):
     _fake_venv(tmp_path, monkeypatch)
-    calls = _fake_claude(monkeypatch, {"ken": f"  Type: http\n  URL: {url}"})
+    calls = _fake_claude(monkeypatch, {"ken": "  Type: http\n  URL: https://tok:pw@ken.example.com/u/SECRET/mcp"})
     assert _init(monkeypatch, "--claude-code", "--add-to-claude", claude="/bin/claude") == 0
     assert _adds(calls) == ["ken"]
     out = capsys.readouterr().out
-    assert "could not tell" in out and "Ken Cloud" not in out and "pw" not in out and "tok:" not in out
+    assert "could not tell" in out and "pw" not in out and "tok:" not in out and "SECRET" not in out
 
 
 def test_both_names_taken_names_the_freeing_step(home, tmp_path, monkeypatch, capsys):
     _fake_venv(tmp_path, monkeypatch)
-    _fake_claude(monkeypatch, {"ken": "  URL: https://api.kenninglabs.com/mcp",
+    _fake_claude(monkeypatch, {"ken": "  Command: /other/bin/ken-mcp",
                                "ken-local": "  Command: /old/venv/bin/ken-mcp\n  Environment:\n"})
     assert _init(monkeypatch, "--claude-code", "--add-to-claude", "--no-service", claude="/bin/claude") == 0
     out = capsys.readouterr().out
     assert "`ken-local` is /old/venv/bin/ken-mcp, not this engine" in out
-    assert "Connect Claude Code: claude mcp remove ken-local -s local && claude mcp add --scope user ken-local" in out
+    assert "free that name (claude mcp remove ken-local -s local), then run: claude mcp add --scope user ken-local" in out
     assert "ken-self" not in out
 
 
 def test_not_connected_prints_the_connect_command_in_next(home, monkeypatch, capsys):
     assert _init(monkeypatch, "--claude-code", "--no-claude", "--no-service", claude="/bin/claude") == 0
     out = capsys.readouterr().out
-    assert "Connect Claude Code: claude mcp add --scope user ken" in out
+    assert 'Connect Claude Code, in each project folder: claude mcp add --transport http --scope project ken "http://127.0.0.1:8765/mcp?agent=<name>"' in out
 
 
 def test_version(monkeypatch, capsys):

@@ -1,7 +1,6 @@
 # Build your own Ken dashboard
 
-Every Ken has a web UI, self-hosted too: run `ken-mcp --http` and open http://127.0.0.1:8765 (see
-[docs/install.md](docs/install.md#4-open-the-web-ui)). You do not need this file to use Ken.
+Every Ken has a web UI, self-hosted too: run `ken-mcp --http` and open http://127.0.0.1:8765. You do not need this file to use Ken.
 
 This file is for a page of your own. Ken's public MCP tools are enough to build one. Point Claude (or any coding
 agent) at this file and your engine's MCP URL, and ask it to build the page.

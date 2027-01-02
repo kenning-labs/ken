@@ -6,9 +6,8 @@ import sqlite3
 import httpx
 
 from ken import db, mcp_server, principals
-from ken.agents.base import Context
-from ken.capabilities import Proposer
-from ken.captures import Captures
+from ken.assistant import Context
+from ken.captures import Captures, Proposer
 from ken.contracts import Action, ActionKind, Provenance, StructuredEntry
 from ken.conversation import bus
 from ken.engine import Engine
@@ -24,13 +23,15 @@ async def _setup(tmp_path):
     await db.init_db()
 
 
-async def _old_data(sql: str, *args) -> None:
-    """A row as a Ken from before the changes table wrote it, then the upgrade's backfill."""
+async def _old_row(kind: str, at: int, who: str | None) -> None:
+    """A record as a Ken from before the changes table wrote it, with the row its backfill gave it."""
     async with db.get_db() as c:
-        await c.execute(sql, args)
-        await c.execute("DELETE FROM kv WHERE key='changes_backfilled'")
+        await c.execute("INSERT INTO structured (id, kind, subject, content, provenance, updated_at) "
+                        "VALUES (?, ?, '', 'x', 'user_stated', ?)", (kind, kind, at))
+        await c.execute("INSERT INTO changes (tbl, record, op, diff, principal, provenance, note, at) "
+                        "VALUES ('structured', ?, 'created', ?, ?, 'user_stated', 'old', ?)",
+                        (kind, json.dumps({"content": [None, "x"]}), who, at))
         await c.commit()
-    await db.init_db()
 
 
 async def _send(who: tuple[str, str], tool: str = "", token: str = "", **args) -> None:
@@ -119,9 +120,7 @@ async def test_by_day_gives_in_one_read_what_one_read_for_each_day_gives(tmp_pat
 async def test_a_change_at_exactly_until_is_in_the_window(tmp_path):
     await _setup(tmp_path)
     at = local_ms("2026-12-03T10:00")
-    await _old_data("INSERT INTO structured (id, kind, subject, content, provenance, changelog, updated_at) "
-                    "VALUES ('projects.x', 'projects.x', '', 'x', 'user_stated', json_array(json_object("
-                    "'at', ?, 'by', 'user_stated', 'note', 'n', 'who', 'owner')), ?)", at, at)
+    await _old_row("projects.x", at, "owner")
 
     async def window(until: str) -> list:
         return json.loads(await mcp_server.changes(since="2026-12-03T09:00", until=until, now=at + 60_000))["changes"]
@@ -145,9 +144,7 @@ async def test_a_caller_sees_only_the_kinds_it_reads_and_its_own_cards(tmp_path)
 
 async def test_a_change_from_ken_itself_and_one_from_before_who_was_kept(tmp_path):
     await _setup(tmp_path)
-    await _old_data("INSERT INTO structured (id, kind, subject, content, provenance, changelog, updated_at) "   # no `who`
-                    "VALUES ('projects.x', 'projects.x', '', 'x', 'user_stated', json_array(json_object("
-                    "'at', ?, 'by', 'user_stated', 'note', 'old')), ?)", now_ms(), now_ms())
+    await _old_row("projects.x", now_ms(), None)                                         # no `who`
     await store.upsert_structured(StructuredEntry(id="facts.office", kind="facts.office", subject="", content="Leeds",
                                                   provenance=Provenance.USER_STATED), change_note="seed")
     who = {r["entry"]: (r["who"], r["by"]) for r in json.loads(await mcp_server.changes())["changes"]}
@@ -261,14 +258,14 @@ async def test_a_token_says_when_it_was_last_used(tmp_path, monkeypatch):
     monkeypatch.setattr(principals, "now_ms", lambda: clock[0])
     assert (await principals.by_token(token)).id == "coder"
     assert (await used())["coder"] == [None]                 # authenticating alone stamps nothing
-    await principals.touch(token)
+    await principals.touch_hash(principals._hash(token))
     clock[0] += 30_000                                       # within the minute: no second write
-    await principals.touch(token)
+    await principals.touch_hash(principals._hash(token))
     assert await used() == {"coder": [1_000_000], "grok": [None], "old": [None]}
     clock[0] += 31_000
-    await principals.touch(token)
+    await principals.touch_hash(principals._hash(token))
     assert (await used())["coder"] == [1_061_000]
-    await principals.touch(gone)                             # a revoked token stays as it was
+    await principals.touch_hash(principals._hash(gone))                             # a revoked token stays as it was
     assert (await used())["old"] == [None]
     monkeypatch.undo()
     app = mcp_server.http_app("owner-secret")
@@ -495,7 +492,7 @@ async def test_who_is_with_an_unknown_kind_is_an_error(tmp_path):
 
 
 async def test_the_reconciler_does_not_write_an_affects_link_yet(tmp_path):
-    from ken.agents.assistant import RECONCILE_RELS
+    from ken.assistant import RECONCILE_RELS
     await _setup(tmp_path)
     links, notes = await Captures(None, rels=RECONCILE_RELS)._resolve_links(
         [{"kind": "project", "name": "Launch", "rel": "affects"}])

@@ -288,19 +288,6 @@ def _task(r) -> Task:
                 owner=r["owner"], changed_at=r["changed_at"])
 
 
-async def set_task_project(task_id: str, project: str | None) -> bool:
-    """Put an open task on a project (a projects.<slug> kind), or on none. The one path
-    that MOVES a task between projects: a deliberate edit, never a side effect of a capture.
-    A project Ken does not hold is refused: a task never points at a record that is not there."""
-    async with _db.get_db() as c:
-        if project and not await (await c.execute("SELECT 1 FROM structured WHERE id=?", (project,))).fetchone():
-            return False
-        n = await _update(c, "tasks", task_id, "UPDATE tasks SET project=? WHERE id=? AND status='open'",
-                          (project or None, task_id))
-        await c.commit()
-        return n > 0
-
-
 async def set_task_owner(task_id: str, owner: str | None) -> bool:
     """Hand an open task to someone (people.<slug> or a name as given), or back to the user
     (None). The one path that MOVES a task between owners. Returns True if a row changed."""
@@ -801,19 +788,17 @@ _BLANK_TURN = ("text=?1, reply=CASE WHEN reply IS NULL THEN NULL ELSE ?1 END, st
 _PLAIN = ("reply_to", "outcome", "cards", "silent", "title", "type")   # the keys of an outbox body with no text
 
 
-async def _unchat(c, kind: str, subject: str | None, upto: int | None = None) -> re.Pattern | None:
+async def _unchat(c, kind: str, subject: str | None) -> re.Pattern | None:
     """A forgotten record leaves Ask's turns. A turn whose data or sources show it (_shows), or whose question
     or answer says its whole name (_said, no parts), is blanked: first out of the search index for good
     (`unsearched`: a trigger takes its words out, and the fill skips it), then its question, answer, steps,
     data and sources (_BLANK_TURN). The row stays. A turn that says only a part of a person's name ("Ruth")
     leaves the index only (another Ruth may be meant), and a turn that tells the details without the name
-    stays. `upto`: only the turns from then or before (an older forget, forgotten_before), with no part rule.
-    Returns the whole-name pattern. ponytail: reads every turn; a forget is rare."""
-    whole, part = _said(kind, subject, parts=False), _said(kind, subject) if upto is None else None
+    stays. Returns the whole-name pattern. ponytail: reads every turn; a forget is rare."""
+    whole, part = _said(kind, subject, parts=False), _said(kind, subject)
     names = _names_of(kind, subject, parts=False)
     blank, hide = set(), set()
-    when = "" if upto is None else f" WHERE at <= {int(upto)}"
-    for r in await (await c.execute(f"SELECT id, text, reply, type, data, sources, unsearched FROM chat_turns{when}")).fetchall():
+    for r in await (await c.execute("SELECT id, text, reply, type, data, sources, unsearched FROM chat_turns")).fetchall():
         said, data = _fold(f"{r['text']}\n{r['reply'] or ''}"), json.loads(r["data"] or "null")
         if r["type"] == "person" and isinstance(data, dict):                # a person's view: its name is a person's
             data = {"kind": "person", **data}
@@ -834,7 +819,7 @@ def _blank(body: str) -> str:
     return json.dumps({k: b[k] for k in _PLAIN if k in b} | {k: _GONE for k in ("text", "question") if b.get(k)})
 
 
-async def _unsay(c, kind: str, said: re.Pattern | None, upto: int | None = None) -> None:
+async def _unsay(c, kind: str, said: re.Pattern | None) -> None:
     """A forgotten record leaves the bus: the inbox and the outbox keep each write, card and answer as it came.
     Their text is blanked (_GONE); each row stays, with its ids and times.
     - inbox: the actions that made, changed or forgot it (the refs in the evidence of its change rows); the
@@ -844,11 +829,10 @@ async def _unsay(c, kind: str, said: re.Pattern | None, upto: int | None = None)
       its key (save, update, forget, links), and the ones those actions raised.
     Only actions that ran: under the pump (db.RUN), each one sent up to the action it runs now (the pump runs
     them in order, so a write sent before the forget ran before it), else the handled ones. A write sent after
-    the forget keeps its text and runs as sent. `upto`: only the rows from then or before (forgotten_before).
+    the forget keeps its text and runs as sent.
     ponytail: reads every inbox message and typed write; a forget is rare."""
     run = _db.RUN.get()
     ran = "handled=1" if run is None else f"seq <= {int(run)}"
-    when = "" if upto is None else f" AND at <= {int(upto)}"
     made, cards, acts = set(), set(), set()
     for r in await (await c.execute("SELECT diff, evidence, card FROM changes WHERE tbl='structured' AND record=?",
                                     (kind,))).fetchall():
@@ -857,7 +841,7 @@ async def _unsay(c, kind: str, said: re.Pattern | None, upto: int | None = None)
         if r["card"]:
             cards.add(r["card"])
     for r in await (await c.execute(f"SELECT id, kind, text, {ran} AS ran FROM inbox WHERE kind IN ('tool', 'message') "
-                                    f"AND text != ''{when}")).fetchall():
+                                    "AND text != ''")).fetchall():
         if r["id"] in made:
             acts.add(r["id"])
         elif not r["ran"]:
@@ -874,27 +858,15 @@ async def _unsay(c, kind: str, said: re.Pattern | None, upto: int | None = None)
     marks = ",".join("?" * len(acts))
     await c.execute(f"UPDATE inbox SET text=? WHERE id IN ({marks})", (_GONE, *acts))
     for r in await (await c.execute(f"SELECT seq, body FROM outbox WHERE kind='advice' "
-                                    f"AND json_extract(body, '$.reply_to') IN ({marks}){when}", (*acts,))).fetchall():
+                                    f"AND json_extract(body, '$.reply_to') IN ({marks})", (*acts,))).fetchall():
         cards |= set(json.loads(r["body"]).get("cards") or [])
         await c.execute("UPDATE outbox SET body=? WHERE seq=?", (_blank(r["body"]), r["seq"]))
-    for r in await (await c.execute(f"SELECT seq, id, body FROM outbox WHERE kind='ask'{when}")).fetchall():
+    for r in await (await c.execute("SELECT seq, id, body FROM outbox WHERE kind='ask'")).fetchall():
         if r["id"] in cards or kind in str(json.loads(r["body"]).get("target") or "").split(":"):
             cards.add(r["id"])
             await c.execute("UPDATE outbox SET body=? WHERE seq=?", (_blank(r["body"]), r["seq"]))
-    await c.execute(f"UPDATE inbox SET text=? WHERE kind='action_response' AND {ran} AND text != ''{when} "
+    await c.execute(f"UPDATE inbox SET text=? WHERE kind='action_response' AND {ran} AND text != '' "
                     f"AND substr(token, instr(token, ':') + 1) IN ({','.join('?' * len(cards))})", (_GONE, *cards))
-
-
-async def forgotten_before(conn) -> int:
-    """For the forgets from before _unsay (once, db.init_db): each forgotten record leaves Ask's turns and the
-    bus up to its last forget, by its key and its title only (its subject and its evidence are gone). Returns
-    how many rows it changed. ponytail: reads every turn and inbox row once per forgotten record; one pass over
-    them for all the records if a database holds many forgets."""
-    n = conn.total_changes
-    for kind, at in await (await conn.execute("SELECT record, max(at) FROM changes WHERE tbl='structured' "
-                                              "AND op='deleted' GROUP BY record")).fetchall():
-        await _unsay(conn, kind, await _unchat(conn, kind, None, upto=at), upto=at)
-    return conn.total_changes - n
 
 
 async def _forget(c, kind: str) -> bool:

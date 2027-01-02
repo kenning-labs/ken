@@ -104,22 +104,6 @@ async def test_each_route_refuses_a_caller_without_its_right(tmp_path, no_engine
         assert (await c.get("/today", headers={"authorization": "Bearer nope"})).status_code == 401
 
 
-async def test_old_config_tokens_keep_their_rights_and_are_never_stored(tmp_path, no_engine):
-    await _setup(tmp_path, "http:\n  agent_tokens: {commitments: agent-secret}\n")
-    app = mcp_server.http_app("owner-secret", agent_tokens={"commitments": "agent-secret"})
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-        assert (await c.get("/today", headers={"authorization": "Bearer owner-secret"})).status_code == 200
-        assert (await c.get("/t/owner-secret/today")).status_code == 200            # the path token: the owner
-        assert (await c.get("/today", headers={"authorization": "Bearer agent-secret"})).status_code == 200
-        assert (await c.post("/", headers={"authorization": "Bearer agent-secret"}, content=b"hi")).status_code == 200
-    assert (await principals.resolve("commitments")).rights == principals.AGENT_RIGHTS
-    assert await principals.resolve("someone") is None                              # unknown: no rights
-    async with db.get_db() as conn:
-        assert (await (await conn.execute("SELECT count(*) FROM tokens")).fetchone())[0] == 0
-    with pytest.raises(ValueError):
-        await principals.add("commitments", ["read"])                               # a config agent's name is taken
-
-
 async def test_a_revoked_token_stops_and_the_rights_follow_the_principal(tmp_path):
     await _setup(tmp_path)
     token, tid = await principals.add("phone", ["read", "propose", "decide", "as-owner"])
@@ -169,9 +153,8 @@ async def test_as_owner_sets_the_ceiling_not_the_channel(tmp_path):
 
 
 async def test_a_principal_can_own_a_task(tmp_path):
-    from ken.agents.base import Context
-    from ken.capabilities import Proposer
-    from ken.captures import Captures
+    from ken.assistant import Context
+    from ken.captures import Captures, Proposer
     from ken.util import owner_label
     await _setup(tmp_path)
     await principals.add("coder", ["read", "propose"])

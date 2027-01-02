@@ -5,9 +5,8 @@ ToolCallingLLM exercises capture (the model deciding to call a capture tool).
 """
 
 from ken import db
-from ken.agents.assistant import reconcile
-from ken.agents.base import Context
-from ken.capabilities import MemoryReader, Proposer
+from ken.assistant import Context, reconcile
+from ken.captures import Proposer
 from ken.consent import gate
 from ken.contracts import Proposal, Provenance, StructuredEntry, Task
 from ken.conversation import bus
@@ -53,7 +52,6 @@ def _ctx(message="", *, tasks=None, structured=None, events=None, now=0):
     rather than reaching store/gate directly."""
     ctx = Context(conversation_id=bus.MAIN, now=now, message=message, history=[],
                   tasks=tasks or [], structured=structured or [], events=events or [])
-    ctx.memory = MemoryReader()
     ctx.propose = Proposer(conversation_id=bus.MAIN, author="Assistant")
     return ctx
 
@@ -122,7 +120,7 @@ async def test_add_task_adopts_a_schedule_but_never_reschedules(tmp_path):
 
 
 async def test_add_task_with_a_time_schedules_it(tmp_path):
-    from ken.agents.assistant import _parse_when
+    from ken.assistant import _parse_when
     await _setup(tmp_path)
     when = "2026-08-17T15:00"                                 # the model resolved "3pm tomorrow"
     llm = ToolCallingLLM([("add_task", {"text": "call mom", "when": when})])
@@ -138,7 +136,7 @@ async def test_add_task_without_a_time_is_unscheduled(tmp_path):
 
 
 def test_parse_when_and_label():
-    from ken.agents.assistant import _parse_when
+    from ken.assistant import _parse_when
     from ken.util import when_label
     assert _parse_when("") is None and _parse_when("not-a-date") is None    # graceful
     assert _parse_when(1500) is None                                       # non-string -> no crash
@@ -275,7 +273,7 @@ async def test_complete_task_by_text_match(tmp_path):
 async def test_reschedule_moves_a_timed_task(tmp_path):
     from datetime import datetime, timedelta
 
-    from ken.agents.assistant import _parse_when
+    from ken.assistant import _parse_when
     await _setup(tmp_path)
     # relative to now so the reschedule's past-time floor never drops these (no date-bomb):
     # old is yesterday, new is in the future so it must stick.
@@ -365,7 +363,7 @@ async def test_log_event_records_an_event_at_now_when_no_time(tmp_path):
 
 
 async def test_log_event_uses_a_given_past_time(tmp_path):
-    from ken.agents.assistant import _parse_when
+    from ken.assistant import _parse_when
     await _setup(tmp_path)
     when = "2026-08-17T09:00"                       # a time the model resolved from "this morning"
     llm = ToolCallingLLM([("log_event", {"text": "went for a run", "when": when})])
@@ -424,13 +422,6 @@ async def test_recall_shows_recent_events(tmp_path):
     await reconcile(ctx, llm=llm)
     shown = llm.seen[1][-1]["content"]
     assert "saw the dentist" in shown                            # the event is recalled in-prompt
-
-
-def test_assistant_module_imports_neither_store_nor_gate():
-    # the core invariant, asserted on the live module: the Assistant reaches memory ONLY
-    # through the injected capabilities — it never binds store or gate.
-    import ken.agents.assistant as a
-    assert not hasattr(a, "store") and not hasattr(a, "gate")
 
 
 # ── review regressions ───────────────────────────────────────────────────────
@@ -536,7 +527,7 @@ async def test_assistant_relays_collapsed_truthfully(tmp_path):
 async def test_collapse_reply_reports_an_adopted_time(tmp_path):
     # an untimed task collapses with a new time -> a nudge WILL fire, so the reply must
     # disclose the time, never a blanket "nothing to add".
-    from ken.agents.assistant import _parse_when
+    from ken.assistant import _parse_when
     from ken.consent import judge
     await _setup(tmp_path)
     tid, _ = await store.add_task("call mom", Provenance.AGENT_INFERRED)     # existing, untimed
@@ -550,7 +541,7 @@ async def test_collapse_reply_reports_an_adopted_time(tmp_path):
 async def test_collapse_reply_reports_the_kept_time_when_a_retime_is_refused(tmp_path):
     # an already-timed task collapses with a DIFFERENT asked time -> adopt refuses to
     # re-time (correct); the reply must own that honestly, not hide the kept time.
-    from ken.agents.assistant import _parse_when
+    from ken.assistant import _parse_when
     from ken.consent import judge
     await _setup(tmp_path)
     tid, _ = await store.add_task("call mom", Provenance.AGENT_INFERRED,
@@ -566,7 +557,7 @@ async def test_fuzzy_collapse_reply_reports_the_adopted_time(tmp_path):
     # the SURVIVING task text differs from the proposal (fuzzy dedup). The read-back must
     # anchor on the gate-returned target, not norm(proposal_text) — so it reports the real
     # adopted time, never a blanket "nothing new to add".
-    from ken.agents.assistant import _parse_when
+    from ken.assistant import _parse_when
     from ken.consent import judge
     await _setup(tmp_path)
     tid, _ = await store.add_task("call the plumber", Provenance.AGENT_INFERRED)   # untimed

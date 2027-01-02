@@ -756,7 +756,7 @@ async def _reraise_conflict(p, current_snapshot: str | None, *, stale_ask_id: st
     or the new one, never neither: the pending proposal can never silently vanish. The
     user message and the fresh card are posted only after the row is durable. A
     SimpleNamespace stands in for the original proposal — _save_pending/_ask_card need only
-    its content and evidence, and importing Proposal here would cycle back through agents."""
+    its content and evidence, and it needs no more."""
     await _swap_ask(stale_ask_id, content=p["content"], evidence=store.evidence_load(p["evidence"]),
                     kind=p["kind"], ask_type=p["ask_type"] or "belief", origin="judge-conflict",
                     existing_snapshot=current_snapshot, existing=_snapshot_content(current_snapshot), note=None,

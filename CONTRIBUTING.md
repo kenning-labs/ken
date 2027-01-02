@@ -27,7 +27,7 @@ The engine lives in `engine/` and needs Python 3.11 or newer (a stock Mac ships 
 ```bash
 cd engine
 python3.12 -m venv .venv    # any python3.11+ works
-.venv/bin/pip install -e '.[dev,mcp]'
+.venv/bin/pip install -e '.[dev]'
 .venv/bin/python -m pytest   # run the tests
 .venv/bin/python -m ruff check .
 ```

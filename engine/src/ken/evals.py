@@ -108,7 +108,7 @@ async def run_reconcile(path: Path | None = None, *, llm=None, judge=None, verbo
             raise SystemExit("ken eval reconcile: no model key configured (llm.api_key) — "
                              "this eval runs the real tiers, never a substitute")
         llm, judge = eng.llm, eng.judge
-    from .agents.assistant import reconcile
+    from .assistant import reconcile
     from .engine import _provenance_of, reconcile_context
     from .principals import OWNER
     results: list[CaseResult] = []

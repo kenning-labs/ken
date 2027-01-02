@@ -5,8 +5,6 @@ EXPECTED_TABLES = {
     "tasks", "events", "structured",
     "outbox", "inbox", "audit", "kv",
 }
-# the connector layer, the chat-client tables and the Today panel's views, dropped on migration
-GONE_TABLES = {"raw_events", "metrics", "notes", "conversations", "channel_cursors", "agent_log", "views"}
 
 
 async def _tables() -> set:
@@ -59,24 +57,6 @@ async def test_init_db_is_idempotent(tmp_path):
     assert EXPECTED_TABLES <= await _tables()
 
 
-async def test_migration_drops_the_connector_tables(tmp_path):
-    # a DB from before the cut still carries raw_events/metrics/notes; init_db drops
-    # them (idempotently) and leaves the nouns untouched.
-    db.configure(str(tmp_path / "ken.db"))
-    async with db.get_db() as conn:
-        await conn.executescript(
-            "CREATE TABLE metrics (id TEXT PRIMARY KEY, value REAL);"
-            "CREATE TABLE notes (id TEXT PRIMARY KEY, text TEXT);"
-            "CREATE TABLE raw_events (id TEXT PRIMARY KEY);"
-            "CREATE TABLE views (conversation_id TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL);"
-            "INSERT INTO metrics VALUES ('m', 1.0);")
-        await conn.commit()
-    await db.init_db()
-    await db.init_db()
-    tables = await _tables()
-    assert EXPECTED_TABLES <= tables and not (GONE_TABLES & tables)
-
-
 async def _columns(table: str) -> set:
     async with db.get_db() as conn:
         cur = await conn.execute(f"PRAGMA table_info({table})")
@@ -90,7 +70,7 @@ async def test_migration_adds_columns_and_preserves_rows(tmp_path):
     async with db.get_db() as conn:
         await conn.executescript(
             "CREATE TABLE tasks (id TEXT PRIMARY KEY, text TEXT NOT NULL, "
-            "  status TEXT NOT NULL DEFAULT 'open', scheduled_for INTEGER, "
+            "  status TEXT NOT NULL DEFAULT 'open', deadline INTEGER, "
             "  reminded_at INTEGER, provenance TEXT NOT NULL, created_at INTEGER NOT NULL);"
             "CREATE TABLE events (id TEXT PRIMARY KEY, summary TEXT NOT NULL, "
             "  at INTEGER NOT NULL, provenance TEXT NOT NULL);"
@@ -98,7 +78,7 @@ async def test_migration_adds_columns_and_preserves_rows(tmp_path):
             "  kind TEXT NOT NULL, content TEXT NOT NULL, evidence TEXT, author TEXT NOT NULL, "
             "  created_at INTEGER NOT NULL);")
         await conn.execute(
-            "INSERT INTO tasks (id, text, scheduled_for, provenance, created_at) VALUES "
+            "INSERT INTO tasks (id, text, deadline, provenance, created_at) VALUES "
             "('t1','book the dentist',1760950800000,'agent_inferred',10)")
         await conn.execute(
             "INSERT INTO events (id, summary, at, provenance) VALUES "
@@ -119,7 +99,7 @@ async def test_migration_adds_columns_and_preserves_rows(tmp_path):
         (text, ev) = await (await conn.execute(
             "SELECT text, evidence FROM tasks WHERE id='t1'")).fetchone()
         assert (text, ev) == ("book the dentist", None)
-        # the old scheduled_for IS the deadline now, unchanged; no slot is ever guessed
+        # the deadline stays; no slot is ever guessed
         row = await (await conn.execute(
             "SELECT deadline, slot_start, slot_minutes FROM tasks WHERE id='t1'")).fetchone()
         assert tuple(row) == (1760950800000, None, None)
@@ -129,7 +109,7 @@ async def test_migration_adds_columns_and_preserves_rows(tmp_path):
 
     # second run is a clean no-op — columns already present, rows unchanged
     await db.init_db()
-    assert "evidence" in await _columns("tasks") and "scheduled_for" not in await _columns("tasks")
+    assert "evidence" in await _columns("tasks")
     async with db.get_db() as conn:
         (n,) = await (await conn.execute("SELECT COUNT(*) FROM tasks")).fetchone()
         assert n == 1

@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from ken import db, mcp_server, principals
-from ken.agents.assistant import reconcile
+from ken.assistant import reconcile
 from ken.contracts import Action, ActionKind, Evidence, Proposal, Provenance, StructuredEntry
 from ken.conversation import bus
 from ken.engine import Engine, reconcile_context
@@ -84,7 +84,7 @@ async def test_a_scoped_caller_gets_only_the_outcome_and_the_cards_of_a_write(tm
     monkeypatch.setattr(mcp_server, "_post", answered)
     assert await _as(CODER, "tell", text="done with the notes") == {"outcome": "pending", "cards": ["c1"]}
     assert await _as(CODER, "add_task", text="review the notes") == {"outcome": "pending", "cards": ["c1"]}
-    full = principals.Principal("agent", principals.AGENT_RIGHTS)
+    full = principals.Principal("agent", frozenset({"read", "propose"}))
     assert (await _as(full, "tell", text="done"))["text"] == "Ruth (the designer) is on it"
     token, _ = await principals.add("coder", sorted(CODER.rights))
     app = mcp_server.http_app(None)

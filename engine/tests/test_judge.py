@@ -11,10 +11,9 @@ from types import SimpleNamespace
 import pytest
 
 from ken import db
-from ken.agents import Proposal
 from ken.consent import gate, judge
 from ken.consent.judge import Decision, DecisionsJudge, FallbackJudge, JudgeError, LlmJudge, Verdict
-from ken.contracts import Evidence, Provenance, RenderableKind, StructuredEntry
+from ken.contracts import Evidence, Proposal, Provenance, RenderableKind, StructuredEntry
 from ken.conversation import bus
 from ken.memory import store
 

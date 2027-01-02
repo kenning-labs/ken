@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The terminal app's eye is white with a dark pupil in the dark theme too. Before, its inside was the dark
+  background, so the eye looked dark.
 - The engine copies `ken.db` once a day to `backups/ken-daily-YYYY-MM-DD.db` next to it, and keeps the newest 7.
   The copy sits on the same disk: it guards against a bad write or a bad upgrade, not against a dead disk. To go back
   to one: `ken service uninstall`, copy it over `ken.db` (and delete `ken.db-wal` and `ken.db-shm`), then

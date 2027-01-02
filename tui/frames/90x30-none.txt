@@ -1,6 +1,6 @@
    ▄▄▀▀▀▀▄▄    ken
-  █   ██   █   No Ken found on this machine.
-   ▀▀▄▄▄▄▀▀
+  ██████████   No Ken found on this machine.
+   ▀▀▀▀▀▀▀▀
 
   Set up Ken here. In another terminal, run:
     ken init

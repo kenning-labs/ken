@@ -1,6 +1,6 @@
    ▄▄▀▀▀▀▄▄    ken
-  █   ██   █   Sign in to your Ken.
-   ▀▀▄▄▄▄▀▀
+  ██████████   Sign in to your Ken.
+   ▀▀▀▀▀▀▀▀
 
   No browser opened. Open this link, then click Approve
   there:

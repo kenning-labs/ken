@@ -1,6 +1,6 @@
    ▄▄▀▀▀▀▄▄    ken
-  █   ██   █   Sign in to your Ken.
-   ▀▀▄▄▄▄▀▀
+  ██████████   Sign in to your Ken.
+   ▀▀▀▀▀▀▀▀
 
   ✗ Ken signed this terminal out: its access was removed
   in Settings.
